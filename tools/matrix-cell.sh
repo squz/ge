@@ -761,11 +761,20 @@ for runtime, sims in d.get('devices', {}).items():
         return 1
     fi
 
-    echo "Booting simulator: $canonical ($target_udid)" >&2
-    xcrun simctl boot "$target_udid" 2>/dev/null || true
+    # Lease it from spyder rather than booting it: spyder shuts down what it
+    # booted when the lease is released (cleanup below) or, if this script
+    # dies first, when the lease lapses. A simulator booted with simctl has
+    # no owner and stays up until someone notices.
+    echo "Leasing simulator from spyder: $canonical ($target_udid)" >&2
+    local leased
+    leased=$(spyder sim acquire "$canonical" --name "$canonical" --ttl "$SIM_LEASE_TTL_S" \
+                 --as "$SIM_LEASE_OWNER" --json | jq -r '.udid // empty') || leased=""
+    if [[ -z "$leased" ]]; then
+        echo "spyder sim acquire '$canonical' failed" >&2
+        return 1
+    fi
     open -a Simulator >/dev/null 2>&1 || true
-    sleep 6
-    echo "$target_udid"
+    echo "$leased"
 }
 
 ios_sim_is_running() {
@@ -1240,6 +1249,10 @@ PY
 
 LAUNCH_PID=""    # desktop only; sim/emu/device don't give us a local PID
 SIM_UDID=""      # set by ios launch helpers
+SIM_LEASE_OWNER="ge-matrix-cell"
+# A lease lapses this long after its last use; it bounds how long a
+# simulator stays up after this script dies.
+SIM_LEASE_TTL_S=3600
 ANDROID_SERIAL=""  # set by android launch helpers
 DESKTOP_BIN=""   # overridden by debug cells to point at bin/$APP_NAME-debug
 SERVER_ARGS=""   # extra args passed to the desktop server; player cells set --brokered
@@ -2094,6 +2107,9 @@ cleanup() {
     stop_server 2>/dev/null || true
     stop_stream relay 2>/dev/null || true
     [[ -n "$LAUNCH_PID" ]] && kill_bg "$LAUNCH_PID" 2>/dev/null || true
+    # Ends the lease if ios_sim_get_udid took one; refused (harmlessly) for
+    # a simulator that was already booted and is not ours.
+    [[ -n "$SIM_UDID" ]] && spyder sim release "$SIM_UDID" --as "$SIM_LEASE_OWNER" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 

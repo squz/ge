@@ -153,7 +153,13 @@ ensure_stream_relay() {
 # Back-compat alias for call sites not yet renamed.
 ensure_ged() { ensure_stream_relay; }
 
-cleanup_ged() { :; }  # spyder is external — do not kill
+# spyder is external — do not kill it. End the simulator lease, if
+# ensure_ios_sim took one.
+cleanup_ged() {
+    if [[ -n "${SIM_LEASED_UDID:-}" ]]; then
+        spyder sim release "$SIM_LEASED_UDID" --as "$SIM_LEASE_OWNER" >/dev/null 2>&1 || true
+    fi
+}
 trap 'cleanup_ged' EXIT
 
 # ── Helpers: process lifecycle + screenshot ─────────────────────────
@@ -407,7 +413,12 @@ cell_ios_sim_dist() {
 
 # ── Cell: ios-sim-player ─────────────────────────────────────────────
 
-# Boot a sim if none booted. Returns 0 if a sim is available.
+# Lease a sim from spyder if none is booted. Returns 0 if a sim is available.
+# spyder shuts down what it booted when the lease is released (cleanup_ged)
+# or, if this script dies first, when the lease lapses. Never simctl boot.
+SIM_LEASE_OWNER="ge-matrix-test"
+SIM_LEASE_TTL_S=3600   # bounds how long the sim outlives a dead run
+SIM_LEASED_UDID=""
 ensure_ios_sim() {
     local count
     count=$(xcrun simctl list devices booted -j 2>/dev/null \
@@ -417,13 +428,17 @@ ensure_ios_sim() {
     local udid
     udid=$(xcrun simctl list devices available -j 2>/dev/null \
            | jq -r '[.devices | to_entries[].value[] | select(.name | test("iPad"; "i"))][0].udid // empty')
-    if [[ -n "$udid" ]]; then
-        xcrun simctl boot "$udid" 2>/dev/null || true
-        open -a Simulator >/dev/null 2>&1 || true
-        sleep 5
-        return 0
-    fi
-    return 1
+    [[ -n "$udid" ]] || return 1
+    local name type
+    name=$(xcrun simctl list devices -j | jq -r --arg u "$udid" \
+           '[.devices[][] | select(.udid == $u)][0].name')
+    type=$(xcrun simctl list devices -j | jq -r --arg u "$udid" \
+           '[.devices[][] | select(.udid == $u)][0].deviceTypeIdentifier')
+    SIM_LEASED_UDID=$(spyder sim acquire "$type" --name "$name" --ttl "$SIM_LEASE_TTL_S" \
+                          --as "$SIM_LEASE_OWNER" --json | jq -r '.udid // empty') || SIM_LEASED_UDID=""
+    [[ -n "$SIM_LEASED_UDID" ]] || return 1
+    open -a Simulator >/dev/null 2>&1 || true
+    return 0
 }
 
 cell_ios_sim_player() {
