@@ -7,6 +7,9 @@
 #include <ge/GeTexFormat.h>
 #include <ge/Resource.h>
 #include <ge/png.h>
+#ifdef GE_SERVER_BUILD
+#include <ge/SokolRecord.h>
+#endif
 
 #include "sokol_gfx.h"
 #include <SDL3/SDL_iostream.h>
@@ -331,9 +334,13 @@ GpuTexture loadTexture(const std::string& pathOrStem) {
     if (isGetexPath(path)) {
         GetexDecoded g = loadGetexFile(path);
         GpuTexture t = upload2dGetex(g, path.c_str());
-        if (!t.isNull())
+        if (!t.isNull()) {
+#ifdef GE_SERVER_BUILD
+            ge::cmdstream::sokol::registerTextureSource(t.image.id, pathOrStem, false);
+#endif
             SPDLOG_INFO("ge::loadTexture: {} ({}x{}, {} mips)", path, t.width,
                         t.height, t.numMips);
+        }
         return t;
     }
 
@@ -350,6 +357,9 @@ GpuTexture loadTexture(const std::string& pathOrStem) {
     // Detach from Sprite so it doesn't destroy on return.
     spr.tex = {};
     spr.view = {};
+#ifdef GE_SERVER_BUILD
+    ge::cmdstream::sokol::registerTextureSource(t.image.id, pathOrStem, false);
+#endif
     SPDLOG_INFO("ge::loadTexture: {} ({}x{}, rgba)", path, t.width, t.height);
     return t;
 }
@@ -440,6 +450,9 @@ GpuTexture loadCube(const std::string& facePrefix) {
         out.height = faceH;
         out.type = SG_IMAGETYPE_CUBE;
         out.format = SG_PIXELFORMAT_RGBA8;
+#ifdef GE_SERVER_BUILD
+        ge::cmdstream::sokol::registerTextureSource(out.image.id, facePrefix, true);
+#endif
         SPDLOG_INFO("ge::loadCube: {}* RGBA {}x{}", facePrefix, faceW, faceH);
         return out;
     }
@@ -536,6 +549,9 @@ GpuTexture loadCube(const std::string& facePrefix) {
     out.numMips = nMips;
     out.type = SG_IMAGETYPE_CUBE;
     out.format = d.pixel_format;
+#ifdef GE_SERVER_BUILD
+    ge::cmdstream::sokol::registerTextureSource(out.image.id, facePrefix, true);
+#endif
     SPDLOG_INFO("ge::loadCube: {}* {} {}x{} mips={}", facePrefix,
                 enc == ge::GeTexEncoding::Astc4x4   ? "ASTC"
                 : enc == ge::GeTexEncoding::Etc2Rgba8 ? "ETC2"

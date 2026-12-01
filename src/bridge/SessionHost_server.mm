@@ -104,6 +104,7 @@ void runServer(Factory factory, const SessionHostConfig& config) {
     ServerHook hook;
     hook.active = server->activeFlag();
     hook.capturePixels = server->capturePixelsFlag();
+    hook.viewerNativeSize = server->viewerNativeSizeFlag();
     hook.viewer = server->viewerMetrics();
     hook.sink = [server](const std::uint8_t* px, int w, int h) {
         server->onCapturedFrame(px, w, h);

@@ -945,6 +945,7 @@ SokolContext::~SokolContext() = default;
 
 int         SokolContext::width()      const { return m->width;  }
 int         SokolContext::height()     const { return m->height; }
+void        SokolContext::setVirtualSize(int, int) {}
 bool        SokolContext::shouldQuit() const { return ge::shouldQuit(); }
 SDL_Window* SokolContext::window()     const { return m->window; }
 

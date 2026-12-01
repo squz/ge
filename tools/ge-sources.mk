@@ -55,6 +55,7 @@ GE_SRC_COMMON := \
 	src/sdl_input.cpp \
 	src/manifest.cpp \
 	src/CmdStream.cpp \
+	src/CmdStreamSg.cpp \
 	src/SessionHost.mm \
 	src/render/DirectRenderHost.mm \
 	src/render/SensorControl.cpp \

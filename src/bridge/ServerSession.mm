@@ -9,16 +9,20 @@
 #include <ge/PlayerCaps.h>
 #include <ge/Protocol.h>
 #include <ge/SeatPolicy.h>
+#include <ge/SokolRecord.h>
 #include <ge/StreamHostPolicy.h>
 #include <ge/VideoEncoder.h>
 #include <ge/ViewerMetrics.h>
 #include <ge/WebSocketClient.h>
 #include <ge/WireSdlEvent.h>
+#include <ge/png.h>
 
 #include <ge/audio.h>
 
 #include <SDL3/SDL.h>
 #include <spdlog/spdlog.h>
+
+#include <filesystem>
 
 #include <unistd.h>  // getpid
 
@@ -148,10 +152,21 @@ struct ServerSession::Impl {
     std::atomic<uint8_t> transport{wire::kTransportH264};
     bool hasPlayerCaps = false;
     wire::PlayerCapabilities playerCaps{};
+    bool forcedFallbackH264 = false; // 🎯T128.2.4 missing shader variant fallback
     cmdstream::Cache cmdCache; // server-side "already sent" memo for SP2S
-    cmdstream::LiveCapture live; // sprite-run capture under cmdstream
-    // false when cmdstream is selected — skip multi-MB GPU readback.
+    cmdstream::LiveCapture live; // legacy sprite-run capture (kept for tests)
+    // false when cmdstream is selected — skip multi-MB GPU readback (except
+    // one-shot parity oracle frames when GE_PARITY_OUT_DIR is set).
     std::atomic<bool> capturePixels{true};
+    // 🎯T204.4: true when cmdstream is selected (viewer-native Context & pass size).
+    std::atomic<bool> viewerNativeSize{false};
+    // 🎯T204.7 parity oracle: optional local Metal PNG dump for chosen seq.
+    bool parityCaptureArmed = false;
+    uint32_t parityCaptureSeq = 0;
+    // Steady-state bandwidth window (🎯T204.2).
+    std::chrono::steady_clock::time_point bwWindowStart{};
+    size_t bwWindowBytes = 0;
+    size_t bwWindowFrames = 0;
     // Legacy Present path (not used for 60 fps goal).
 
     void sidebandLoop();
@@ -161,6 +176,7 @@ struct ServerSession::Impl {
     void dispatchPlayerMessage(const std::vector<char>& data, SeatId from);
     void onEncoded(VideoEncoder::Frame f);  // VideoToolbox thread
     void negotiateTransport();
+    void fallbackToH264(const std::string& reason);
 
     void sendWire(uint32_t magic, const void* payload, uint32_t payloadLen) {
         wire::MessageHeader hdr{magic, payloadLen};
@@ -276,11 +292,14 @@ void ServerSession::Impl::closeWire() {
     transport.store(wire::kTransportH264);
     hasPlayerCaps = false;
     playerCaps = {};
+    forcedFallbackH264 = false;
     capturePixels.store(true);
+    viewerNativeSize.store(false);
     // Disarm + destroy Writer under LiveCapture's mutex so the render
     // thread cannot UAF emitBlob mid-frame (was SIGSEGV on attach).
     cmdstream::setLiveCapture(hostSessionId, nullptr);  // T175.6
     live.resetSession();
+    cmdstream::sokol::resetSession();
     cmdCache.clear();
     {
         std::lock_guard<std::mutex> lk(wireSendMu);
@@ -432,9 +451,12 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
             }
             encW = encH = 0;
             transport.store(wire::kTransportH264);
+            forcedFallbackH264 = false;
             capturePixels.store(true);
+            viewerNativeSize.store(false);
             cmdstream::setLiveCapture(hostSessionId, nullptr);  // T175.6
             live.resetSession();
+            cmdstream::sokol::resetSession();
             cmdCache.clear();
             SPDLOG_INFO("ServerSession: last wire gone — stream state reset");
         }
@@ -611,7 +633,8 @@ void ServerSession::Impl::negotiateTransport() {
         pref && (std::strcmp(pref, "h264") == 0 || std::strcmp(pref, "H264") == 0);
 
     const uint8_t next = selectTransportFromCaps(
-        hasPlayerCaps, playerCaps, forceH264, /*serverSupportsCmdstream=*/true);
+        hasPlayerCaps, playerCaps, forceH264 || forcedFallbackH264,
+        /*serverSupportsCmdstream=*/true);
 
     // Idempotent: broadcast the update only when the rung actually changes.
     // The player answers any SessionConfig with DeviceInfo (connect contract,
@@ -629,14 +652,30 @@ void ServerSession::Impl::negotiateTransport() {
                 hasPlayerCaps,
                 sokolBackendName(playerCaps.sokolBackend),
                 playerCaps.transports, playerCaps.shaderFormats,
-                playerCaps.textureFormats, forceH264);
+                playerCaps.textureFormats, forceH264 || forcedFallbackH264);
 
     // Pixel GPU readback only needed for H.264 / legacy Present.
-    capturePixels.store(next != wire::kTransportCommandStream);
-    if (next == wire::kTransportCommandStream) {
-        SPDLOG_INFO("ServerSession: cmdstream capture armed (backend={})",
+    const bool isCmd = (next == wire::kTransportCommandStream);
+    capturePixels.store(!isCmd);
+    viewerNativeSize.store(isCmd);
+    if (isCmd) {
+        cmdstream::sokol::resetSession();
+        SPDLOG_INFO("ServerSession: full sokol dispatch cmdstream armed (backend={})",
                     sokolBackendName(playerCaps.sokolBackend));
     }
+}
+
+void ServerSession::Impl::fallbackToH264(const std::string& reason) {
+    std::lock_guard<std::mutex> lk(inputDispatchMu);
+    if (forcedFallbackH264) return;
+    forcedFallbackH264 = true;
+    SPDLOG_WARN("ServerSession: falling back from cmdstream to H.264 — {}", reason);
+    transport.store(wire::kTransportH264);
+    sessionConfig.transport = wire::kTransportH264;
+    capturePixels.store(true);
+    viewerNativeSize.store(false);
+    cmdstream::sokol::resetSession();
+    sendWire(wire::kSessionConfigMagic, &sessionConfig, sizeof(sessionConfig));
 }
 
 void ServerSession::Impl::sidebandLoop() {
@@ -785,8 +824,28 @@ void ServerSession::maybePushSp2t() {
 void ServerSession::onCapturedFrame(const std::uint8_t* px, int w, int h) {
     if (!i_->hasPlayer.load() || !px || w <= 0 || h <= 0) return;
 
-    // Command-stream uses LiveCapture (onFrameBegin/End), not pixel Present.
-    if (i_->transport.load() == wire::kTransportCommandStream) return;
+    // 🎯T204.7 Parity oracle: when cmdstream requested a local Metal reference
+    // capture for this sequence number, save server_<seq>.png and disarm.
+    if (i_->transport.load() == wire::kTransportCommandStream) {
+        if (i_->parityCaptureArmed) {
+            i_->parityCaptureArmed = false;
+            i_->capturePixels.store(false);
+            if (const char* outDir = std::getenv("GE_PARITY_OUT_DIR"); outDir && *outDir) {
+                std::error_code ec;
+                std::filesystem::create_directories(outDir, ec);
+                const std::string path =
+                    std::string(outDir) + "/server_" +
+                    std::to_string(i_->parityCaptureSeq) + ".png";
+                if (ge::writePng(path, px, w, h)) {
+                    SPDLOG_INFO("ParityOracle: saved server frame seq={} ({}x{}) -> {}",
+                                i_->parityCaptureSeq, w, h, path);
+                } else {
+                    SPDLOG_ERROR("ParityOracle: failed writing {}", path);
+                }
+            }
+        }
+        return;
+    }
 
     // Encode at the CAPTURED frame's actual dimensions (StreamClient's original
     // behaviour): the frame we hand VideoToolbox is exactly what the swapchain
@@ -801,6 +860,7 @@ void ServerSession::onCapturedFrame(const std::uint8_t* px, int w, int h) {
 }
 
 std::atomic<bool>* ServerSession::capturePixelsFlag() { return &i_->capturePixels; }
+std::atomic<bool>* ServerSession::viewerNativeSizeFlag() { return &i_->viewerNativeSize; }
 
 void ServerSession::onFrameBegin(int contentW, int contentH) {
     if (!i_->hasPlayer.load()) return;
@@ -812,22 +872,51 @@ void ServerSession::onFrameBegin(int contentW, int contentH) {
         // tolerate the re-sent full blobs; the newcomer needs them.
         i_->cmdCache.clear();
         i_->live.resetSession();
+        cmdstream::sokol::resetSession();
         SPDLOG_INFO("ServerSession: cold frame forced for late joiner");
+    }
+
+    // 🎯T204.7 Parity oracle: arm local Metal readback on the requested seq.
+    static const int parityTargetSeq = [] {
+        if (const char* e = std::getenv("GE_PARITY_FRAME_SEQ"); e && *e) {
+            return std::atoi(e);
+        }
+        return -1;
+    }();
+    static const bool hasParityDir = [] {
+        const char* e = std::getenv("GE_PARITY_OUT_DIR");
+        return e && *e;
+    }();
+    if (hasParityDir && parityTargetSeq >= 0 && static_cast<int>(s) == parityTargetSeq) {
+        i_->parityCaptureArmed = true;
+        i_->parityCaptureSeq = s;
+        i_->capturePixels.store(true);
+    }
+
+    wire::PlayerCapabilities capsSnapshot{};
+    {
+        std::lock_guard<std::mutex> lk(i_->inputDispatchMu);
+        capsSnapshot = i_->playerCaps;
     }
     const uint16_t cw = contentW > 0 ? static_cast<uint16_t>(
         std::min(contentW, 65535)) : 0;
     const uint16_t ch = contentH > 0 ? static_cast<uint16_t>(
         std::min(contentH, 65535)) : 0;
-    i_->live.begin(s, &i_->cmdCache, cw, ch);
-    cmdstream::setLiveCapture(i_->hostSessionId, &i_->live);  // T175.6
+    // Full sokol dispatch capture (🎯T128.2.2): do not arm legacy SpriteBatch
+    // LiveCapture so SpriteBatch draws flow through sg_* once without duplication.
+    cmdstream::sokol::beginFrame(s, cw, ch, &i_->cmdCache, capsSnapshot);
 }
 
 void ServerSession::onFrameEnd() {
-    if (cmdstream::liveCapture() != &i_->live) return;
-    cmdstream::setLiveCapture(i_->hostSessionId, nullptr);  // T175.6
-    auto payload = i_->live.end();
-    if (payload.empty()) return;
-    const auto st = i_->live.stats();
+    if (!cmdstream::sokol::active()) return;
+    auto res = cmdstream::sokol::endFrame();
+    if (!res.missingShaderReason.empty()) {
+        // 🎯T128.2.4: player's shader format cannot be supplied → fall back to H.264.
+        i_->fallbackToH264(res.missingShaderReason);
+        return;
+    }
+    if (res.payload.empty()) return;
+
     // 🎯T159: emit metadata precedes its frame on the same ordered stream.
     {
         using namespace std::chrono;
@@ -838,22 +927,37 @@ void ServerSession::onFrameEnd() {
         i_->sendWire(wire::kFrameMetaMagic, &fm,
                      static_cast<uint32_t>(sizeof(fm)));
     }
-    i_->sendWire(wire::kCommandStreamMagic, payload.data(),
-                 static_cast<uint32_t>(payload.size()));
-    // Bandwidth telemetry: every frame when CMDSTREAM_BW_LOG=1, else
-    // first 5 frames + every 60th (steady-state sample).
-    static uint32_t logN = 0;
-    const uint32_t n = ++logN;
-    static const bool every =
-        [] {
-            const char* e = std::getenv("CMDSTREAM_BW_LOG");
-            return e && e[0] == '1';
-        }();
-    if (every || n <= 5 || (n % 60) == 0) {
-        SPDLOG_INFO("ServerSession: SP2S frame#{} wire={}B runs={} "
-                    "full_blobs={} refs={} full_blob_bytes={}",
-                    n, payload.size(), i_->live.runCount(),
-                    st.fullBlobCount, st.refBlobCount, st.fullBlobBytes);
+    i_->sendWire(wire::kCommandStreamMagic, res.payload.data(),
+                 static_cast<uint32_t>(res.payload.size()));
+
+    // Bandwidth & capture telemetry (🎯T128.2.2 / 🎯T204.2).
+    const auto now = std::chrono::steady_clock::now();
+    if (res.coldFrame) {
+        SPDLOG_INFO("ServerSession: SP2S COLD frame seq={} wire={}B ops={} "
+                    "passes={} draws={} full_blobs={} refs={} full_blob_bytes={} unsupported={}",
+                    i_->lastFrameSeq, res.payload.size(), res.stats.opCount,
+                    res.passCount, res.drawCalls, res.stats.fullBlobCount,
+                    res.stats.refBlobCount, res.stats.fullBlobBytes,
+                    res.unsupportedCalls);
+        i_->bwWindowStart = now;
+        i_->bwWindowBytes = 0;
+        i_->bwWindowFrames = 0;
+    } else {
+        i_->bwWindowBytes += res.payload.size();
+        ++i_->bwWindowFrames;
+        const double dt = std::chrono::duration<double>(now - i_->bwWindowStart).count();
+        if (dt >= 2.0) {
+            const double bps = dt > 0.0 ? double(i_->bwWindowBytes) / dt : 0.0;
+            SPDLOG_INFO("ServerSession: SP2S steady seq={} frames={} rate={:.1f}KB/s "
+                        "avg={}B/frame ops={} passes={} draws={} unsupported={}",
+                        i_->lastFrameSeq, i_->bwWindowFrames, bps / 1024.0,
+                        i_->bwWindowFrames ? (i_->bwWindowBytes / i_->bwWindowFrames) : 0,
+                        res.stats.opCount, res.passCount, res.drawCalls,
+                        cmdstream::sokol::totalUnsupportedCalls());
+            i_->bwWindowStart = now;
+            i_->bwWindowBytes = 0;
+            i_->bwWindowFrames = 0;
+        }
     }
 }
 

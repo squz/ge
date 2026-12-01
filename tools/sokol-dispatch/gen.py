@@ -2,25 +2,16 @@
 # Copyright 2026 Marcelo Cantos
 # SPDX-License-Identifier: Apache-2.0
 #
-# Generate the sokol_gfx dispatch layer (🎯T107) — the mechanism that lets ge's
-# pervasive sg_* calls reach a sokol backend that lives in a *separate* .so with
-# all sg_* hidden. The backend .so (libgesokol-vk / -gles) is compiled with
-# SOKOL_IMPL + its backend; it exports exactly ONE visibility("default") symbol
-# (ge_sokol_bind_<backend>) that installs a table of all 159 sg_* function
-# pointers. libge links the generated *forwarder shim* (real sg_* symbols that
-# call through the installed table), so every existing call site is unchanged.
+# Generate the sokol_gfx dispatch layer (🎯T107) and recording table (🎯T128.2.2).
 #
-# Emits three files into tools/sokol-dispatch/generated/:
-#   ge_sokol_dispatch.h   — struct ge_sg_api { fn ptrs }; + g_ge_sg_api + bind decl
-#   ge_sokol_dispatch.c   — the forwarders (sg_X -> g_ge_sg_api->sg_X). -> libge
-#   ge_sokol_fill.inc     — ge_sg_api_fill() body (a->sg_X = sg_X). -> backend .so
+# Emits five files into tools/sokol-dispatch/generated/:
+#   ge_sokol_dispatch.h      — struct ge_sg_api { fn ptrs }; + g_ge_sg_api + bind decl
+#   ge_sokol_dispatch.c      — the forwarders (sg_X -> g_ge_sg_api->sg_X)
+#   ge_sokol_fill.inc        — ge_sg_api_fill() body (a->sg_X = sg_X)
+#   ge_sokol_record_hooks.h  — C callback decls for the recording dispatch table
+#   ge_sokol_record_table.c  — generated ge_sg_api that records + forwards to backend
 #
 # Re-run after a sokol bump:  tools/sokol-dispatch/gen.py
-#
-# The parser handles sokol_gfx.h's regular declaration style:
-#   SOKOL_GFX_API_DECL <ret> sg_<name>(<params>);
-# Params are `type name`, `type name[]`, or `void`. Anything it can't parse is
-# reported and aborts (so a sokol API shape change is loud, not silently dropped).
 
 import re
 import sys
@@ -30,15 +21,11 @@ GE = Path(__file__).resolve().parents[2]
 HDR = GE / "vendor/github.com/floooh/sokol/sokol_gfx.h"
 OUT = Path(__file__).resolve().parent / "generated"
 
-# Public API only (before the SOKOL_GFX_IMPL block).
 text = HDR.read_text()
 impl = text.find("#ifdef SOKOL_GFX_IMPL")
 assert impl > 0, "could not find SOKOL_GFX_IMPL boundary"
 public = text[:impl]
 
-# Grab each real `SOKOL_GFX_API_DECL <ret> sg_name(<params>);`. Require an
-# sg_*( and forbid # / ; / braces in the body so the macro-definition lines
-# (`#define SOKOL_GFX_API_DECL ...`) and statement spans can't match.
 decls = re.findall(r"SOKOL_GFX_API_DECL\s+([^;{}#]*?\bsg_\w+\s*\([^;{}#]*?\))\s*;",
                    public, re.DOTALL)
 
@@ -46,7 +33,6 @@ FnT = []  # (ret, name, params_src, arg_names)
 
 
 def split_top_level(s):
-    """Split a parameter list on top-level commas (no nested parens here)."""
     out, depth, cur = [], 0, ""
     for ch in s:
         if ch == "(":
@@ -67,7 +53,6 @@ def parse_param_name(p):
     p = p.strip()
     if p == "void" or p == "":
         return None
-    # last identifier token is the parameter name (strip trailing [] if present)
     p = re.sub(r"\[\s*\]\s*$", "", p).strip()
     m = re.search(r"([A-Za-z_]\w*)\s*$", p)
     if not m:
@@ -76,14 +61,14 @@ def parse_param_name(p):
 
 
 for d in decls:
-    d = " ".join(d.split())  # collapse whitespace
+    d = " ".join(d.split())
     m = re.match(r"^(.*?\**)\s*\b([A-Za-z_]\w*)\s*\((.*)\)$", d)
     if not m:
         print(f"SKIP (unparsed decl): {d}", file=sys.stderr)
         sys.exit(2)
     ret, name, params = m.group(1).strip(), m.group(2), m.group(3).strip()
     if not name.startswith("sg_"):
-        continue  # ignore non-sg_ decls if any slip in
+        continue
     if params == "" or params == "void":
         arg_names, params_src = [], "void"
     else:
@@ -96,8 +81,74 @@ if not FnT:
     print("error: no sg_* declarations parsed", file=sys.stderr)
     sys.exit(2)
 
+# Recording classification (🎯T128.2.2 / 🎯T204.2):
+#   RECORDED_POST_RESULT — forward first, then pass (result, args...) to hook
+#   RECORDED_VOID        — forward, then pass (args...) to hook
+#   PASSTHROUGH          — read-only query, stats, debug marker, or native getter
+#   anything else        — UNSUPPORTED: call ge_sokol_record_unsupported("<name>")
+#                          so no mutating/draw call can ever be silently dropped.
+RECORDED_POST_RESULT = {
+    "sg_make_buffer",
+    "sg_make_image",
+    "sg_make_sampler",
+    "sg_make_shader",
+    "sg_make_pipeline",
+    "sg_make_view",
+    "sg_append_buffer",
+}
+
+RECORDED_VOID = {
+    "sg_setup",
+    "sg_shutdown",
+    "sg_reset_state_cache",
+    "sg_destroy_buffer",
+    "sg_destroy_image",
+    "sg_destroy_sampler",
+    "sg_destroy_shader",
+    "sg_destroy_pipeline",
+    "sg_destroy_view",
+    "sg_update_buffer",
+    "sg_update_image",
+    "sg_begin_pass",
+    "sg_apply_viewport",
+    "sg_apply_viewportf",
+    "sg_apply_scissor_rect",
+    "sg_apply_scissor_rectf",
+    "sg_apply_pipeline",
+    "sg_apply_bindings",
+    "sg_apply_uniforms",
+    "sg_draw",
+    "sg_end_pass",
+    "sg_commit",
+}
+
+PASSTHROUGH_EXACT = {
+    "sg_isvalid",
+    "sg_push_debug_group",
+    "sg_pop_debug_group",
+    "sg_install_trace_hooks",
+    "sg_add_commit_listener",
+    "sg_remove_commit_listener",
+    "sg_enable_stats",
+    "sg_disable_stats",
+    "sg_stats_enabled",
+}
+
+PASSTHROUGH_PREFIXES = (
+    "sg_query_",
+    "sg_d3d11_",
+    "sg_mtl_",
+    "sg_wgpu_",
+    "sg_gl_",
+)
+
+def is_passthrough(name):
+    return name in PASSTHROUGH_EXACT or name.startswith(PASSTHROUGH_PREFIXES)
+
+
 OUT.mkdir(parents=True, exist_ok=True)
 hdr, fwd, fill = [], [], []
+rec_hdr, rec_c = [], []
 
 GUARD = "GE_SOKOL_DISPATCH_H_"
 hdr.append("// GENERATED by tools/sokol-dispatch/gen.py — do not edit. (🎯T107)")
@@ -125,17 +176,6 @@ fwd.append('#include "ge_sokol_dispatch.h"')
 fwd.append("const ge_sg_api* g_ge_sg_api = 0;")
 fwd.append("void ge_sokol_set_api(const ge_sg_api* api) { g_ge_sg_api = api; }")
 
-# 🎯T140/T141: teardown-critical forwarders must tolerate an UNBOUND table.
-# g_ge_sg_api is NULL until ge_sokol_set_api() runs, which only happens after a
-# backend fully binds (SokolContext_android's GLES/VK init). Backend selection
-# sits directly downstream of a trust boundary and can fail (ge_vk_probe reject,
-# Vulkan swapchain bring-up failure, GLES context-creation failure). On those
-# paths a partially-constructed VkM/GlesM still runs its destructor, which calls
-# sg_isvalid()/sg_shutdown() through this shim — an unconditional deref there is a
-# NULL SIGSEGV on the very VK->GLES fallback that is supposed to degrade cleanly.
-# Harden the primitive itself (fable-2026-07 strategic recommendation) rather
-# than per-call-site, so every teardown path is null-safe: sg_isvalid() reports
-# "not valid" and sg_shutdown() is a no-op when no backend is bound.
 NULL_SAFE_TEARDOWN = {"sg_isvalid", "sg_shutdown"}
 
 for ret, name, params_src, arg_names in FnT:
@@ -143,7 +183,6 @@ for ret, name, params_src, arg_names in FnT:
     is_void = ret.replace(" ", "") == "void"
     sig = f"{ret} {name}({params_src})"
     if name in NULL_SAFE_TEARDOWN:
-        # Guard the deref; return a zero-value for non-void forwarders.
         body = f"if (g_ge_sg_api) {call};" if is_void \
             else f"return g_ge_sg_api ? {call} : ({ret})0;"
         fwd.append(f"{sig} {{ {body} }}")
@@ -158,7 +197,90 @@ fill.append("// Expects a `ge_sg_api* _a` in scope.")
 for _, name, _, _ in FnT:
     fill.append(f"_a->{name} = {name};")
 
+# ── Recording dispatch layer (🎯T128.2.2) ─────────────────────────────────
+REC_GUARD = "GE_SOKOL_RECORD_HOOKS_H_"
+rec_hdr.append("// GENERATED by tools/sokol-dispatch/gen.py — do not edit. (🎯T128.2.2)")
+rec_hdr.append(f"#ifndef {REC_GUARD}\n#define {REC_GUARD}")
+rec_hdr.append('#include "ge_sokol_dispatch.h"')
+rec_hdr.append("#ifdef __cplusplus\nextern \"C\" {\n#endif")
+rec_hdr.append("")
+rec_hdr.append("// Bind an underlying backend table (Metal, Dummy, VK, GLES) under the")
+rec_hdr.append("// recording dispatch table and return the recording ge_sg_api*.")
+rec_hdr.append("const ge_sg_api* ge_sokol_record_bind(const ge_sg_api* next);")
+rec_hdr.append("// Access the underlying backend table currently bound under the recorder.")
+rec_hdr.append("const ge_sg_api* ge_sokol_record_next(void);")
+rec_hdr.append("// Called loudly on any mutating/draw sg_* call without a serializer.")
+rec_hdr.append("void ge_sokol_record_unsupported(const char* fn_name);")
+rec_hdr.append("")
+
+rec_c.append("// GENERATED by tools/sokol-dispatch/gen.py — do not edit. (🎯T128.2.2)")
+rec_c.append('#include "ge_sokol_record_hooks.h"')
+rec_c.append("static const ge_sg_api* g_ge_rec_next = 0;")
+rec_c.append("const ge_sg_api* ge_sokol_record_next(void) { return g_ge_rec_next; }")
+rec_c.append("")
+
+recorded_count = 0
+unsupported_count = 0
+
+for ret, name, params_src, arg_names in FnT:
+    is_void = ret.replace(" ", "") == "void"
+    args_call = ", ".join(arg_names)
+    fwd_call = f"g_ge_rec_next->{name}({args_call})"
+
+    if name in RECORDED_POST_RESULT:
+        recorded_count += 1
+        hook_params = f"{ret} _res" if params_src == "void" else f"{ret} _res, {params_src}"
+        rec_hdr.append(f"void ge_sokol_rec_{name}({hook_params});")
+        hook_args = "_res" if not arg_names else f"_res, {args_call}"
+        rec_c.append(f"static {ret} _rec_{name}({params_src}) {{")
+        rec_c.append(f"    {ret} _res = {fwd_call};")
+        rec_c.append(f"    ge_sokol_rec_{name}({hook_args});")
+        rec_c.append("    return _res;")
+        rec_c.append("}")
+    elif name in RECORDED_VOID:
+        recorded_count += 1
+        rec_hdr.append(f"void ge_sokol_rec_{name}({params_src});")
+        rec_c.append(f"static void _rec_{name}({params_src}) {{")
+        if name == "sg_shutdown":
+            rec_c.append(f"    ge_sokol_rec_{name}({args_call});")
+            rec_c.append(f"    if (g_ge_rec_next) {fwd_call};")
+        else:
+            rec_c.append(f"    if (g_ge_rec_next) {fwd_call};")
+            rec_c.append(f"    ge_sokol_rec_{name}({args_call});")
+        rec_c.append("}")
+    elif is_passthrough(name):
+        if name == "sg_isvalid":
+            rec_c.append(f"static {ret} _rec_{name}({params_src}) {{ return g_ge_rec_next ? {fwd_call} : false; }}")
+        else:
+            ret_kw = "" if is_void else "return "
+            rec_c.append(f"static {ret} _rec_{name}({params_src}) {{ {ret_kw}{fwd_call}; }}")
+    else:
+        unsupported_count += 1
+        rec_c.append(f"static {ret} _rec_{name}({params_src}) {{")
+        rec_c.append(f'    ge_sokol_record_unsupported("{name}");')
+        if is_void:
+            rec_c.append(f"    if (g_ge_rec_next) {fwd_call};")
+        else:
+            rec_c.append(f"    return {fwd_call};")
+        rec_c.append("}")
+
+rec_c.append("")
+rec_c.append("static const ge_sg_api g_ge_rec_table = {")
+for _, name, _, _ in FnT:
+    rec_c.append(f"    .{name} = _rec_{name},")
+rec_c.append("};")
+rec_c.append("")
+rec_c.append("const ge_sg_api* ge_sokol_record_bind(const ge_sg_api* next) {")
+rec_c.append("    g_ge_rec_next = next;")
+rec_c.append("    return &g_ge_rec_table;")
+rec_c.append("}")
+
+rec_hdr.append("#ifdef __cplusplus\n}\n#endif")
+rec_hdr.append(f"#endif  // {REC_GUARD}")
+
 (OUT / "ge_sokol_dispatch.h").write_text("\n".join(hdr) + "\n")
 (OUT / "ge_sokol_dispatch.c").write_text("\n".join(fwd) + "\n")
 (OUT / "ge_sokol_fill.inc").write_text("\n".join(fill) + "\n")
-print(f"generated dispatch for {len(FnT)} sg_* entry points -> {OUT}")
+(OUT / "ge_sokol_record_hooks.h").write_text("\n".join(rec_hdr) + "\n")
+(OUT / "ge_sokol_record_table.c").write_text("\n".join(rec_c) + "\n")
+print(f"generated dispatch ({len(FnT)} sg_*; {recorded_count} recorded, {unsupported_count} unsupported-guarded) -> {OUT}")

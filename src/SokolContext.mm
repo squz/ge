@@ -18,10 +18,18 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 
+#ifdef GE_SERVER_BUILD
+// 🎯T128.2.2: Server builds route sg_* through the T107 dispatch table +
+// recording layer (Metal or Dummy backend bound in SokolContext ctor).
+#include "sokol_gfx.h"
+#include <ge/SokolRecord.h>
+#include <cstdlib>
+#else
 #define SOKOL_IMPL
 #define SOKOL_METAL
 #include "sokol_gfx.h"
 #include "sokol_log.h"
+#endif
 
 #include <TargetConditionals.h>
 #if !TARGET_OS_OSX
@@ -33,6 +41,9 @@ namespace ge {
 struct SokolContext::M {
     int             width  = 0;
     int             height = 0;
+    int             virtualWidth  = 0;  // 🎯T204.4 server viewer-native override
+    int             virtualHeight = 0;
+    bool            nullBackend   = false;  // 🎯T128.6 GE_CMDSTREAM_NULL_BACKEND=1
     SDL_Window*     window = nullptr;
     SDL_MetalView   metalView = nullptr;
     CAMetalLayer*   layer = nil;
@@ -171,6 +182,19 @@ SokolContext::SokolContext(const SokolConfig& config)
     desc.logger.func = sokolLog;
     desc.image_pool_size = 2048; // 🎯T168.2 room for a full tile pyramid (~300 tiles)
     desc.view_pool_size = 4096;
+#ifdef GE_SERVER_BUILD
+    {
+        const char* nb = std::getenv("GE_CMDSTREAM_NULL_BACKEND");
+        m->nullBackend = nb && (nb[0] == '1' || nb[0] == 'y' || nb[0] == 'Y');
+        if (m->nullBackend) {
+            ge::cmdstream::sokol::bindBackend(ge_sokol_bind_dummy());
+            SPDLOG_INFO("SokolContext: dispatch table bound → Dummy (null backend, 🎯T128.6)");
+        } else {
+            ge::cmdstream::sokol::bindBackend(ge_sokol_bind_metal());
+            SPDLOG_INFO("SokolContext: dispatch table bound → Metal + SokolRecord (🎯T128.2.2)");
+        }
+    }
+#endif
     sg_setup(&desc);
     if (!sg_isvalid()) {
         SPDLOG_ERROR("sg_setup failed");
@@ -186,25 +210,51 @@ SokolContext::~SokolContext() = default;
 
 int  SokolContext::width()  const { return m->width;  }
 int  SokolContext::height() const { return m->height; }
+void SokolContext::setVirtualSize(int pxW, int pxH) {
+    if (pxW > 0 && pxH > 0) {
+        m->virtualWidth  = pxW;
+        m->virtualHeight = pxH;
+        m->width  = pxW;
+        m->height = pxH;
+        if (m->layer) {
+            m->layer.drawableSize = CGSizeMake(pxW, pxH);
+        }
+    } else {
+        m->virtualWidth  = 0;
+        m->virtualHeight = 0;
+    }
+}
 bool SokolContext::shouldQuit() const { return ge::shouldQuit(); }
 SDL_Window* SokolContext::window() const { return m->window; }
 
 void SokolContext::beginFrame(const float clearColor[4]) {
-    // Handle window resize each frame; CAMetalLayer drawableSize must
-    // be kept in sync or nextDrawable returns stretched / black frames.
-    int pxW = 0, pxH = 0;
-    if (SDL_GetWindowSizeInPixels(m->window, &pxW, &pxH)
-        && pxW > 0 && pxH > 0
-        && (pxW != m->width || pxH != m->height)) {
-        m->width  = pxW;
-        m->height = pxH;
-        m->layer.drawableSize = CGSizeMake(pxW, pxH);
+    if (m->virtualWidth > 0 && m->virtualHeight > 0) {
+        if (m->width != m->virtualWidth || m->height != m->virtualHeight) {
+            m->width  = m->virtualWidth;
+            m->height = m->virtualHeight;
+            if (m->layer) {
+                m->layer.drawableSize = CGSizeMake(m->width, m->height);
+            }
+        }
+    } else {
+        // Handle window resize each frame; CAMetalLayer drawableSize must
+        // be kept in sync or nextDrawable returns stretched / black frames.
+        int pxW = 0, pxH = 0;
+        if (SDL_GetWindowSizeInPixels(m->window, &pxW, &pxH)
+            && pxW > 0 && pxH > 0
+            && (pxW != m->width || pxH != m->height)) {
+            m->width  = pxW;
+            m->height = pxH;
+            m->layer.drawableSize = CGSizeMake(pxW, pxH);
+        }
     }
 
-    m->currentDrawable = [m->layer nextDrawable];
-    if (!m->currentDrawable) {
-        SPDLOG_WARN("nextDrawable returned nil; skipping frame");
-        return;
+    if (!m->nullBackend) {
+        m->currentDrawable = [m->layer nextDrawable];
+        if (!m->currentDrawable) {
+            SPDLOG_WARN("nextDrawable returned nil; skipping frame");
+            return;
+        }
     }
 
     sg_pass pass{};
@@ -224,7 +274,9 @@ void SokolContext::beginFrame(const float clearColor[4]) {
     sc.sample_count = 1;
     sc.color_format = SG_PIXELFORMAT_BGRA8;
     sc.depth_format = SG_PIXELFORMAT_NONE;
-    sc.metal.current_drawable = (__bridge const void*)m->currentDrawable;
+    if (!m->nullBackend) {
+        sc.metal.current_drawable = (__bridge const void*)m->currentDrawable;
+    }
 
     // sokol_gfx-Metal creates AND commits its own MTLCommandBuffer each
     // frame (from the device handed to sg_setup) and presents the drawable
@@ -243,10 +295,15 @@ void SokolContext::captureNextFrame(FrameCaptureSink sink) {
 
 void SokolContext::endFrame() {
     if (!sg_isvalid()) return;
-    if (!m->currentDrawable) return;
+    if (!m->nullBackend && !m->currentDrawable) return;
 
     sg_end_pass();
     sg_commit();
+
+    if (m->nullBackend) {
+        m->captureSink = nullptr;
+        return;
+    }
 
     // 🎯T92.6 Screenshot readback. sokol's sg_commit has committed the render
     // (and present) to its own command queue but not waited for it; we blit

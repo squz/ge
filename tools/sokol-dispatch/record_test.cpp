@@ -1,0 +1,364 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+//
+// End-to-end unit test for the generated sokol recording dispatch table
+// (🎯T128.2.2, 🎯T128.2.4, 🎯T204.2, 🎯T204.3):
+// - Links ge_sokol_dispatch.c + ge_sokol_record_table.c + SokolBackendDummy.c
+//   + SokolRecord.cpp + CmdStreamSg.cpp + CmdStream.cpp.
+// - Exercises real sg_* calls through g_ge_sg_api and decodes the emitted SP2S.
+
+#include <ge/CmdStream.h>
+#include <ge/CmdStreamSg.h>
+#include <ge/Protocol.h>
+#include <ge/SokolRecord.h>
+#include "sokol_gfx.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#define CHECK(cond)                                                            \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            std::fprintf(stderr, "record_test FAIL: %s (%s:%d)\n", #cond,      \
+                         __FILE__, __LINE__);                                  \
+            std::exit(1);                                                      \
+        }                                                                      \
+    } while (0)
+
+namespace {
+
+const uint8_t kSpirvVs[16] = {0x03, 0x02, 0x23, 0x07, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0};
+const uint8_t kSpirvFs[16] = {0x03, 0x02, 0x23, 0x07, 4, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0};
+
+void testLog(const char* tag, uint32_t level, uint32_t item, const char* msg,
+             uint32_t line, const char* file, void*) {
+    std::fprintf(stderr, "sokol[%s] L%u #%u %s:%u: %s\n",
+                 tag ? tag : "", level, item, file ? file : "", line, msg ? msg : "");
+}
+
+const sg_shader_desc* mockMultiBackendShaderDesc(sg_backend b) {
+    auto fillCommon = [](sg_shader_desc& d) {
+        d.attrs[0].base_type = SG_SHADERATTRBASETYPE_FLOAT;
+        d.uniform_blocks[0].stage = SG_SHADERSTAGE_VERTEX;
+        d.uniform_blocks[0].size = 64;
+        d.uniform_blocks[0].layout = SG_UNIFORMLAYOUT_STD140;
+        d.views[0].texture.stage = SG_SHADERSTAGE_FRAGMENT;
+        d.views[0].texture.image_type = SG_IMAGETYPE_2D;
+        d.views[0].texture.sample_type = SG_IMAGESAMPLETYPE_FLOAT;
+        d.samplers[0].stage = SG_SHADERSTAGE_FRAGMENT;
+        d.samplers[0].sampler_type = SG_SAMPLERTYPE_FILTERING;
+        d.texture_sampler_pairs[0].stage = SG_SHADERSTAGE_FRAGMENT;
+        d.texture_sampler_pairs[0].view_slot = 0;
+        d.texture_sampler_pairs[0].sampler_slot = 0;
+        d.label = "mock_globe";
+    };
+    if (b == SG_BACKEND_DUMMY || b == SG_BACKEND_METAL_MACOS) {
+        static sg_shader_desc d{};
+        fillCommon(d);
+        d.vertex_func.source = "// metal_macos vs";
+        d.vertex_func.entry = "main0";
+        d.fragment_func.source = "// metal_macos fs";
+        d.fragment_func.entry = "main0";
+        return &d;
+    }
+    if (b == SG_BACKEND_VULKAN) {
+        static sg_shader_desc d{};
+        fillCommon(d);
+        d.vertex_func.bytecode = {kSpirvVs, sizeof(kSpirvVs)};
+        d.vertex_func.entry = "main";
+        d.fragment_func.bytecode = {kSpirvFs, sizeof(kSpirvFs)};
+        d.fragment_func.entry = "main";
+        return &d;
+    }
+    if (b == SG_BACKEND_GLES3) {
+        static sg_shader_desc d{};
+        fillCommon(d);
+        d.vertex_func.source = "#version 300 es\nvoid main(){}";
+        d.fragment_func.source = "#version 300 es\nvoid main(){}";
+        return &d;
+    }
+    return nullptr; // e.g. WGPU unsupported
+}
+
+} // namespace
+
+int main() {
+    using namespace ge::cmdstream;
+
+    ge_cmdstream_register_shader_provider(mockMultiBackendShaderDesc);
+    CHECK(sokol::registeredShaderProviderCount() >= 1);
+
+    sokol::bindBackend(ge_sokol_bind_dummy());
+    sg_desc sgd{};
+    sgd.logger.func = testLog;
+    sgd.environment.defaults.color_format = SG_PIXELFORMAT_RGBA8;
+    sgd.environment.defaults.depth_format = SG_PIXELFORMAT_NONE;
+    sgd.environment.defaults.sample_count = 1;
+    sg_setup(&sgd);
+    CHECK(sg_isvalid());
+
+    // Create resources BEFORE beginFrame (like game init / factory(ctx)).
+    const float verts[9] = {0.f, 0.5f, 0.f, -0.5f, -0.5f, 0.f, 0.5f, -0.5f, 0.f};
+    sg_buffer_desc bd{};
+    bd.usage.vertex_buffer = true;
+    bd.usage.immutable = true;
+    bd.data = {verts, sizeof(verts)};
+    sg_buffer vbuf = sg_make_buffer(&bd);
+    CHECK(vbuf.id != SG_INVALID_ID);
+
+    sg_buffer_desc dynBd{};
+    dynBd.usage.vertex_buffer = true;
+    dynBd.usage.stream_update = true;
+    dynBd.size = 1024;
+    sg_buffer dynBuf = sg_make_buffer(&dynBd);
+    CHECK(dynBuf.id != SG_INVALID_ID);
+
+    // Offscreen color attachment image + view
+    sg_image_desc offImgD{};
+    offImgD.usage.color_attachment = true;
+    offImgD.width = 256;
+    offImgD.height = 256;
+    sg_image offImg = sg_make_image(&offImgD);
+    CHECK(offImg.id != SG_INVALID_ID);
+
+    sg_view_desc offColViewD{};
+    offColViewD.color_attachment.image = offImg;
+    sg_view offColView = sg_make_view(&offColViewD);
+    CHECK(offColView.id != SG_INVALID_ID);
+
+    // EAC_R11 image (tests decoded fallback for player without EAC_R11)
+    uint8_t eacBlock[8] = {128, 0x10, 0, 0, 0, 0, 0, 0};
+    sg_image_desc eacImgD{};
+    eacImgD.usage.immutable = true;
+    eacImgD.width = 4;
+    eacImgD.height = 4;
+    eacImgD.num_mipmaps = 1;
+    eacImgD.pixel_format = SG_PIXELFORMAT_EAC_R11;
+    eacImgD.data.mip_levels[0] = {eacBlock, sizeof(eacBlock)};
+    sg_image eacImg = sg_make_image(&eacImgD);
+    CHECK(eacImg.id != SG_INVALID_ID);
+
+    sg_view_desc eacTexViewD{};
+    eacTexViewD.texture.image = eacImg;
+    sg_view eacTexView = sg_make_view(&eacTexViewD);
+    CHECK(eacTexView.id != SG_INVALID_ID);
+
+    sg_sampler_desc smpd{};
+    smpd.min_filter = SG_FILTER_LINEAR;
+    smpd.mag_filter = SG_FILTER_LINEAR;
+    sg_sampler smp = sg_make_sampler(&smpd);
+    CHECK(smp.id != SG_INVALID_ID);
+
+    sg_shader shd = sg_make_shader(mockMultiBackendShaderDesc(sg_query_backend()));
+    CHECK(shd.id != SG_INVALID_ID);
+
+    sg_pipeline_desc pipd{};
+    pipd.shader = shd;
+    pipd.layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT3;
+    sg_pipeline pip = sg_make_pipeline(&pipd);
+    CHECK(pip.id != SG_INVALID_ID);
+
+    // 1. Cold frame for a Vulkan player (expects SPIR-V bytecode + EAC→R8 fallback!)
+    wire::PlayerCapabilities vkCaps{};
+    vkCaps.sokolBackend = wire::kSokolBackendVulkan;
+    vkCaps.transports = wire::kTransportBitCommandStream | wire::kTransportBitH264;
+    vkCaps.shaderFormats = wire::kShaderFmtSpirvVk;
+    vkCaps.textureFormats = wire::kTexFmtAstc; // no EAC_R11
+
+    Cache serverCache;
+    sokol::beginFrame(1, 2560, 1600, &serverCache, vkCaps);
+
+    const int off = sg_append_buffer(dynBuf, sg_range{verts, sizeof(verts)});
+    CHECK(off == 0);
+
+    sg_pass offPass{};
+    offPass.attachments.colors[0] = offColView;
+    sg_begin_pass(&offPass);
+    sg_apply_viewport(0, 0, 256, 256, true);
+    sg_apply_scissor_rect(0, 0, 256, 256, true);
+    sg_apply_pipeline(pip);
+    sg_bindings binds{};
+    binds.vertex_buffers[0] = vbuf;
+    binds.views[0] = eacTexView;
+    binds.samplers[0] = smp;
+    sg_apply_bindings(&binds);
+    float mvp[16] = {1.f};
+    sg_apply_uniforms(0, sg_range{mvp, sizeof(mvp)});
+    sg_draw(0, 3, 1);
+    sg_end_pass();
+
+    sg_pass swapPass{};
+    swapPass.swapchain.width = 2560;
+    swapPass.swapchain.height = 1600;
+    swapPass.swapchain.sample_count = 1;
+    swapPass.swapchain.color_format = SG_PIXELFORMAT_RGBA8;
+    swapPass.swapchain.depth_format = SG_PIXELFORMAT_NONE;
+    sg_begin_pass(&swapPass);
+    sg_apply_pipeline(pip);
+    sg_apply_bindings(&binds);
+    sg_apply_uniforms(0, sg_range{mvp, sizeof(mvp)});
+    sg_draw(0, 3, 1);
+    sg_end_pass();
+    sg_commit();
+
+    auto res1 = sokol::endFrame();
+    CHECK(res1.coldFrame);
+    CHECK(res1.missingShaderReason.empty());
+    CHECK(res1.unsupportedCalls == 0);
+    CHECK(res1.passCount == 2);
+    CHECK(res1.drawCalls == 2);
+    CHECK(!res1.payload.empty());
+
+    // Decode and verify SPIR-V shader, resource IDs, EAC→R8 fallback, and offscreen+swap passes!
+    Cache playerCache;
+    Reader reader(&playerCache);
+    struct Audit {
+        Cache* cache;
+        uint32_t vbufId, shdId, pipId, eacId;
+        bool sawVbuf = false, sawShdSpirv = false, sawPip = false;
+        bool sawEacAsR8 = false, sawOffPass = false, sawSwapPass = false;
+        int draws = 0;
+    } audit{&playerCache, vbuf.id, shd.id, pip.id, eacImg.id};
+
+    bool ok = reader.decode(res1.payload, [](Op op, Reader::Cursor& c, void* u) -> bool {
+        auto* a = static_cast<Audit*>(u);
+        switch (op) {
+        case Op::Blob:
+        case Op::BlobRef:
+            return true;
+        case Op::FrameBegin:
+            (void)c.u32(); (void)c.u8(); (void)c.u16(); (void)c.u16();
+            return c.ok;
+        case Op::FrameEnd:
+        case Op::SgEndPass:
+        case Op::SgCommit:
+        case Op::SgResetStateCache:
+            return true;
+        case Op::SgMakeBuffer: {
+            uint32_t id = 0; sg_buffer_desc d{}; std::vector<uint8_t> data;
+            if (!readSgMakeBuffer(c, *a->cache, id, d, data)) return false;
+            if (id == a->vbufId) a->sawVbuf = true;
+            return true;
+        }
+        case Op::SgMakeImage: {
+            uint32_t id = 0; sg_image_desc d{}; std::vector<std::vector<uint8_t>> mips;
+            if (!readSgMakeImage(c, *a->cache, id, d, mips)) return false;
+            if (id == a->eacId && d.pixel_format == SG_PIXELFORMAT_R8 &&
+                mips.size() == 1 && mips[0].size() == 16) {
+                a->sawEacAsR8 = true;
+            }
+            return true;
+        }
+        case Op::SgMakeSampler: {
+            uint32_t id = 0; sg_sampler_desc d{};
+            return readSgMakeSampler(c, id, d);
+        }
+        case Op::SgMakeView: {
+            uint32_t id = 0; sg_view_desc d{};
+            return readSgMakeView(c, id, d);
+        }
+        case Op::SgMakeShader: {
+            uint32_t id = 0; uint8_t wb = 0; OwnedShaderDesc owned;
+            if (!readSgMakeShader(c, *a->cache, id, wb, owned)) return false;
+            if (id == a->shdId && wb == wire::kSokolBackendVulkan &&
+                owned.desc.vertex_func.bytecode.size == sizeof(kSpirvVs)) {
+                a->sawShdSpirv = true;
+            }
+            return true;
+        }
+        case Op::SgMakePipeline: {
+            uint32_t id = 0; sg_pipeline_desc d{};
+            if (!readSgMakePipeline(c, id, d)) return false;
+            if (id == a->pipId && d.shader.id == a->shdId) a->sawPip = true;
+            return true;
+        }
+        case Op::SgAppendBuffer: {
+            uint32_t id = 0; int32_t off = 0; std::span<const uint8_t> data;
+            return readSgAppendBuffer(c, id, off, data);
+        }
+        case Op::SgBeginPass: {
+            DecodedPass p;
+            if (!readSgBeginPass(c, p)) return false;
+            if (p.isSwapchain) a->sawSwapPass = true;
+            else a->sawOffPass = true;
+            return true;
+        }
+        case Op::SgApplyViewport: {
+            float x, y, w, h; bool otl;
+            return readSgApplyViewport(c, x, y, w, h, otl);
+        }
+        case Op::SgApplyScissor: {
+            float x, y, w, h; bool otl;
+            return readSgApplyScissor(c, x, y, w, h, otl);
+        }
+        case Op::SgApplyPipeline:
+            (void)c.u32();
+            return c.ok;
+        case Op::SgApplyBindings: {
+            sg_bindings b{};
+            return readSgApplyBindings(c, b);
+        }
+        case Op::SgApplyUniforms: {
+            uint8_t slot; std::span<const uint8_t> data;
+            return readSgApplyUniforms(c, slot, data);
+        }
+        case Op::SgDraw: {
+            int32_t be, ne, ni;
+            if (!readSgDraw(c, be, ne, ni)) return false;
+            ++a->draws;
+            return true;
+        }
+        default:
+            return false;
+        }
+    }, &audit);
+
+    CHECK(ok);
+    CHECK(audit.sawVbuf);
+    CHECK(audit.sawShdSpirv);
+    CHECK(audit.sawPip);
+    CHECK(audit.sawEacAsR8);
+    CHECK(audit.sawOffPass);
+    CHECK(audit.sawSwapPass);
+    CHECK(audit.draws == 2);
+
+    // 2. Warm frame: zero full blobs re-sent!
+    sokol::beginFrame(2, 2560, 1600, &serverCache, vkCaps);
+    sg_begin_pass(&swapPass);
+    sg_apply_pipeline(pip);
+    sg_apply_bindings(&binds);
+    sg_apply_uniforms(0, sg_range{mvp, sizeof(mvp)});
+    sg_draw(0, 3, 1);
+    sg_end_pass();
+    sg_commit();
+    auto res2 = sokol::endFrame();
+    CHECK(!res2.coldFrame);
+    CHECK(res2.stats.fullBlobCount == 0);
+    CHECK(res2.drawCalls == 1);
+
+    // 3. Missing shader backend (WebGPU) → missingShaderReason populated (triggers H.264 fallback)!
+    sokol::resetSession();
+    wire::PlayerCapabilities wgpuCaps{};
+    wgpuCaps.sokolBackend = wire::kSokolBackendWebGPU;
+    wgpuCaps.transports = wire::kTransportBitCommandStream | wire::kTransportBitH264;
+    wgpuCaps.shaderFormats = wire::kShaderFmtWgsl;
+    sokol::beginFrame(3, 1280, 720, &serverCache, wgpuCaps);
+    auto res3 = sokol::endFrame();
+    CHECK(!res3.missingShaderReason.empty());
+
+    // 4. Unsupported call (sg_dispatch) is loudly counted (never silently dropped)!
+    sokol::resetSession();
+    sokol::beginFrame(4, 1280, 720, &serverCache, vkCaps);
+    sg_dispatch(1, 1, 1);
+    auto res4 = sokol::endFrame();
+    CHECK(res4.unsupportedCalls == 1);
+    CHECK(res4.firstUnsupportedCall == "sg_dispatch");
+    CHECK(sokol::totalUnsupportedCalls() >= 1);
+
+    sg_shutdown();
+    std::printf("PASS: sokol-record-test (dispatch capture, SPIR-V shader pick, EAC->R8 fallback, missing-shader detect, unsupported guard)\n");
+    return 0;
+}

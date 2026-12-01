@@ -33,6 +33,11 @@ public:
 
     int         width() const;
     int         height() const;
+    // 🎯T204.4 / 🎯T204.7: Override drawable pixel dimensions in hidden/server
+    // mode so viewer-sized sessions (e.g. 1170×2532 iPhone or 2560×1600 tablet)
+    // are never clamped to the Mac host display's physical size. Pass (0,0) to
+    // clear. No-op on mobile/web.
+    void        setVirtualSize(int pxW, int pxH);
     bool        shouldQuit() const;
     SDL_Window* window() const;
 

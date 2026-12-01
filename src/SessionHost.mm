@@ -273,7 +273,7 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
 
     if (server && server->active) {
         host.setServerFrameSink(server->sink, server->active,
-                                server->capturePixels);
+                                server->capturePixels, server->viewerNativeSize);
         host.setViewerMetricsStore(server->viewer);
         if (server->armSink) host.setArmStateSink(server->armSink);
         if (server->bindDb) server->bindDb(host.context().db());

@@ -80,6 +80,10 @@ public:
     // When false, DirectRenderHost skips GPU framebuffer readback.
     std::atomic<bool>* capturePixelsFlag();
 
+    // 🎯T204.4: When true (cmdstream rung), DirectRenderHost sizes Context and
+    // swapchain to the viewer's exact reported pixel size and pixel ratio.
+    std::atomic<bool>* viewerNativeSizeFlag();
+
     // Player DeviceInfo / SafeAreaUpdate snapshot for Context discovery.
     // Owned by this session; outlives the host while start()..stop() is active.
     ViewerMetricsStore* viewerMetrics();

@@ -49,6 +49,9 @@ struct ServerHook {
     std::function<void(int contentW, int contentH)> beforeRender;
     std::function<void()> afterRender;
     std::atomic<bool>* capturePixels = nullptr; // null ⇒ capture when active
+    // 🎯T204.4: when true (cmdstream rung), surface + Context adopt exact
+    // viewer pixel dimensions and pixelRatio (no 2048px H.264 budget cap).
+    std::atomic<bool>* viewerNativeSize = nullptr;
     ViewerMetricsStore* viewer = nullptr;
     // 🎯T154: after host Context is built, bind working db for SP2T apply.
     std::function<void(std::shared_ptr<sqlpipe::Database>)> bindDb;

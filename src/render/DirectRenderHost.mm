@@ -396,6 +396,7 @@ struct DirectRenderHost::Impl {
     // serverCapturePixels: optional; when false, skip GPU readback (cmdstream).
     std::atomic<bool>* serverActive = nullptr;
     std::atomic<bool>* serverCapturePixels = nullptr;
+    std::atomic<bool>* serverViewerNativeSize = nullptr;
     std::function<void(const std::uint8_t*, int, int)> serverSink;
     // Player DeviceInfo / SafeAreaUpdate → Context discovery (stream only).
     ViewerMetricsStore* viewerMetrics = nullptr;
@@ -832,10 +833,12 @@ void DirectRenderHost::setMemoryWarningHandler(
 void DirectRenderHost::setServerFrameSink(
         std::function<void(const std::uint8_t*, int, int)> fn,
         std::atomic<bool>* active,
-        std::atomic<bool>* capturePixels) {
+        std::atomic<bool>* capturePixels,
+        std::atomic<bool>* viewerNativeSize) {
     i_->serverSink = std::move(fn);
     i_->serverActive = active;
     i_->serverCapturePixels = capturePixels;
+    i_->serverViewerNativeSize = viewerNativeSize;
 }
 
 void DirectRenderHost::setViewerMetricsStore(ViewerMetricsStore* store) {
@@ -1298,52 +1301,78 @@ void DirectRenderHost::refreshFrame(float dt) {
             i_->viewerMetrics && i_->viewerMetrics->valid.load();
         if (streaming) {
             const ViewerWindow v = i_->viewerMetrics->snapshot();
-            // Match content aspect to the viewer so the stream fills the glass.
-            // Fixed host 4:3 into a 16:10 tablet leaves ~1" pillarboxes — the
-            // car stops short of the short edges and dirt never reaches them.
-            // Pixel budget keeps the longer edge of the current surface.
+            const float viewerPpt = v.pixelRatio > 0.f ? v.pixelRatio : 1.f;
+            const bool nativeGlass =
+                i_->serverViewerNativeSize && i_->serverViewerNativeSize->load();
+
             if (v.w >= 2 && v.h >= 2 && win) {
-                const float targetA = float(v.w) / float(v.h);
-                const float curA = float(i_->width) / float(std::max(i_->height, 1));
-                if (std::fabs(targetA - curA) > 0.005f) {
-                    const int budget = std::max(i_->width, i_->height);
-                    int nw = 0, nh = 0;
+                int nw = i_->width;
+                int nh = i_->height;
+                if (nativeGlass) {
+                    // 🎯T204.4 Command-stream rung: adopt the viewer's exact
+                    // pixel dimensions and pixel ratio. Captured swapchain
+                    // passes, viewports, and scissors are in viewer pixels so
+                    // replay needs no scaling and input maps 1:1.
+                    nw = v.w;
+                    nh = v.h;
+                } else {
+                    // Explicit H.264 size policy (🎯T204.4): match viewer
+                    // aspect, capped at GE_H264_MAX_EDGE (default 2048 px on
+                    // the long edge; set GE_H264_MAX_EDGE=0 for unclipped
+                    // viewer size), rounded to even dimensions for H.264 4:2:0.
+                    static const int h264MaxEdge = [] {
+                        if (const char* e = std::getenv("GE_H264_MAX_EDGE")) {
+                            return std::atoi(e);
+                        }
+                        return 2048;
+                    }();
+                    const int maxEdge = (h264MaxEdge > 0)
+                        ? std::min(std::max(v.w, v.h), h264MaxEdge)
+                        : std::max(v.w, v.h);
+                    const float targetA = float(v.w) / float(v.h);
                     if (targetA >= 1.f) {
-                        nw = budget;
-                        nh = std::max(2, int(std::lround(float(budget) / targetA)));
+                        nw = maxEdge;
+                        nh = std::max(2, int(std::lround(float(maxEdge) / targetA)));
                     } else {
-                        nh = budget;
-                        nw = std::max(2, int(std::lround(float(budget) * targetA)));
+                        nh = maxEdge;
+                        nw = std::max(2, int(std::lround(float(maxEdge) * targetA)));
                     }
                     nw &= ~1;
                     nh &= ~1;
-                    if (nw != i_->width || nh != i_->height) {
+                }
+
+                if (nw != i_->width || nh != i_->height) {
+                    SPDLOG_INFO("DirectRenderHost: surface → {} {}x{} (viewer {}x{} @{}x)",
+                                nativeGlass ? "viewer-native (cmdstream)" : "h264-policy",
+                                nw, nh, v.w, v.h, viewerPpt);
+                    i_->width = nw;
+                    i_->height = nh;
+                    if (nativeGlass) {
+                        // Bypass macOS NSWindow screen-height clamping so
+                        // portrait phones (e.g. 1170×2532) and tablets
+                        // (2560×1600) render at exact viewer pixels.
+                        i_->sokolCtx->setVirtualSize(nw, nh);
+                    } else {
+                        i_->sokolCtx->setVirtualSize(nw, nh);
                         float dens = SDL_GetWindowPixelDensity(win);
                         if (dens <= 0.f) dens = 1.f;
                         const int ptW = std::max(1, int(std::lround(float(nw) / dens)));
                         const int ptH = std::max(1, int(std::lround(float(nh) / dens)));
                         SDL_SetWindowSize(win, ptW, ptH);
-                        SPDLOG_INFO("DirectRenderHost: content aspect → viewer "
-                                    "{:.3f} ({}x{} → {}x{})",
-                                    targetA, i_->width, i_->height, nw, nh);
-                        i_->width = nw;
-                        i_->height = nh;
                     }
                 }
             }
 
+            const float effectivePpt = nativeGlass ? viewerPpt : ppt;
             i_->ctx->setSurfaceDimensions(i_->width, i_->height);
             // Map viewer chrome into content space. Dual draw/ui when the
             // player sends distinct rects (v8); else equal.
             const DualSafeInsets dual =
-                mapViewerDualSafeInsets(v, i_->width, i_->height, ppt);
+                mapViewerDualSafeInsets(v, i_->width, i_->height, effectivePpt);
             i_->ctx->setDrawSafeInsets(dual.draw);
             i_->ctx->setUiSafeInsets(dual.ui);
             i_->ctx->setDeviceClass(v.deviceClass);
-            // pixelsPerPt: content-surface conversion (stable fullRect).
-            // deviceUiScale: viewer form-factor (glass).
-            i_->ctx->setPixelsPerPt(ppt);
-            const float viewerPpt = v.pixelRatio > 0.f ? v.pixelRatio : 1.f;
+            i_->ctx->setPixelsPerPt(effectivePpt);
             i_->ctx->setDeviceUiScale(
                 computeDeviceUiScale(v.deviceClass, v.w, v.h, viewerPpt));
             // Parallax from host attitude would lie about the viewer — zero it

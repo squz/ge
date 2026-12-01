@@ -59,7 +59,9 @@ ge/INCLUDES = \
 	-I/opt/homebrew/opt/freetype/include/freetype2 \
 	-DSQLITE_ENABLE_SESSION -DSQLITE_ENABLE_PREUPDATE_HOOK -DSQLITE_ENABLE_DESERIALIZE \
 	-DLUNASVG_BUILD_STATIC \
-	-I$(ge)/vendor/github.com/floooh/sokol
+	-I$(ge)/vendor/github.com/floooh/sokol \
+	-I$(ge)/tools/sokol-dispatch/generated \
+	$(if $(GE_SERVER),-I$(ge/ASTCENC_DIR)/Source -DGE_HAS_ASTCENC)
 
 # sokol_gfx (vendored single-header — no separate compile step;
 # SokolContext.mm / SokolContext_android.cpp do the SOKOL_IMPL include).
@@ -125,12 +127,23 @@ ge/SRC_BROKERED := $(addprefix $(ge)/,$(GE_SRC_BROKERED))
 # T38: brokered streaming sources still reference bgfx and are not being
 # ported in this phase. Direct-only build for libge.a until the bridge
 # subsystem is ported.
-ge/SRC = $(ge/SRC_DIRECT) $(ge/SRC_BROKERED)
+# 🎯T128.2.2: Server builds route sg_* through the T107 dispatch table +
+# recording layer (Metal + Dummy backends, static linkage inside backend TUs).
+ge/SRC_SERVER_SOKOL := $(if $(GE_SERVER), \
+	$(ge)/src/SokolRecord.cpp \
+	$(ge)/src/render/SokolBackendMetal_apple.mm \
+	$(ge)/src/render/SokolBackendDummy.c \
+	$(ge)/tools/sokol-dispatch/generated/ge_sokol_dispatch.c \
+	$(ge)/tools/sokol-dispatch/generated/ge_sokol_record_table.c)
+
+ge/SRC = $(ge/SRC_DIRECT) $(ge/SRC_BROKERED) $(ge/SRC_SERVER_SOKOL)
 
 ge/OBJ = $(patsubst $(ge)/src/%.cpp,$(BUILD_DIR)/ge/src/%.o,$(filter $(ge)/src/%.cpp,$(ge/SRC))) \
          $(patsubst $(ge)/src/%.mm,$(BUILD_DIR)/ge/src/%.o,$(filter $(ge)/src/%.mm,$(ge/SRC))) \
+         $(patsubst $(ge)/src/%.c,$(BUILD_DIR)/ge/src/%.o,$(filter $(ge)/src/%.c,$(ge/SRC))) \
          $(patsubst $(ge)/tools/%.cpp,$(BUILD_DIR)/ge/tools/%.o,$(filter $(ge)/tools/%.cpp,$(ge/SRC))) \
-         $(patsubst $(ge)/tools/%.mm,$(BUILD_DIR)/ge/tools/%.o,$(filter $(ge)/tools/%.mm,$(ge/SRC)))
+         $(patsubst $(ge)/tools/%.mm,$(BUILD_DIR)/ge/tools/%.o,$(filter $(ge)/tools/%.mm,$(ge/SRC))) \
+         $(patsubst $(ge)/tools/%.c,$(BUILD_DIR)/ge/tools/%.o,$(filter $(ge)/tools/%.c,$(ge/SRC)))
 ge/LIB = $(BUILD_DIR)/libge.a
 
 # Desktop player (H.264 receiver). Built on demand via `make player`.
@@ -315,6 +328,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/VideoRoundtrip_test.cpp \
 	$(ge)/src/H264Sps_test.cpp \
 	$(ge)/src/CmdStream_test.cpp \
+	$(ge)/src/CmdStreamSg_test.cpp \
 	$(ge)/src/AccelScreen_test.cpp \
 	$(ge)/src/AccelSynth_test.cpp \
 	$(ge)/src/SeatPolicy_test.cpp \
@@ -383,9 +397,11 @@ all: game
 game: $(APP)
 
 # Console stream host — totally different build (build-server/, -DGE_SERVER_BUILD,
-# bin/$(APP_NAME)-server). Recursive make isolates variables cleanly.
+# bin/$(APP_NAME)-server). Recursive make isolates variables cleanly; passing
+# BUILD_DIR=build-server on the command line also protects consumers whose
+# Makefile sets BUILD_DIR with `=` rather than `?=`.
 server:
-	$(MAKE) GE_SERVER=1 APP_NAME=$(APP_NAME) ge=$(ge) bin/$(APP_NAME)-server
+	$(MAKE) GE_SERVER=1 BUILD_DIR=build-server APP_NAME=$(APP_NAME) ge=$(ge) bin/$(APP_NAME)-server
 
 # Relay address is *runtime* env (spyder), not a build mode. Default local daemon.
 run-server: server
@@ -415,6 +431,11 @@ $(BUILD_DIR)/ge/src/%.o: $(ge)/src/%.mm
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
+# Engine C objects (.c) — e.g. SokolBackendDummy.c
+$(BUILD_DIR)/ge/src/%.o: $(ge)/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O2 -g $(ge/INCLUDES) -MMD -MP -c $< -o $@
+
 # sprite.cpp #includes the sokol-shdc-generated ge_sprite.h, so the render
 # shader headers must exist before any engine object compiles. The $(APP)
 # link rule lists $(ge/RENDER_SHADERS), but lib-only consumers (e.g. the
@@ -436,8 +457,13 @@ $(BUILD_DIR)/ge/tools/%.o: $(ge)/tools/%.mm
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
+# Tools C objects (.c) — T107/T128.2.2 sokol dispatch + record table
+$(BUILD_DIR)/ge/tools/%.o: $(ge)/tools/%.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O2 -g $(ge/INCLUDES) -MMD -MP -c $< -o $@
+
 # Static library
-$(ge/LIB): $(ge/OBJ) $(ge/SQLITE_OBJ) $(ge/LZ4_OBJ) $(ge/LITEPARSER_OBJ) $(ge/VENDOR_CPP_OBJ) $(ge/LUNASVG_OBJ) $(ge/PLUTOVG_OBJ)
+$(ge/LIB): $(ge/OBJ) $(ge/SQLITE_OBJ) $(ge/LZ4_OBJ) $(ge/LITEPARSER_OBJ) $(ge/VENDOR_CPP_OBJ) $(ge/LUNASVG_OBJ) $(ge/PLUTOVG_OBJ) $(if $(GE_SERVER),$(ge/ASTCENC_OBJ))
 	@mkdir -p $(dir $@)
 	libtool -static -o $@ $^
 
@@ -494,10 +520,12 @@ $(BUILD_DIR)/ge/vendor/plutovg/%.o: $(ge/PLUTOVG_DIR)/source/%.c
 $(BUILD_DIR)/$(ge/SHADER_DIR)/%.h: $(ge/SHADER_DIR)/%.glsl $(ge/SOKOL_SHDC)
 	@mkdir -p $(dir $@)
 	$(ge/SOKOL_SHDC) -i $< -o $@ -l $(ge/SOKOL_SHDC_LANGS) -f sokol
+	@python3 $(ge)/tools/sokol-dispatch/inject-shader-reg.py $@
 
 $(BUILD_DIR)/ge/shaders/%.h: $(ge/RENDER_SHADER_DIR)/%.glsl $(ge/SOKOL_SHDC)
 	@mkdir -p $(dir $@)
 	$(ge/SOKOL_SHDC) -i $< -o $@ -l $(ge/SOKOL_SHDC_LANGS) -f sokol
+	@python3 $(ge)/tools/sokol-dispatch/inject-shader-reg.py $@
 
 # Player binary is owned by spyder (no path coupling from ge → spyder).
 .PHONY: player

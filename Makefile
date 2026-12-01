@@ -22,7 +22,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
         ledger-check ledger-land \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-        protocol-parity-test \
+        protocol-parity-test sokol-record-test \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
         prebuild-libge prebuild-libge-ios-arm64 prebuild-libge-ios-arm64-simulator \
         prebuild-libge-android-arm64 \
@@ -58,7 +58,7 @@ cell.%:
 # which release.yml already defers for cost, so the gate rides the local
 # standing path that /cv actually runs. Incremental after the first build.
 bullseye: ruby-test python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-          protocol-parity-test unit-test
+          protocol-parity-test sokol-record-test unit-test
 	@git diff --quiet && git diff --cached --quiet \
 	  && echo "✓ no uncommitted changes to tracked files" \
 	  || { echo "✗ uncommitted changes to tracked files"; \
@@ -138,6 +138,34 @@ ndk-discovery-test:
 # 🎯T128.9.1: ge/include/ge/Protocol.h and spyder's Protocol.h must not drift.
 protocol-parity-test:
 	@tools/check-protocol-parity.sh
+
+# 🎯T128.2.2 / 🎯T128.2.4 / 🎯T204.2 / 🎯T204.3: end-to-end test of the generated
+# sokol recording dispatch table against SokolBackendDummy.
+sokol-record-test:
+	@$(MAKE) -C $(SAMPLE) GE_SERVER=1 BUILD_DIR=build-server ge=../.. build-server/libge.a >/dev/null
+	@mkdir -p build
+	@clang++ -std=c++20 -O2 -DGE_SERVER_BUILD \
+	    -Iinclude -Ivendor/include -Ivendor/github.com/floooh/sokol \
+	    -Ivendor/github.com/gabime/spdlog/include -Ivendor/github.com/libsdl-org/SDL/include -Ivendor/sdl3/include \
+	    -Itools/sokol-dispatch/generated \
+	    tools/sokol-dispatch/record_test.cpp \
+	    $(SAMPLE)/build-server/libge.a \
+	    vendor/sdl3/lib/macos-arm64/libSDL3.a \
+	    vendor/sdl3/lib/macos-arm64/libSDL3_image.a \
+	    vendor/sdl3/lib/macos-arm64/libSDL3_ttf.a \
+	    vendor/sdl3/lib/macos-arm64/libfreetype.a \
+	    vendor/sdl3/lib/macos-arm64/libharfbuzz.a \
+	    vendor/sdl3/lib/macos-arm64/libplutosvg.a \
+	    vendor/sdl3/lib/macos-arm64/libplutovg.a \
+	    -framework Metal -framework MetalKit -framework QuartzCore \
+	    -framework Cocoa -framework IOKit -framework CoreFoundation \
+	    -framework Carbon -framework CoreAudio -framework AudioToolbox \
+	    -framework CoreHaptics -framework GameController -framework CoreVideo \
+	    -framework ForceFeedback -framework AVFoundation -framework CoreMedia \
+	    -framework UniformTypeIdentifiers -framework CoreGraphics \
+	    -framework VideoToolbox -framework CoreMotion -framework StoreKit \
+	    -o build/sokol-record-test
+	@build/sokol-record-test
 
 # ── Prebuilt static libs (🎯T73) ───────────────────────────────────
 #

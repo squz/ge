@@ -56,7 +56,8 @@ public:
     // sprite path). Null means always capture while active.
     void setServerFrameSink(std::function<void(const std::uint8_t*, int, int)> fn,
                             std::atomic<bool>* active,
-                            std::atomic<bool>* capturePixels = nullptr);
+                            std::atomic<bool>* capturePixels = nullptr,
+                            std::atomic<bool>* viewerNativeSize = nullptr);
 
     // Wire-mode viewer discovery (DeviceInfo / SafeAreaUpdate). Null = physical
     // host only. Server path installs the ServerSession store.

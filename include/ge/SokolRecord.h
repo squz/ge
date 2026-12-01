@@ -1,0 +1,83 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+//
+// Full sokol_gfx dispatch-table recorder (🎯T128.2.2 / 🎯T128.2.4 / 🎯T204.2 / 🎯T204.3).
+//
+// Intercepts every sg_* call via the generated T107 recording dispatch table:
+// - Tracks all live resources (buffers, images, samplers, views, shaders,
+//   pipelines) from sg_setup() onward, so cold-connect and reconnect frames
+//   can emit the complete resource state even for assets created during init.
+// - Resolves every sg_make_shader against registered sokol-shdc multi-backend
+//   providers to emit the exact shader variant matching PlayerCapabilities.
+// - Resolves every ge::loadTexture / loadCube image against PlayerCapabilities
+//   (ASTC → ETC2 → PNG/RGBA8, with decoded fallback logged once).
+// - Fails loudly on any unsupported mutating/draw sg_* call (zero silent drops).
+#pragma once
+
+#include <ge/CmdStream.h>
+#include <ge/PlayerCaps.h>
+#include <ge/Protocol.h>
+#include "sokol_gfx.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct ge_sg_api;
+
+extern "C" {
+// Implemented by SokolBackendMetal_apple.mm / SokolBackendDummy.c.
+const ge_sg_api* ge_sokol_bind_metal(void);
+const ge_sg_api* ge_sokol_bind_dummy(void);
+
+// Called automatically from sokol-shdc generated headers under GE_SERVER_BUILD.
+void ge_cmdstream_register_shader_provider(const sg_shader_desc* (*fn)(sg_backend));
+}
+
+namespace ge::cmdstream::sokol {
+
+struct FrameResult {
+    std::vector<uint8_t> payload;
+    Writer::Stats stats{};
+    uint64_t unsupportedCalls = 0;
+    std::string firstUnsupportedCall;
+    std::string missingShaderReason;
+    size_t drawCalls = 0;
+    size_t passCount = 0;
+    bool coldFrame = false;
+};
+
+// Install the recording dispatch table wrapping `backend` (Metal or Dummy).
+void bindBackend(const ge_sg_api* backend);
+
+// If true (or GE_CMDSTREAM_STRICT=1), any unsupported sg_* call aborts.
+void setStrictUnsupported(bool strict);
+
+// Begin recording a frame into SP2S for a connected player.
+// Reconciles live resources (cold-start or between-frame creates/destroys/updates).
+void beginFrame(uint32_t seq, uint16_t contentW, uint16_t contentH,
+                Cache* serverCache, const wire::PlayerCapabilities& playerCaps);
+
+// Finish the frame and return the serialized SP2S payload + diagnostics.
+FrameResult endFrame();
+
+// True while a frame is actively being recorded.
+bool active();
+
+// Clear per-session emitted-resource tracking (next frame is a cold frame).
+void resetSession();
+
+// Record the asset stem/prefix for a texture loaded via ge::loadTexture or
+// ge::loadCube so cold/warm emit selects the player-compatible encoding.
+void registerTextureSource(uint32_t imageId, std::string pathOrStem, bool isCube);
+
+// Diagnostics / unit-test introspection.
+size_t registeredShaderProviderCount();
+uint64_t totalUnsupportedCalls();
+void resetRecorderForTest();
+
+// Map wire::kSokolBackend* to sokol_gfx sg_backend enum (returns
+// SG_BACKEND_DUMMY if unknown/unmapped).
+sg_backend sgBackendFromWire(uint8_t wireBackend);
+
+} // namespace ge::cmdstream::sokol
