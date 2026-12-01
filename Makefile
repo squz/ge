@@ -22,6 +22,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
         ledger-check ledger-land \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
+        protocol-parity-test \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
         prebuild-libge prebuild-libge-ios-arm64 prebuild-libge-ios-arm64-simulator \
         prebuild-libge-android-arm64 \
@@ -57,7 +58,7 @@ cell.%:
 # which release.yml already defers for cost, so the gate rides the local
 # standing path that /cv actually runs. Incremental after the first build.
 bullseye: ruby-test python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-          unit-test
+          protocol-parity-test unit-test
 	@git diff --quiet && git diff --cached --quiet \
 	  && echo "✓ no uncommitted changes to tracked files" \
 	  || { echo "✗ uncommitted changes to tracked files"; \
@@ -133,6 +134,10 @@ ledger-land:
 # `bullseye` so a reintroduced `$(ls …)` capture is caught at /cv time.
 ndk-discovery-test:
 	@tools/test-android-ndk.sh
+
+# 🎯T128.9.1: ge/include/ge/Protocol.h and spyder's Protocol.h must not drift.
+protocol-parity-test:
+	@tools/check-protocol-parity.sh
 
 # ── Prebuilt static libs (🎯T73) ───────────────────────────────────
 #

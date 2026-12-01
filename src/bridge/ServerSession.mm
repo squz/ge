@@ -6,6 +6,7 @@
 #include "../render/LifecycleInject.h"
 
 #include <ge/CmdStream.h>
+#include <ge/PlayerCaps.h>
 #include <ge/Protocol.h>
 #include <ge/SeatPolicy.h>
 #include <ge/StreamHostPolicy.h>
@@ -139,11 +140,14 @@ struct ServerSession::Impl {
     static constexpr auto kSp2tPushInterval =
         std::chrono::milliseconds(500);
 
-    // 🎯T128.9 — negotiated transport. Server offers H.264 + cmdstream;
-    // pick the highest rung in the intersection with player DeviceInfo
-    // capabilities (cmdstream > H.264). TRANSPORT=h264 forces baseline for
-    // debugging. SessionConfig is re-sent after negotiation.
+    // 🎯T128.9 / 🎯T128.9.1 — negotiated transport & player capability record.
+    // Server offers H.264 + cmdstream; pick the highest rung in the
+    // intersection with player PlayerCapabilities (SP2K). A player that sends
+    // no SP2K record is treated as H.264-only. TRANSPORT=h264 forces baseline
+    // for debugging. SessionConfig is re-sent only when the rung changes.
     std::atomic<uint8_t> transport{wire::kTransportH264};
+    bool hasPlayerCaps = false;
+    wire::PlayerCapabilities playerCaps{};
     cmdstream::Cache cmdCache; // server-side "already sent" memo for SP2S
     cmdstream::LiveCapture live; // sprite-run capture under cmdstream
     // false when cmdstream is selected — skip multi-MB GPU readback.
@@ -156,7 +160,7 @@ struct ServerSession::Impl {
     void wireInputLoop(std::shared_ptr<WsConnection> w);
     void dispatchPlayerMessage(const std::vector<char>& data, SeatId from);
     void onEncoded(VideoEncoder::Frame f);  // VideoToolbox thread
-    void negotiateTransport(uint8_t playerCaps);
+    void negotiateTransport();
 
     void sendWire(uint32_t magic, const void* payload, uint32_t payloadLen) {
         wire::MessageHeader hdr{magic, payloadLen};
@@ -270,6 +274,8 @@ void ServerSession::Impl::closeWire() {
     }
     encW = encH = 0;
     transport.store(wire::kTransportH264);
+    hasPlayerCaps = false;
+    playerCaps = {};
     capturePixels.store(true);
     // Disarm + destroy Writer under LiveCapture's mutex so the render
     // thread cannot UAF emitBlob mid-frame (was SIGSEGV on attach).
@@ -434,10 +440,12 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
         }
         if (primaryLost) {
             // The stored viewer surface/authority belonged to the departed
-            // seat. Invalidate; the promoted seat's DeviceInfo (sent in
-            // response to SessionConfig below) re-establishes it.
+            // seat. Invalidate; the promoted seat's DeviceInfo + PlayerCaps
+            // (sent in response to SessionConfig below) re-establish them.
             viewer.valid.store(false, std::memory_order_release);
             viewer.hasAccel.store(false, std::memory_order_relaxed);
+            hasPlayerCaps = false;
+            playerCaps = {};
             if (survivor) {
                 seats.promote(survivor.get());
                 promoted = survivor;
@@ -496,7 +504,32 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
                     info.safeX, info.safeY, info.safeW, info.safeH,
                     info.drawSafeX, info.drawSafeY, info.drawSafeW, info.drawSafeH,
                     info.capabilities);
-        negotiateTransport(info.capabilities);
+        negotiateTransport();
+    } else if (magic == wire::kPlayerCapsMagic) {
+        if (!seats.acceptDeviceInfo(from)) {
+            SPDLOG_INFO("ServerSession: ignoring PlayerCapabilities from non-primary seat");
+            return;
+        }
+        const auto* payload = reinterpret_cast<const uint8_t*>(
+            data.data() + sizeof(wire::MessageHeader));
+        const size_t avail = data.size() - sizeof(wire::MessageHeader);
+        wire::PlayerCapabilities parsed{};
+        if (!parsePlayerCapabilities(payload, avail, parsed)) {
+            SPDLOG_WARN("ServerSession: malformed PlayerCapabilities ({} bytes) — treating as H.264-only",
+                        avail);
+            hasPlayerCaps = false;
+            playerCaps = {};
+        } else {
+            playerCaps = parsed;
+            hasPlayerCaps = true;
+            SPDLOG_INFO("ServerSession: player PlayerCapabilities v={} backend={}({}) "
+                        "transports={:#x} shaders={:#x} textures={:#x}",
+                        parsed.version, parsed.sokolBackend,
+                        sokolBackendName(parsed.sokolBackend),
+                        parsed.transports, parsed.shaderFormats,
+                        parsed.textureFormats);
+        }
+        negotiateTransport();
     } else if (magic == wire::kSafeAreaMagic &&
                data.size() >= sizeof(wire::MessageHeader) + 12) {
         if (!seats.acceptSafeArea(from)) return;
@@ -569,21 +602,16 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
     }
 }
 
-void ServerSession::Impl::negotiateTransport(uint8_t playerCaps) {
-    // Rung ladder (high → low): cmdstream, H.264. Server always offers both;
-    // player advertises via DeviceInfo.capabilities. Pick the best common
-    // rung — no env opt-in required to "fall up".
-    const bool playerCmd = (playerCaps & wire::kCapCommandStream) != 0;
+void ServerSession::Impl::negotiateTransport() {
+    // 🎯T128.9.1: select transport from the versioned PlayerCapabilities
+    // record (SP2K). A player that sends no SP2K record is treated as
+    // H.264-only. TRANSPORT=h264 forces baseline for debugging.
     const char* pref = std::getenv("TRANSPORT");
-    // Optional force-down for debugging (TRANSPORT=h264). TRANSPORT=cmdstream
-    // is accepted as a no-op synonym for auto when the player can replay.
     const bool forceH264 =
         pref && (std::strcmp(pref, "h264") == 0 || std::strcmp(pref, "H264") == 0);
 
-    uint8_t next = wire::kTransportH264;
-    if (playerCmd && !forceH264) {
-        next = wire::kTransportCommandStream;
-    }
+    const uint8_t next = selectTransportFromCaps(
+        hasPlayerCaps, playerCaps, forceH264, /*serverSupportsCmdstream=*/true);
 
     // Idempotent: broadcast the update only when the rung actually changes.
     // The player answers any SessionConfig with DeviceInfo (connect contract,
@@ -595,14 +623,19 @@ void ServerSession::Impl::negotiateTransport(uint8_t playerCaps) {
     sessionConfig.transport = next;
     if (next == prev) return;
     sendWire(wire::kSessionConfigMagic, &sessionConfig, sizeof(sessionConfig));
-    SPDLOG_INFO("ServerSession: transport={} (player_cmdstream={} force_h264={})",
+    SPDLOG_INFO("ServerSession: transport={} (has_caps={} backend={} "
+                "transports={:#x} shaders={:#x} textures={:#x} force_h264={})",
                 next == wire::kTransportCommandStream ? "cmdstream" : "h264",
-                playerCmd, forceH264);
+                hasPlayerCaps,
+                sokolBackendName(playerCaps.sokolBackend),
+                playerCaps.transports, playerCaps.shaderFormats,
+                playerCaps.textureFormats, forceH264);
 
     // Pixel GPU readback only needed for H.264 / legacy Present.
     capturePixels.store(next != wire::kTransportCommandStream);
     if (next == wire::kTransportCommandStream) {
-        SPDLOG_INFO("ServerSession: cmdstream LiveCapture armed (sprite runs)");
+        SPDLOG_INFO("ServerSession: cmdstream capture armed (backend={})",
+                    sokolBackendName(playerCaps.sokolBackend));
     }
 }
 
