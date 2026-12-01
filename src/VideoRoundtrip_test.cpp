@@ -17,6 +17,8 @@
 #include <ge/VideoDecoder.h>
 #include <ge/VideoEncoder.h>
 
+#include "bridge/H264Sps.h"
+
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -79,6 +81,13 @@ TEST_CASE("VideoEncoder→VideoDecoder round-trip preserves R/B channels (no swa
     REQUIRE_FALSE(sps.empty());
     REQUIRE_FALSE(pps.empty());
     REQUIRE_FALSE(idr.empty());
+
+    // 🎯T128.10: the live encoder's SPS already declares no frame reordering.
+    // The rewrite is idempotent, so a second pass must leave it unchanged; a
+    // raw VideoToolbox SPS (no bitstream_restriction) would grow instead.
+    const auto noReorder = ge::h264::withNoReorder(sps);
+    REQUIRE(noReorder.has_value());
+    CHECK(*noReorder == sps);
 
     // Decode → capture the BGRA frame.
     ge::VideoFrame frame{};

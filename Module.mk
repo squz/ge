@@ -313,6 +313,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/render/RefreshRateBoost_test.cpp \
 	$(ge)/src/wire_input_test.cpp \
 	$(ge)/src/VideoRoundtrip_test.cpp \
+	$(ge)/src/H264Sps_test.cpp \
 	$(ge)/src/CmdStream_test.cpp \
 	$(ge)/src/AccelScreen_test.cpp \
 	$(ge)/src/AccelSynth_test.cpp \

@@ -3,14 +3,22 @@
 
 #include <ge/VideoEncoder.h>
 
+#include "H264Sps.h"
+
 #import <VideoToolbox/VideoToolbox.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #include <spdlog/spdlog.h>
 
+#include <optional>
 #include <vector>
 
 namespace ge {
+
+namespace {
+constexpr uint8_t kNalTypeMask = 0x1f;
+constexpr uint8_t kNalTypeSps = 7;
+}
 
 struct VideoEncoder::M {
     VTCompressionSessionRef session = nullptr;
@@ -19,6 +27,7 @@ struct VideoEncoder::M {
     int height;
     int fps;
     int64_t frameCount = 0;
+    bool warnedSpsRewrite = false;
     std::vector<uint8_t> bgra;  // reused RGBA→BGRA scratch (see encode())
 
     void createSession();
@@ -126,6 +135,21 @@ void VideoEncoder::M::outputCallback(void* ctx, void* /*sourceFrameRefCon*/,
                 CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
                     formatDesc, i, &paramData, &paramSize, nullptr, nullptr);
                 if (paramData && paramSize > 0) {
+                    // 🎯T128.10: VideoToolbox's SPS has no VUI bitstream_restriction,
+                    // so Android hardware decoders assume reordering and hold
+                    // ~7 frames (~120 ms). Declare max_num_reorder_frames = 0.
+                    std::optional<std::vector<uint8_t>> rewritten;
+                    if ((paramData[0] & kNalTypeMask) == kNalTypeSps) {
+                        rewritten = h264::withNoReorder({paramData, paramSize});
+                        if (rewritten) {
+                            paramData = rewritten->data();
+                            paramSize = rewritten->size();
+                        } else if (!self->warnedSpsRewrite) {
+                            self->warnedSpsRewrite = true;
+                            SPDLOG_WARN("VideoEncoder: SPS no-reorder rewrite failed; "
+                                        "sending VideoToolbox's SPS unchanged");
+                        }
+                    }
                     // AVCC length prefix
                     uint32_t len = static_cast<uint32_t>(paramSize);
                     uint8_t lenBytes[4] = {

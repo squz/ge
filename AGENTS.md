@@ -1176,7 +1176,7 @@ local-network-permission gotcha.
 
 ### Video
 
-- **`VideoEncoder`** (`VideoEncoder.h`) — H.264 encoder interface. Platform implementation: `VideoEncoder_apple.mm` (VideoToolbox). Used internally by `SessionHost` when running headless. pImpl.
+- **`VideoEncoder`** (`VideoEncoder.h`) — H.264 encoder interface. Platform implementation: `VideoEncoder_apple.mm` (VideoToolbox). Used internally by `SessionHost` when running headless. pImpl. Keyframes carry the SPS rewritten by `src/bridge/H264Sps.cpp` to declare no frame reordering (VUI `max_num_reorder_frames = 0`); without it Android hardware decoders hold about 7 frames, ~120 ms on the Pixel Tablet (🎯T128.10).
 - **`VideoDecoder`** (`VideoDecoder.h`) — H.264 decoder interface. Platform implementation: `VideoDecoder_apple.mm` (VideoToolbox). Used by the player. pImpl.
 
 ### IAP (🎯T65)
