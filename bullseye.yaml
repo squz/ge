@@ -817,7 +817,7 @@ targets:
     achieved: 2026-06-22
   T124:
     name: ge apps render a given State headlessly to a PNG via a one-shot `render` CLI (single + `--batch`) — no device, ged, or spyder in the loop
-    status: achieved
+    status: converging
     value: 0.0
     cost: 0.0
     actual_cost: 5.0
@@ -838,6 +838,8 @@ targets:
       Depends on T99: "all apps, to the extent possible" needs render = f(serializable State). MVP works today for any app that already implements a real registerStateSerializer restore — the full T99 wrapper is not strictly required.
 
       SHIPPED (v0.62.0, branch t124-headless-render): the "third RenderHost / offscreen-only SokolContext" of the original acceptance became "DirectRenderHost in a hidden window + synchronous framebuffer readback" — a hidden SDL window still vends a Metal drawable, so this reuses all of SokolContext + captureNextFrame (framebufferOnly=NO in dev builds) with no new context type. Engine surface: SokolConfig.hidden, ge::writePng (png.cpp, owns STB_IMAGE_WRITE_IMPLEMENTATION), captureFrameRGBASync (DirectRenderHost.mm), renderToPng/renderBatch + RenderItem (SessionHost.mm). Consumer proof: sample/tiltbuggy `render` verb (--state/--out/--batch/--isolate/--size), Scene::applyPose, Renderer::setDiagnosticSpin, fixtures/ + render.mk golden loop. Deferred to a future target if a consumer needs it: per-request determinism-override flags (--pixel-ratio/--safe-area/--tilt/--seed); the visual-fidelity gap for apps not yet on the T99 data-flow shape; an optional MCP `render_state` tool that execs the CLI fresh per call.
+
+      Reverted 2026-12-02: Acceptance still unmet: sample/tiltbuggy/src/main.cpp batch path swallows a missing or unloadable state (catch (...) {}) and still enqueues the item, so `render --batch` exits 0 when the PNGs write. The acceptance bullet requires a failing or throwing fixture to be reported as a failure. The single-file path returns 1; `--isolate` is the path that fails. Test-honesty audit 2026-12-01.
     depends_on:
     - T99
     tags:
@@ -852,7 +854,6 @@ targets:
     - design-discussion
     origin: manual
     discovered: 2026-06-22
-    achieved: 2026-06-22
   T125:
     name: GlobeController drag is arcball (point-under-finger), not incremental axis-angle
     status: identified
@@ -1241,7 +1242,7 @@ targets:
     discovered: 2026-06-29
   T131:
     name: ge apps can suspend rendering while the scene is static, so a still screen costs ~no GPU/encode/present work
-    status: achieved
+    status: converging
     value: 0.0
     cost: 0.0
     acceptance:
@@ -1259,6 +1260,8 @@ targets:
       Streaming reframe (user correction, 2026-06-30): the original "brokered path stops emitting H.264" criterion is NOT a separate feature. All the static-detection analysis is engine/server-side, so streaming-quiet falls out for free once the server runs its game loop through the render-on-demand path — which is exactly what 🎯T34's unification gives. The one genuine streaming-specific wrinkle (IDR/keyframe on resume) rides T34, not this subgraph. Deeper unifier worth keeping in view: render = f(State) with no ambient time is the SAME contract behind 🎯T124's deterministic headless render and the streaming-quiet property — auto render-on-demand is the runtime dividend of a discipline already being paid for.
 
       Adjacent shipped features that are NOT this: 🎯T88 (background render pause — lifecycle-driven), 🎯T111 (onMetrics — adapts quality, still renders every frame), 🎯T132 (the primitive — setContinuousRendering/requestRedraw + idle-block + skip, shipped v0.68.0), 🎯T134 (sensor streams don't force redraws, shipped v0.69.0). T132/T134 are the achieved foundation this subgraph builds on. Original pre-decomposition discussion lived only in a ge Codex session (2026-06-01, mnemo-unindexed); this target + subgraph are the canonical record going forward.
+
+      Reverted 2026-12-02: Acceptance unmet once T131.5 is open. The second bullet requires presents to fall to ~0/sec measured via framesPresented() on desktop, iOS, and Android, and the last bullet says achieved when T131.1 through T131.5 are achieved. T131.5 was reopened because no matrix cell asserts that, and the device arm of render-on-demand-check.sh exits 0. Test-honesty audit 2026-12-01.
     depends_on:
     - T132
     - T134
@@ -1280,7 +1283,6 @@ targets:
     - surfaced-by:multimaze2
     origin: manual
     discovered: 2026-06-30
-    achieved: 2026-06-30
   T131.1:
     name: 'Render triggers + active/idle state machine: ge assembles "render this frame?" from edges and levels'
     status: achieved
@@ -1361,14 +1363,17 @@ targets:
     achieved: 2026-06-30
   T131.5:
     name: Idle is measured and proven in-repo, cross-platform (present counter + tiltbuggy + matrix)
-    status: achieved
+    status: converging
     value: 0.0
     cost: 0.0
     acceptance:
     - Context::framesPresented() (monotonic, incremented at the single T101 Pass present chokepoint) lets a consumer or test confirm presents fall to ~0/sec while static; onMetrics naturally stops firing when idle (a free secondary signal — fps goes stale, not zero).
     - 'sample/tiltbuggy demonstrates render-on-demand end-to-end via the box2d-awake trigger: held still, the buggy settles -> framesPresented() flattens; tilt / touch -> resumes — exercising the whole stack (T132 idle + T134 sensor-doesn''t-wake + T131.1 state machine + T131.2 physics trigger).'
     - 'Cross-platform: the present counter is pushed over the app-channel (T92) and a spyder matrix cell asserts presents go flat on desktop + an iOS device + an Android device, then resume on injected input — making acceptance criteria ''presents -> ~0/sec'' and ''all platforms'' MEASURED, not argued.'
-    context: Closes the measurability gap T132 left (today fps/onMetrics go stale, not zero, when idle — no ground-truth present signal) and the 'no static-screen sample' gap. The present counter is the ground truth; tiltbuggy-on-box2d-sleep is the realistic proof (idle when the sim is at rest, not an artificial demo); the matrix cell is the cross-device measurement reusing existing app-channel + spyder infra.
+    context: |-
+      Closes the measurability gap T132 left (today fps/onMetrics go stale, not zero, when idle — no ground-truth present signal) and the 'no static-screen sample' gap. The present counter is the ground truth; tiltbuggy-on-box2d-sleep is the realistic proof (idle when the sim is at rest, not an artificial demo); the matrix cell is the cross-device measurement reusing existing app-channel + spyder infra.
+
+      Reverted 2026-12-02: Third acceptance bullet unmet: no spyder matrix cell asserts frames_presented goes flat then resumes on desktop, iOS, and Android. tools/render-on-demand-check.sh --device prints SKIP and exits 0. The desktop arm treats a log with render-on-demand ON and no tick: line (0 to 0) as idle, and idle CPU above 15% as WARN rather than a failure. framesPresented() itself exists. Test-honesty audit 2026-12-01.
     depends_on:
     - T131.1
     - T131.2
@@ -1381,7 +1386,6 @@ targets:
     - tiltbuggy
     origin: subdivide(🎯T131)
     discovered: 2026-06-30
-    achieved: 2026-06-30
   T132:
     name: A ge consumer can stop and start the render loop; ge idles (blocks, never busy-spins) when stopped and wakes on input or an explicit redraw request
     status: achieved
@@ -4331,6 +4335,73 @@ targets:
     - T204.4
     origin: manual
     discovered: 2026-12-01
+  T206:
+    name: An Apple entitlement walk does not persist an empty set before the catalogue is filled, and restore's callback runs after that walk
+    status: identified
+    value: 0.0
+    cost: 0.0
+    acceptance:
+    - Constructing the Apple store and completing `currentEntitlements` before `setCatalogue` leaves a primed non-empty Keychain set unchanged.
+    - After `setCatalogue`, a walk that credits the catalogue ids replaces the set.
+    - Restore's callback runs only after that walk's `finishWalk`. On sync failure the callback runs without a walk.
+    - A desktop test of this ordering fails if `beginWalk` or `loadCurrentEntitlements` is invoked from the constructor before the reverse map is filled. `AppleStore` may stay out of the desktop link; the policy under test is the one the constructor and `onRestoreFinished` call.
+    context: 'Test-honesty audit 2026-12-01. `AppleStore`''s constructor primes the Keychain and starts the walk before `setCatalogue`. `onCurrentEntitlementsFinished` always `finishWalk`s and saves, and `finishWalk` replaces the live set with `pending_` (empty when nothing was credited). `include/ge/iap.h` says the entitlement cache is updated before the restore callback runs; `onRestoreFinished` calls the callback before the walk finishes. Does not reopen T126: prune of a revoked entitlement is implemented and unit-tested. The empty-map walk is a different defect. Report: docs/audits/test-honesty-2026-12-01.md.'
+    tags:
+    - test-honesty
+    - audit
+    - iap
+    origin: test-honesty audit 2026-12-01
+    discovered: 2026-12-02
+  T207:
+    name: Unit tests fail when production code changes, not when a local copy stays in step
+    status: identified
+    value: 0.0
+    cost: 0.0
+    acceptance:
+    - '`src/iap_local_test.cpp` does not define its own Android SKU remap. The desktop unit binary calls the same function `AndroidLocalStore::setCatalogue` calls. A greenfield product maps to `android.test.purchased` and an explicit `android.test.*` override is preserved. No test-case body is only `CHECK(true)`.'
+    - '`src/manifest_test.cpp` calls the parser in `src/manifest.cpp`. Changing that parser''s required-field check fails `make unit-test`. The test comment does not claim an integration test that is not in the tree.'
+    - '`src/png_test.cpp` calls `premultiplyRgba8InPlace` or the premul path `imageFromSurface` uses in `src/png.cpp`. The test-local premul helper is gone. A comment does not say the GPU upload path is covered by that case.'
+    - The log-push test fails if `AppChannelLogSink::sink_it_` stops emitting `ts` or emits `timestamp`. It does not pass by round-tripping a JSON object the test built itself.
+    - The Present case in `src/CmdStream_test.cpp` compares the cached blob bytes to the source pixels.
+    - The SVG gap probe on the east side of the gap requires the right-hand element, and a west probe requires the left-hand element. `id == "left" || id == "right"` is gone from `src/svg_test.cpp`.
+    - The built-in hint Kind case asserts the literal tag sequence contact then release for Tap, and does not build the expected list with `makeClip`.
+    - The drag-sequence case in `src/DampedRotation_test.cpp` checks a frozen quaternion component, not a second `DampedRotation` given the same calls.
+    - Text raster cases fail the doctest binary when `resolveFont("system:sans-serif")` throws or returns no face, or they resolve a font file committed in the repo. They do not return with the case counted passed.
+    - '`src/SensorControl_test.cpp` mode and latch checks are `CHECK` or `REQUIRE` cases linked from `ge/TEST_SRC`, so `make unit-test` runs them.'
+    - '`src/sprite_test.cpp` has no `CHECK(true)`.'
+    context: 'Test-honesty audit 2026-12-01. Report: docs/audits/test-honesty-2026-12-01.md. Does not reopen T119: its acceptance describes the hand-built msgpack round-trip as done, and production `log.cpp` does push `ts`. Layout''s redundant self-difference and the transform twin of `frame(Rect::centered)` are not filed; both files also pin an absolute value. The `Rect` `CHECK(true)` clause in the same finding is a comment, not an assertion hole.'
+    tags:
+    - test-honesty
+    - audit
+    origin: test-honesty audit 2026-12-01
+    discovered: 2026-12-02
+  T208:
+    name: Debug panel rows report the catalogue product type
+    status: identified
+    value: 0.0
+    cost: 0.0
+    acceptance:
+    - A unit test registers a consumable and a non-consumable, and the debug-panel row types match those catalogue types. `LocalisedProduct` carries type from `StubStore` and from the platform `products()` loops. The hardcoded `Type::NonConsumable` in `DebugPanel::rows` is gone.
+    context: 'Test-honesty audit 2026-12-01. `DebugPanel::rows` in `src/iap.cpp` sets `Type::NonConsumable` for every product. `LocalisedProduct` in `include/ge/iap.h` has no type field. Report: docs/audits/test-honesty-2026-12-01.md.'
+    tags:
+    - test-honesty
+    - audit
+    - iap
+    origin: test-honesty audit 2026-12-01
+    discovered: 2026-12-02
+  T209:
+    name: PNG getex mip ranges stay inside the buffer through upload
+    status: identified
+    value: 0.0
+    cost: 0.0
+    acceptance:
+    - A unit test feeds a two-level `.png.getex` whose second level forces `std::vector` reallocation. After `expandPngGetex` returns, the first level's bytes equal that PNG's decoded RGBA, and each `sg_range` pointer lies inside the final buffer. Expected pixels are the decoded PNG, not a golden written by the same run.
+    context: 'Test-honesty audit 2026-12-01. `expandPngGetex` in `src/texture_load.cpp` pushes `sg_range` into `rgbaOut` inside the mip loop, then the next `resize` can move the vector. `upload2dGetex` passes those ranges to `sg_make_image` while the vector is still in scope, so the defect is pointer invalidation, not a dead vector. `texture_load_test.cpp` checks candidate path strings. Report: docs/audits/test-honesty-2026-12-01.md.'
+    tags:
+    - test-honesty
+    - audit
+    origin: test-honesty audit 2026-12-01
+    discovered: 2026-12-02
   T21:
     name: 'Physical-device smoke validation for render-engine-bridge-split: iPhone, iPad Pippa, Android phone'
     status: achieved
@@ -4348,6 +4419,81 @@ targets:
     origin: manual
     discovered: 2026-04-19
     achieved: 2026-04-19
+  T210:
+    name: The standing local gate runs the oracles that already exist, and those oracles fail closed
+    status: identified
+    value: 0.0
+    cost: 0.0
+    acceptance:
+    - '`make bullseye` depends on `render-test`, which runs `make -C sample/tiltbuggy render-test` and fails when a committed golden differs. The check does not rewrite goldens. `update-render-goldens` stays a separate target.'
+    - '`python-test` runs `tools/test_verify_cook.py` and `tools/check-ios-orientation-path.py`.'
+    - '`tools/verify-manifest.py` exits 1 when `scripts` or `inputs` is missing or empty, even if version and submodule SHAs match. The fixture is frozen and is not produced by the verifier under test.'
+    - '`tools/verify-prebuilds.py` exits 1 for a tracked file whose name ends in a forbidden suffix outside `prebuilt/`, `vendor/`, and `bin/`, except `gradle-wrapper.jar`.'
+    - '`tools/check-release-surface.sh` exits non-zero when `nm` fails on the debug or release appchannel object or on the sample binary. Channel-symbol counts remain the pass condition when `nm` succeeds. The existing 100000 and 50000 size bands stay as written.'
+    - '`scripts/judge` exits 0 only when the last line matching `^VERDICT:` is exactly `VERDICT: CONFIRMED`, and exits non-zero when `claude` exits non-zero.'
+    - '`scripts/t163-oracle` exits non-zero when a trace has more than 2 unparseable JSON lines, the cap already written in `scripts/t156-oracle`.'
+    - '`scripts/t156-oracle` fails the accel scenario unless the deduped sequence equals the scripted (-3.0, 0.5), (-1.0, 0.2), (0.0, 0.0). Shift and finger fail if either peak is 0. They also fail unless each peak matches a literal written in the oracle source that is not computed from the other host and is not written by the oracle run. The existing 2% cross-check stays.'
+    - '`tools/check-ios-orientation-path.py` exits 1 when `SDL_uikitviewcontroller` occurs only outside `geSwizzleOrientationMethods`, and when the only `freeze ON` text is the timeout log in `tools/player_orientation_ios.mm`.'
+    context: 'Test-honesty audit 2026-12-01. Report: docs/audits/test-honesty-2026-12-01.md. CI not running `make unit-test` stays on T182.3. Dispatch NULL-safety stays on T182.5. Engine `.d` files not `-include`d stay on T182.1 and set-aside T100. Does not reopen T156 or T163: the product acceptances are not shown unmet; these are stricter oracle contracts.'
+    tags:
+    - test-honesty
+    - audit
+    origin: test-honesty audit 2026-12-01
+    discovered: 2026-12-02
+  T211:
+    name: A pending Play Billing purchase does not complete the buy, and billing-ready starts the entitlement walk
+    status: identified
+    value: 0.0
+    cost: 0.0
+    acceptance:
+    - A purchase in `PENDING` calls the buy callback with `ok=false` and does not mark the sku owned.
+    - '`nativeOnBillingReady` starts the entitlement query the empty marker currently skips.'
+    context: 'Test-honesty audit 2026-12-01. `IapBridge.handlePurchase` returns on a non-PURCHASED state, so PENDING never reaches `nativeOnPurchaseUpdate`. `nativeOnBillingReady` is an empty marker. USER_CANCELED already has T65.8; this target does not restate it. An acknowledge failure after `nativeOnPurchaseUpdate(sku, true)` is not filed: the purchase is already granted, and ack is a follow-up. Report: docs/audits/test-honesty-2026-12-01.md.'
+    tags:
+    - test-honesty
+    - audit
+    - iap
+    origin: test-honesty audit 2026-12-01
+    discovered: 2026-12-02
+  T212:
+    name: Matrix, smoke, and visual checks fail when the named observation did not happen
+    status: identified
+    value: 0.0
+    cost: 0.0
+    acceptance:
+    - '`tools/matrix-cell.sh` `check_or_capture_ref` exits the cell non-zero when the reference file is missing. `tools/visual-regression.sh` exits non-zero when `spyder` is absent and when `spyder diff` exits 10. `tools/matrix-test.sh` exits non-zero when a selected cell''s reference is absent; a SKIP line is not a successful summary.'
+    - '`check_startup_flash_android` exits non-zero when the pulled video is empty, ffmpeg extracts zero frames, or the magenta sampler exits non-zero. The iOS sampler''s exception path fails the sub-check. A failed `am start` or `simctl launch` does not pass on a recording of the previous screen.'
+    - Physical-device player cells do not record a passed reconnect sub-check unless they run a reconnect observation. Sim and desktop reconnect helpers fail when the relay session count does not fall after the server is killed and then rise on the new server, or when the post-reconnect shot is not compared to a committed reference. A non-empty screenshot alone is not a pass. `check_reconnect_ios_device_player` is called by the device player cells, or the unused helper is deleted and the cells use an equivalent observation.
+    - '`check_accelsynth_ios_sim` fails when the emit line does not yield a parsed gx. `check_rotation_ios_sim` and `check_rotation_android_emu` fail when the rotate command fails or the read-back orientation is unchanged.'
+    - '`tools/smoke-test.sh` exits non-zero when `spyder resolve` exits with a code other than 0, 10, 11, or 12; when deploy exits 0 with an empty pid; when `list-apps` exits with a code other than 0 and the documented fail codes; when the log payload is not JSON; and when a warning means the probe did not run. Documented fail codes 10, 11, 12, 20-24, 30, and 40-42 still fail the script.'
+    - A crash check that only reads `~/Library/Logs/DiagnosticReports` does not pass a physical-device soak. iOS and Android clean-exit do not pass when terminate or force-stop fails, or when the crash source is the Mac folder.
+    - '`check_device_awake` fails the cell when spyder is missing, `device_power_state` exits non-zero, or the state string is neither awake, unknown, display_off, nor asleep. `unknown` stays a non-failure. `display_off` and `asleep` still exit 50.'
+    - Background and foreground sub-checks fail when the background command fails. The iOS device variant does not pass on process-exists without an observed background or terminate. An iOS device cold launch does not pass with the text screenshot unavailable.
+    - '`tools/render-on-demand-check.sh --device` exits non-zero until it samples `frames_presented`, and fails when the idle sample does not stay flat or the post-input sample does not advance. A desktop log that contains `render-on-demand ON` and no `tick:` line exits non-zero. Idle CPU above the script''s existing 15% line fails the desktop arm.'
+    context: 'Test-honesty audit 2026-12-01, confirmed by reading the cited lines. Report: docs/audits/test-honesty-2026-12-01.md. Does not reopen T25 or T26: those acceptances do not require a reattachment or a detector that fails closed. Does not resume T33.4: unknown stays a non-failure, and display_off/asleep already exit 50. The matrix-cell present-counter proof stays on reopened T131.5; this target closes the script''s exit-0 and missing-tick holes.'
+    tags:
+    - test-honesty
+    - audit
+    origin: test-honesty audit 2026-12-01
+    discovered: 2026-12-02
+  T213:
+    name: Tool scripts that claim success exit non-zero when the named artifact is missing
+    status: identified
+    value: 0.0
+    cost: 0.0
+    acceptance:
+    - '`tools/wire-icons.py` exits 1 when a named plist, CMakeLists, or manifest is missing or cannot be patched (no `</dict>`, no `add_executable`, or no `<application>`).'
+    - '`tools/ship/build.sh` exits non-zero when the output directory has no `.ipa` after fastlane returns 0.'
+    - '`tools/ship/release.sh` alpha with `SHIP_DRY_RUN=1` exits non-zero when no `.ipa` was written, and does not print that the build was built. `first_ipa` returns non-zero when no ipa matches.'
+    - '`tools/patch-dawn.py` exits non-zero and does not print `Dawn patches applied.` when a snippet is absent.'
+    - '`tools/vkprobe/build-cli.sh --run` exits non-zero when the probe exits with a status other than 0 or 1, including a signal death. Exit 1 (reject) remains a successful script exit. `--run` with no device exits non-zero.'
+    - The tiltbuggy physics harness returns non-zero when the one-spin share exceeds a constant committed beside the harness that the harness does not write. `sample/tiltbuggy/oracle/build.sh` does not append `|| true` to the Scene build and does not hardcode `/Users/marcelo/work/github.com/squz/ge`.
+    context: 'Test-honesty audit 2026-12-01. Confirmed: `wire-icons.py` main returns 0; `ship/build.sh` echoes on a missing ipa; `release.sh` `first_ipa` returns 0 with no match and dry-run exits 0 before that; `patch-dawn.py` prints the success line without checking `patch()`; `vkprobe` runs the probe with `|| true`; `oracle/harness.cpp` `study` and `batch` return 0; `oracle/build.sh` hardcodes another checkout and `|| true`s the Scene build. Report: docs/audits/test-honesty-2026-12-01.md.'
+    tags:
+    - test-honesty
+    - audit
+    origin: test-honesty audit 2026-12-01
+    discovered: 2026-12-02
   T22:
     name: Debug-build matrix cells build and exercise a real debug variant, not a reused release build
     status: achieved
@@ -5975,6 +6121,13 @@ targets:
     - Studio-wide sandbox tester / license tester pool is documented in ge/docs/iap-testing.md with credentials in the shared password manager
     context: 'Engine-level abstraction over StoreKit 2 (iOS) and Play Billing 7+ (Android). Consumer game registers products by local ID, queries owned() at O(1) against a cache, calls buy() with a result callback. ge prepends bundle ID to form platform SKUs so the same string registered in App Store Connect / Play Console is also what the game writes. Three backends select at init from env var: Stub (CI), Local (.storekit / android.test.* for fast iteration), Platform (real stores). Modern frameworks return signature-verified transactions; ge writes only verified entitlements to a platform-native cache (Keychain / EncryptedSharedPreferences). Server-side receipt validation is intentionally not in scope at v1 — for paid one-shot unlocks against casual game audiences, the JWS verification floor is enough, and the threat model doesn''t justify running a validation server. Subscriptions, server validation, and pending-purchase handling are explicitly deferred until a real game needs them.'
     depends_on:
+    - T65.1
+    - T65.2
+    - T65.3
+    - T65.4
+    - T65.5
+    - T65.6
+    - T65.7
     - T65.8
     tags:
     - iap
@@ -5988,6 +6141,7 @@ targets:
     status: achieved
     value: 0.0
     cost: 0.0
+    attestation: Schema-only restore. T65.1 was achieved on 2026-05-17. This intake reopened it because an achieved target is immutable and the validator rejects an achieved child that depends on open T65. The only ledger edit is dropping that depends_on. Acceptance text is unchanged. No product code was edited and no test was re-run in this intake; the prior achievement stands.
     acceptance:
     - include/ge/iap.h defines the public surface (Product, LocalisedProduct, Result, Type, register_, owned, products, buy, restore) and compiles standalone
     - src/iap.cpp dispatcher selects backend at init based on IAP_MODE env var; default = stub on desktop, platform on mobile (platform path may be unimplemented until T65.2/T65.3)
@@ -5995,9 +6149,12 @@ targets:
     - src/iap_test.cpp has doctest coverage of register/owned/buy/restore plus duplicate-registration and missing-ID error paths
     - Module.mk and CMakeLists include iap sources in ge/SRC; `make unit-test` passes on macOS
     - CLAUDE.md gains an `### IAP (🎯T65)` section describing the public API and StubStore backend
-    context: 'The floor that unblocks everything else. Public header at include/ge/iap.h with Product, LocalisedProduct, Result, Type, register_, owned, products, buy, restore. StubStore at src/iap_stub.cpp keeps an in-memory set of owned IDs; exposes setOwned(id, bool) for tests. Dispatcher at src/iap.cpp picks backend at first call to register_ based on IAP_MODE env var (default: stub on desktop, platform on iOS/Android — Local will land in T65.4). Doctest coverage at src/iap_test.cpp exercising the full surface including callback delivery, restore semantics, and product registration with duplicate IDs.'
-    depends_on:
-    - T65
+    context: |-
+      The floor that unblocks everything else. Public header at include/ge/iap.h with Product, LocalisedProduct, Result, Type, register_, owned, products, buy, restore. StubStore at src/iap_stub.cpp keeps an in-memory set of owned IDs; exposes setOwned(id, bool) for tests. Dispatcher at src/iap.cpp picks backend at first call to register_ based on IAP_MODE env var (default: stub on desktop, platform on iOS/Android — Local will land in T65.4). Doctest coverage at src/iap_test.cpp exercising the full surface including callback delivery, restore semantics, and product registration with duplicate IDs.
+
+      Reverted 2026-12-02: Schema-only reopen. An achieved target cannot depend on open T65, and an achieved target's fields are immutable until it is reopened. Acceptance is unchanged. The following apply restores achieved.
+
+      Achieved 2026-12-02: Schema-only restore. T65.1 was achieved on 2026-05-17. This intake reopened it because an achieved target is immutable and the validator rejects an achieved child that depends on open T65. The only ledger edit is dropping that depends_on. Acceptance text is unchanged. No product code was edited and no test was re-run in this intake; the prior achievement stands.
     tags:
     - iap
     - api
@@ -6005,7 +6162,7 @@ targets:
     - unit-test
     origin: manual
     discovered: 2026-05-17
-    achieved: 2026-05-17
+    achieved: 2026-12-02
   T65.2:
     name: StoreKit 2 backend (iap_apple.mm) — verified transactions, entitlement cache, product fetch
     status: achieved
