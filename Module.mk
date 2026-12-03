@@ -1417,6 +1417,12 @@ ge/ci-init:
 
 # ── End of 🎯T64.* ship substrate ─────────────────────────────────────────
 
-# Dep-file include for the app's own objects. Engine object .d files are
-# already picked up by their own implicit pattern-rule dep tracking.
--include $(APP_OBJ:.o=.d)
+# Dep-file include for every object under $(BUILD_DIR): engine, tests, vendor,
+# tools and the app's own. Make reads a -MMD .d file only when it is included,
+# so an object whose .d is left out is never rebuilt when a header it uses
+# changes. Until 2026-12-03 only $(APP_OBJ) was included (the old comment
+# claimed engine objects tracked themselves); a changed ge/CmdStream.h then
+# left stale engine and test objects that corrupted the codec at runtime
+# ("__next_prime overflow" in the cmdstream tests). Globbing the build tree,
+# rather than listing object variables, keeps future objects covered.
+-include $(shell find $(BUILD_DIR) -name '*.d' -type f 2>/dev/null)
