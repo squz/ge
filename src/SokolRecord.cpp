@@ -142,6 +142,7 @@ struct RecorderState {
 
     // Active frame capture state.
     std::unique_ptr<Writer> writer;
+    std::vector<std::vector<uint8_t>> prePackets;
     wire::PlayerCapabilities playerCaps{};
     sg_backend targetBackend = SG_BACKEND_DUMMY;
     bool frameActive = false;
@@ -303,12 +304,6 @@ bool fileExists(const std::string& path) {
 
 bool isGetex(const std::string& p) {
     return p.size() >= 6 && p.compare(p.size() - 6, 6, ".getex") == 0;
-}
-
-bool isCompressedFormat(sg_pixel_format fmt) {
-    return fmt == SG_PIXELFORMAT_ASTC_4x4_RGBA ||
-           fmt == SG_PIXELFORMAT_ETC2_RGBA8 ||
-           fmt == SG_PIXELFORMAT_EAC_R11;
 }
 
 bool playerSupportsPixelFormat(sg_pixel_format fmt, const PlayerTextureCaps& tc) {
@@ -815,6 +810,13 @@ void beginFrame(uint32_t seq, uint16_t contentW, uint16_t contentH,
     auto& st = state();
     std::lock_guard<std::mutex> lk(st.mu);
     st.writer = std::make_unique<Writer>(serverCache);
+    st.prePackets.clear();
+    // Bound each SP2S WebSocket packet to ~4 MB (well below spyder's 16 MB
+    // relay frame cap) so large cold-start assets (yourworld2 meshes/cubemap)
+    // stream in chunks without ever dropping the wire.
+    st.writer->setPacketSink(4u * 1024u * 1024u, [&st](std::vector<uint8_t> pkt) {
+        st.prePackets.push_back(std::move(pkt));
+    });
     st.playerCaps = playerCaps;
     st.targetBackend = sgBackendFromWire(playerCaps.sokolBackend);
     st.frameActive = true;
@@ -838,7 +840,12 @@ FrameResult endFrame() {
     st.frameActive = false;
     st.writer->frameEnd();
     res.stats = st.writer->stats();
+    res.prePackets = std::move(st.prePackets);
+    st.prePackets.clear();
     res.payload = st.writer->take();
+    size_t totalBytes = res.payload.size();
+    for (const auto& p : res.prePackets) totalBytes += p.size();
+    res.totalWireBytes = totalBytes;
     res.unsupportedCalls = st.frameUnsupported;
     res.firstUnsupportedCall = st.frameFirstUnsupported;
     res.missingShaderReason = st.frameMissingShaderReason;
@@ -1180,6 +1187,7 @@ void ge_sokol_rec_sg_begin_pass(const sg_pass* pass) {
     auto& st = ge::cmdstream::sokol::state();
     std::lock_guard<std::mutex> lk(st.mu);
     if (st.frameActive && st.writer) {
+        st.writer->setInPass(true);
         ++st.framePassCount;
         ge::cmdstream::writeSgBeginPass(*st.writer, *pass);
         if (ge::cmdstream::sokol::faultMode() == ge::cmdstream::sokol::FaultMode::WrongViewport &&
@@ -1302,6 +1310,7 @@ void ge_sokol_rec_sg_end_pass(void) {
     std::lock_guard<std::mutex> lk(st.mu);
     if (st.frameActive && st.writer) {
         ge::cmdstream::writeSgEndPass(*st.writer);
+        st.writer->setInPass(false);
     }
 }
 

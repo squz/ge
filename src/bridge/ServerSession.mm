@@ -946,7 +946,14 @@ void ServerSession::onFrameEnd() {
         i_->fallbackToH264(res.missingShaderReason);
         return;
     }
-    if (res.payload.empty()) return;
+    if (res.payload.empty() && res.prePackets.empty()) return;
+
+    for (const auto& pre : res.prePackets) {
+        if (!pre.empty()) {
+            i_->sendWire(wire::kCommandStreamMagic, pre.data(),
+                         static_cast<uint32_t>(pre.size()));
+        }
+    }
 
     // 🎯T159: emit metadata precedes its frame on the same ordered stream.
     {
@@ -962,11 +969,12 @@ void ServerSession::onFrameEnd() {
                  static_cast<uint32_t>(res.payload.size()));
 
     // Bandwidth & capture telemetry (🎯T128.2.2 / 🎯T204.2).
+    const size_t totalBytes = res.totalWireBytes ? res.totalWireBytes : res.payload.size();
     const auto now = std::chrono::steady_clock::now();
     if (res.coldFrame) {
-        SPDLOG_INFO("ServerSession: SP2S COLD frame seq={} wire={}B ops={} "
+        SPDLOG_INFO("ServerSession: SP2S COLD frame seq={} wire={}B chunks={} ops={} "
                     "passes={} draws={} full_blobs={} refs={} full_blob_bytes={} unsupported={}",
-                    i_->lastFrameSeq, res.payload.size(), res.stats.opCount,
+                    i_->lastFrameSeq, totalBytes, res.prePackets.size() + 1, res.stats.opCount,
                     res.passCount, res.drawCalls, res.stats.fullBlobCount,
                     res.stats.refBlobCount, res.stats.fullBlobBytes,
                     res.unsupportedCalls);
@@ -974,7 +982,7 @@ void ServerSession::onFrameEnd() {
         i_->bwWindowBytes = 0;
         i_->bwWindowFrames = 0;
     } else {
-        i_->bwWindowBytes += res.payload.size();
+        i_->bwWindowBytes += totalBytes;
         ++i_->bwWindowFrames;
         const double dt = std::chrono::duration<double>(now - i_->bwWindowStart).count();
         if (dt >= 2.0) {

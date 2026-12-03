@@ -37,8 +37,12 @@ void ge_cmdstream_register_shader_provider(const sg_shader_desc* (*fn)(sg_backen
 namespace ge::cmdstream::sokol {
 
 struct FrameResult {
+    // Chunked resource/blob pre-packets emitted ahead of the final draw packet
+    // so no single WebSocket frame exceeds the relay's 16 MB frame cap.
+    std::vector<std::vector<uint8_t>> prePackets;
     std::vector<uint8_t> payload;
     Writer::Stats stats{};
+    size_t totalWireBytes = 0;
     uint64_t unsupportedCalls = 0;
     std::string firstUnsupportedCall;
     std::string missingShaderReason;

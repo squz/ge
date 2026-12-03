@@ -90,8 +90,28 @@ bool Cache::put(const Hash& h, const void* data, size_t n) {
     return put(h, std::move(v));
 }
 
+bool Cache::putChunk(const Hash& h, uint32_t totalSize, uint32_t offset,
+                     const void* data, uint32_t chunkLen) {
+    if (offset > totalSize || chunkLen > totalSize - offset) return false;
+    HashKey k{h};
+    auto& buf = partials_[k];
+    if (buf.size() != totalSize) {
+        buf.assign(totalSize, 0);
+    }
+    if (chunkLen > 0 && data) {
+        std::memcpy(buf.data() + offset, data, chunkLen);
+    }
+    if (offset + chunkLen == totalSize) {
+        std::vector<uint8_t> done = std::move(buf);
+        partials_.erase(k);
+        put(h, std::move(done));
+    }
+    return true;
+}
+
 void Cache::clear() {
     map_.clear();
+    partials_.clear();
     totalBytes_ = 0;
 }
 
@@ -99,6 +119,21 @@ void Cache::clear() {
 
 Writer::Writer(Cache* serverCache) : cache_(serverCache) {
     buf_.reserve(4096);
+}
+
+void Writer::setPacketSink(size_t maxPacketBytes, PacketSink sink) {
+    maxPacketBytes_ = maxPacketBytes;
+    packetSink_ = std::move(sink);
+}
+
+void Writer::flushPacketNow() {
+    if (!packetSink_ || buf_.size() <= 16) return;
+    frameEnd();
+    std::vector<uint8_t> out;
+    out.swap(buf_);
+    packetSink_(std::move(out));
+    buf_.reserve(4096);
+    frameBegin(frameSeq_, false, frameContentW_, frameContentH_);
 }
 
 void Writer::putU8(uint8_t v) { buf_.push_back(v); }
@@ -144,6 +179,9 @@ void Writer::putOp(Op op) {
 
 void Writer::frameBegin(uint32_t seq, bool fullState,
                         uint16_t contentW, uint16_t contentH) {
+    frameSeq_ = seq;
+    frameContentW_ = contentW;
+    frameContentH_ = contentH;
     putOp(Op::FrameBegin);
     putU32(seq);
     putU8(fullState ? 1 : 0);
@@ -170,10 +208,84 @@ Hash Writer::emitBlob(const void* data, size_t n) {
         ++stats_.refBlobCount;
         return h;
     }
-    putOp(Op::Blob);
-    putHash(h);
-    putU32(static_cast<uint32_t>(n));
-    putBytes(data, n);
+    if (packetSink_ && maxPacketBytes_ > 0 &&
+        (n > maxPacketBytes_ || buf_.size() + n + 32 > maxPacketBytes_)) {
+        // Emit the blob into standalone pre-packet(s) capped at maxPacketBytes_
+        // and leave only a tiny BlobRef in the main command buffer. Because
+        // pre-packets are sent before the main packet, this works identically
+        // whether or not a render pass is currently open (no pass splitting).
+        auto makeHeader = [&](std::vector<uint8_t>& pkt) {
+            auto pushU16 = [&](uint16_t v) {
+                pkt.push_back(static_cast<uint8_t>(v));
+                pkt.push_back(static_cast<uint8_t>(v >> 8));
+            };
+            auto pushU32 = [&](uint32_t v) {
+                pkt.push_back(static_cast<uint8_t>(v));
+                pkt.push_back(static_cast<uint8_t>(v >> 8));
+                pkt.push_back(static_cast<uint8_t>(v >> 16));
+                pkt.push_back(static_cast<uint8_t>(v >> 24));
+            };
+            pushU16(static_cast<uint16_t>(Op::FrameBegin));
+            pushU32(frameSeq_);
+            pkt.push_back(0);
+            pushU16(frameContentW_);
+            pushU16(frameContentH_);
+        };
+        auto finishPkt = [&](std::vector<uint8_t>& pkt) {
+            const uint16_t endOp = static_cast<uint16_t>(Op::FrameEnd);
+            pkt.push_back(static_cast<uint8_t>(endOp));
+            pkt.push_back(static_cast<uint8_t>(endOp >> 8));
+            packetSink_(std::move(pkt));
+        };
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        if (n > maxPacketBytes_) {
+            size_t off = 0;
+            while (off < n) {
+                const size_t chunk = std::min(maxPacketBytes_, n - off);
+                std::vector<uint8_t> pkt;
+                pkt.reserve(chunk + 64);
+                makeHeader(pkt);
+                const uint16_t op = static_cast<uint16_t>(Op::BlobChunk);
+                pkt.push_back(static_cast<uint8_t>(op));
+                pkt.push_back(static_cast<uint8_t>(op >> 8));
+                pkt.insert(pkt.end(), h.begin(), h.end());
+                auto pushU32 = [&](uint32_t v) {
+                    pkt.push_back(static_cast<uint8_t>(v));
+                    pkt.push_back(static_cast<uint8_t>(v >> 8));
+                    pkt.push_back(static_cast<uint8_t>(v >> 16));
+                    pkt.push_back(static_cast<uint8_t>(v >> 24));
+                };
+                pushU32(static_cast<uint32_t>(n));
+                pushU32(static_cast<uint32_t>(off));
+                pushU32(static_cast<uint32_t>(chunk));
+                pkt.insert(pkt.end(), bytes + off, bytes + off + chunk);
+                finishPkt(pkt);
+                off += chunk;
+            }
+        } else {
+            std::vector<uint8_t> pkt;
+            pkt.reserve(n + 64);
+            makeHeader(pkt);
+            const uint16_t op = static_cast<uint16_t>(Op::Blob);
+            pkt.push_back(static_cast<uint8_t>(op));
+            pkt.push_back(static_cast<uint8_t>(op >> 8));
+            pkt.insert(pkt.end(), h.begin(), h.end());
+            const uint32_t sz = static_cast<uint32_t>(n);
+            pkt.push_back(static_cast<uint8_t>(sz));
+            pkt.push_back(static_cast<uint8_t>(sz >> 8));
+            pkt.push_back(static_cast<uint8_t>(sz >> 16));
+            pkt.push_back(static_cast<uint8_t>(sz >> 24));
+            pkt.insert(pkt.end(), bytes, bytes + n);
+            finishPkt(pkt);
+        }
+        putOp(Op::BlobRef);
+        putHash(h);
+    } else {
+        putOp(Op::Blob);
+        putHash(h);
+        putU32(static_cast<uint32_t>(n));
+        putBytes(data, n);
+    }
     sentFull_[k] = true;
     if (cache_) cache_->put(h, data, n);
     stats_.fullBlobBytes += n;
@@ -442,6 +554,22 @@ bool Reader::decode(std::span<const uint8_t> payload,
                 return false;
             }
             ++stats_.refBlobCount;
+            Cursor empty{c.p, c.p, true};
+            if (visit && !visit(op, empty, user)) return false;
+            continue;
+        }
+        if (op == Op::BlobChunk) {
+            Hash h = c.hash();
+            uint32_t totalSize = c.u32();
+            uint32_t offset = c.u32();
+            uint32_t chunkLen = c.u32();
+            auto body = c.bytes(chunkLen);
+            if (!c.ok) return false;
+            if (cache_ && !cache_->putChunk(h, totalSize, offset, body.data(), chunkLen)) {
+                return false;
+            }
+            stats_.fullBlobBytes += chunkLen;
+            if (offset + chunkLen == totalSize) ++stats_.fullBlobCount;
             Cursor empty{c.p, c.p, true};
             if (visit && !visit(op, empty, user)) return false;
             continue;

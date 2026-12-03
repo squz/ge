@@ -16,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -33,6 +34,7 @@ enum class Op : uint16_t {
     End = 0,           // end of frame (optional; length also bounds the payload)
     Blob = 1,          // hash[16] + u32 size + size bytes (full transfer)
     BlobRef = 2,       // hash[16] only (cache hit — no body)
+    BlobChunk = 3,     // hash[16] + u32 totalSize + u32 offset + u32 chunkLen + chunkLen bytes
     // Simplified draw/resource ops for the spike. Full sokol descriptor dump
     // is a later widening; these prove pass-through + cache economics.
     MakeBuffer = 10,   // u32 id, u32 size, u32 usage, Hash data
@@ -166,6 +168,10 @@ public:
     // Insert or overwrite. Returns true if this was a new key.
     bool put(const Hash& h, std::vector<uint8_t> bytes);
     bool put(const Hash& h, const void* data, size_t n);
+    // Append a chunk of a large blob (Op::BlobChunk). Once offset + chunkLen
+    // reaches totalSize, commits the assembled blob to the cache.
+    bool putChunk(const Hash& h, uint32_t totalSize, uint32_t offset,
+                  const void* data, uint32_t chunkLen);
     size_t size() const { return map_.size(); }
     size_t totalBytes() const { return totalBytes_; }
     void clear();
@@ -187,6 +193,7 @@ private:
         }
     };
     std::unordered_map<HashKey, std::vector<uint8_t>, HashKeyHash> map_;
+    std::unordered_map<HashKey, std::vector<uint8_t>, HashKeyHash> partials_;
     size_t totalBytes_ = 0;
 };
 
@@ -262,6 +269,14 @@ public:
     Stats stats() const { return stats_; }
     void resetStats() { stats_ = {}; }
 
+    // Optional packet chunking: when set, emitBlob splits blobs larger than
+    // maxPacketBytes into Op::BlobChunk pre-packets and flushes before a blob
+    // would push the current packet over maxPacketBytes (never inside a pass).
+    using PacketSink = std::function<void(std::vector<uint8_t>)>;
+    void setPacketSink(size_t maxPacketBytes, PacketSink sink);
+    void setInPass(bool inPass) { inPass_ = inPass; }
+    void flushPacketNow();
+
     // Low-level wire primitives (used by CmdStreamSg serializers).
     void putU8(uint8_t v);
     void putU16(uint16_t v);
@@ -280,6 +295,12 @@ private:
     // known present in cache_). Used to prefer BlobRef.
     std::unordered_map<std::string, bool> sentFull_;
     Stats stats_{};
+    size_t maxPacketBytes_ = 0;
+    PacketSink packetSink_{};
+    bool inPass_ = false;
+    uint32_t frameSeq_ = 0;
+    uint16_t frameContentW_ = 0;
+    uint16_t frameContentH_ = 0;
 };
 
 // ── Reader ────────────────────────────────────────────────────────
