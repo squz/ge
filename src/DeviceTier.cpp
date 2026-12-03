@@ -15,6 +15,9 @@
 
 #include "sokol_gfx.h"
 
+#include <atomic>
+#include <mutex>
+
 namespace ge {
 
 // Declared (not defined) here with external linkage so each platform's .mm/
@@ -22,6 +25,19 @@ namespace ge {
 uint64_t platformPhysRamBytes();
 
 namespace {
+
+struct StreamTierOverride {
+    std::mutex mu;
+    bool active = false;
+    bool astc = false;
+    bool etc2 = false;
+    uint64_t ramBytes = 0;
+};
+
+StreamTierOverride& streamTierOverride() {
+    static auto* s = new StreamTierOverride();
+    return *s;
+}
 
 const char* tierName(TextureTier tier) {
     switch (tier) {
@@ -48,6 +64,18 @@ int DeviceTierInfo::levelCap(int levelCount) const {
     return 0;
 }
 
+namespace detail {
+void setStreamPlayerTierOverride(bool active, bool astc, bool etc2,
+                                 uint64_t ramBytesOverride) {
+    auto& o = streamTierOverride();
+    std::lock_guard<std::mutex> lk(o.mu);
+    o.active = active;
+    o.astc = astc;
+    o.etc2 = etc2;
+    o.ramBytes = ramBytesOverride;
+}
+} // namespace detail
+
 DeviceTierInfo queryDeviceTier() {
     DeviceTierInfo info;
     if (!sg_isvalid()) {
@@ -55,14 +83,33 @@ DeviceTierInfo queryDeviceTier() {
         return info; // default-constructed: Legacy, 0 RAM, no ASTC/ETC2.
     }
 
-    info.physRamBytes = platformPhysRamBytes();
-    info.astc = textureBackendHasAstc();
-    info.etc2 = textureBackendHasEtc2();
+    bool overrideActive = false;
+    bool ovAstc = false, ovEtc2 = false;
+    uint64_t ovRam = 0;
+    {
+        auto& o = streamTierOverride();
+        std::lock_guard<std::mutex> lk(o.mu);
+        overrideActive = o.active;
+        ovAstc = o.astc;
+        ovEtc2 = o.etc2;
+        ovRam = o.ramBytes;
+    }
+
+    if (overrideActive) {
+        info.physRamBytes = ovRam ? ovRam : platformPhysRamBytes();
+        info.astc = ovAstc;
+        info.etc2 = ovEtc2;
+    } else {
+        info.physRamBytes = platformPhysRamBytes();
+        info.astc = textureBackendHasAstc();
+        info.etc2 = textureBackendHasEtc2();
+    }
     info.tier = tierFor(info.physRamBytes, info.astc);
 
     const double ramGiB = double(info.physRamBytes) / (1024.0 * 1024.0 * 1024.0);
-    SPDLOG_INFO("ge::queryDeviceTier: ram={:.2f}GiB astc={} etc2={} tier={}",
-                ramGiB, info.astc, info.etc2, tierName(info.tier));
+    SPDLOG_INFO("ge::queryDeviceTier: ram={:.2f}GiB astc={} etc2={} tier={}{}",
+                ramGiB, info.astc, info.etc2, tierName(info.tier),
+                overrideActive ? " (stream player caps)" : "");
 
     ge::appchannel::push("device_tier", nlohmann::json{
         {"ram_gib", ramGiB},

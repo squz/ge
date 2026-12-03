@@ -6,6 +6,7 @@
 #include "../render/LifecycleInject.h"
 
 #include <ge/CmdStream.h>
+#include <ge/DeviceTier.h>
 #include <ge/PlayerCaps.h>
 #include <ge/Protocol.h>
 #include <ge/SeatPolicy.h>
@@ -668,9 +669,21 @@ void ServerSession::Impl::negotiateTransport() {
     capturePixels.store(!isCmd);
     viewerNativeSize.store(isCmd);
     if (isCmd) {
+        const bool pAstc = (playerCaps.textureFormats & wire::kTexFmtAstc) != 0;
+        const bool pEtc2 = (playerCaps.textureFormats & wire::kTexFmtEtc2) != 0;
+        const auto vw = viewer.snapshot();
+        // Mobile glasses (phone/tablet) cap tile-pyramid leaf depth so 4-6 GB
+        // devices never OOM receiving desktop-sized 2.7 GB tile pyramids.
+        const uint64_t ramOverride =
+            (vw.deviceClass == 1 || vw.deviceClass == 2)
+                ? (4ull * 1024 * 1024 * 1024)
+                : 0ull;
+        detail::setStreamPlayerTierOverride(true, pAstc, pEtc2, ramOverride);
         cmdstream::sokol::resetSession();
         SPDLOG_INFO("ServerSession: full sokol dispatch cmdstream armed (backend={})",
                     sokolBackendName(playerCaps.sokolBackend));
+    } else {
+        detail::setStreamPlayerTierOverride(false, false, false, 0);
     }
 }
 
@@ -683,6 +696,7 @@ void ServerSession::Impl::fallbackToH264(const std::string& reason) {
     sessionConfig.transport = wire::kTransportH264;
     capturePixels.store(true);
     viewerNativeSize.store(false);
+    detail::setStreamPlayerTierOverride(false, false, false, 0);
     cmdstream::sokol::resetSession();
     sendWire(wire::kSessionConfigMagic, &sessionConfig, sizeof(sessionConfig));
 }

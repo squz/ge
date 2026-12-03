@@ -46,4 +46,12 @@ TextureTier tierFor(uint64_t ramBytes, bool astc);
 // Requires an initialized sokol context (else returns Legacy + logs).
 DeviceTierInfo queryDeviceTier();
 
+namespace detail {
+// 🎯T204.3: In a command-stream server session, report the connected player's
+// texture format support and device RAM budget rather than the Mac server's.
+// ramBytesOverride == 0 keeps platformPhysRamBytes().
+void setStreamPlayerTierOverride(bool active, bool astc, bool etc2,
+                                 uint64_t ramBytesOverride);
+} // namespace detail
+
 } // namespace ge

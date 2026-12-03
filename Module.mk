@@ -400,7 +400,8 @@ game: $(APP)
 # bin/$(APP_NAME)-server). Recursive make isolates variables cleanly; passing
 # BUILD_DIR=build-server on the command line also protects consumers whose
 # Makefile sets BUILD_DIR with `=` rather than `?=`.
-server:
+.PHONY: ge/server
+server ge/server:
 	$(MAKE) GE_SERVER=1 BUILD_DIR=build-server APP_NAME=$(APP_NAME) ge=$(ge) bin/$(APP_NAME)-server
 
 # Relay address is *runtime* env (spyder), not a build mode. Default local daemon.

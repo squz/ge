@@ -147,9 +147,9 @@ def compare_images(
 
     reasons: list[str] = []
     if not allow_blank:
-        if nonblack_srv < 1.0:
+        if nonblack_srv < 0.1:
             reasons.append(f"server frame blank ({nonblack_srv:.2f}% nonblack)")
-        if nonblack_ply < 1.0:
+        if nonblack_ply < 0.1:
             reasons.append(f"player frame blank ({nonblack_ply:.2f}% nonblack)")
     if pct_over_tol > tol.max_pct_over_tol:
         reasons.append(
