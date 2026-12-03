@@ -675,7 +675,7 @@ void ServerSession::Impl::negotiateTransport() {
         // Mobile glasses (phone/tablet) cap tile-pyramid leaf depth so 4-6 GB
         // devices never OOM receiving desktop-sized 2.7 GB tile pyramids.
         const uint64_t ramOverride =
-            (vw.deviceClass == 1 || vw.deviceClass == 2)
+            (vw.deviceClass == DeviceClass::Phone || vw.deviceClass == DeviceClass::Tablet)
                 ? (4ull * 1024 * 1024 * 1024)
                 : 0ull;
         detail::setStreamPlayerTierOverride(true, pAstc, pEtc2, ramOverride);

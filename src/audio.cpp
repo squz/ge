@@ -51,8 +51,8 @@ struct State {
 };
 
 State& g() {
-    static State s;
-    return s;
+    static auto* s = new State();
+    return *s;
 }
 
 } // namespace

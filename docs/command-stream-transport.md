@@ -643,4 +643,16 @@ T128 (umbrella) ── converges on ──▶ T128.3, T128.4, T128.5, T128.6, T1
 
 Fault-injection verification (`GE_CMDSTREAM_FAULT=drop_draw|swap_texture|wrong_viewport` via `tools/parity-oracle.py --live-fault-test`) confirms all three failure classes fail the oracle (`PSNR 11.8–15.1 dB`, `65.8%–99.97%` pixels over tolerance) while clean Metal replay passes bit-exact (`0.0000` mean diff).
 
+## Four-game 30 s capture coverage & server-mode quirks (🎯T204.1, 🎯T204.2)
+
+Measured 2026-12-03 over `GE_CMDSTREAM_STRICT=1` against `spyder/bin/player` (Metal macOS, 30 s title + scripted main play loop, zero unsupported/dropped `sg_*` calls, zero player/server errors, all bit-exact `0.0000` Metal parity):
+
+| Game | Cold connect | Steady state (60 fps) | Passes / Draws | Unsupported | Metal parity | Server-mode quirks |
+|---|---|---|---|---|---|---|
+| **tiltbuggy** | 1.77 MB (1 chunk, 8 blobs) | 18.9 KB/frame (~1.11 MB/s) | 1 / 6 | 0 | 0.0000 diff (2360×1640) | Landscape (`orientation=254`), `sensors=0x1` (accel; desktop Shift+drag forwards to host `AccelSynth`). Builds directly via `make server`. |
+| **multimaze2** | 11.39 MB (23 chunks, 46 blobs) | 123.4 KB/frame (~7.23 MB/s) | 65 (offscreen) / 73 | 0 | 0.0000 diff (1640×2360) | Portrait (`orientation=3`), `sensors=0x1` (accel), heavy offscreen pass graph (floor lighting, visibility, shadow accumulation, composite). Quirk: `multimaze2/Makefile` hardcoded `APP_SHADERS := build/shaders/...` instead of `$(BUILD_DIR)/shaders/...` (tracked in `multimaze2` repo). |
+| **esfera2** | 411.7 KB (1 chunk, 29 blobs) | 69.9 KB/frame (~4.09 MB/s) | 1 / 66 | 0 | 0.0000 diff (1640×2360) | Portrait/any (`orientation=0`), `sensors=0x0`, per-frame `sg_update_buffer` for sphere geometry & UI. Quirk: `esfera2/Makefile` uses `server:` for its Go matchmaking backend, hardcodes `-DGE_DIRECT_ONLY` in `CXXFLAGS`, and defines `APP_SRC`/`APP` after `-include ge/Module.mk` (tracked in `esfera2` repo; `ge/Module.mk` also provides `make ge/server`). |
+| **yourworld2** | 257.5 MB (113 chunks, 109 blobs) | 29.2 KB/frame (~1.71 MB/s) post-pyramid load (18.5 MB/frame during initial tile stream) | 1 / 97–343 | 0 | 0.0000 diff (1640×2360) | Portrait (`orientation=3`), `sensors=0x0`, requires untracked `data/` assets (`world.getp`, `meshes.bin`, `textures/cubemap/`). `DeviceTier` honors player texture/RAM caps in cmdstream mode so phones use `Capped` tier and non-ASTC devices use `Legacy` tier. Builds directly via `make server` with zero changes to `yourworld2`. |
+
+
 ```
