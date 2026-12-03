@@ -193,6 +193,19 @@ bool strictModeEnabled() {
     return envStrict;
 }
 
+// Diagnostic (GE_CMDSTREAM_BLOB_LOG=1): log every image, and every buffer or
+// update of at least kBlobLogMinBytes, so a large cold frame can be
+// attributed to the resources that fill it.
+constexpr size_t kBlobLogMinBytes = 256 * 1024;
+
+bool blobLogEnabled() {
+    static const bool on = [] {
+        const char* v = std::getenv("GE_CMDSTREAM_BLOB_LOG");
+        return v && (v[0] == '1' || v[0] == 'y' || v[0] == 'Y');
+    }();
+    return on;
+}
+
 // 🎯T204.7 Parity oracle fault-injection knob (GE_CMDSTREAM_FAULT).
 // Off unless explicitly set; mutates only the recorded SP2S wire stream while
 // leaving the server's local render untouched so parity-oracle-test proves the
@@ -957,6 +970,10 @@ void ge_sokol_rec_sg_make_buffer(sg_buffer res, const sg_buffer_desc* desc) {
     sb.order = st.nextOrder++;
     sb.id = res.id;
     sb.desc = *desc;
+    if (ge::cmdstream::sokol::blobLogEnabled() && desc->data.size >= ge::cmdstream::sokol::kBlobLogMinBytes) {
+        SPDLOG_INFO("cmdstream blob: make_buffer id={} bytes={} label={}", res.id,
+                    desc->data.size, desc->label ? desc->label : "");
+    }
     sb.desc.label = nullptr;
     if (desc->data.ptr && desc->data.size > 0) {
         const auto* p = static_cast<const uint8_t*>(desc->data.ptr);
@@ -982,6 +999,18 @@ void ge_sokol_rec_sg_make_image(sg_image res, const sg_image_desc* desc) {
     si.order = st.nextOrder++;
     si.id = res.id;
     si.desc = *desc;
+    if (ge::cmdstream::sokol::blobLogEnabled()) {
+        size_t bytes = 0;
+        int mips = 0;
+        for (int i = 0; i < SG_MAX_MIPMAPS; ++i) {
+            bytes += desc->data.mip_levels[i].size;
+            if (desc->data.mip_levels[i].size > 0) mips = i + 1;
+        }
+        SPDLOG_INFO("cmdstream blob: make_image id={} {}x{}x{} fmt={} type={} mips={} bytes={} label={}",
+                    res.id, desc->width, desc->height, desc->num_slices,
+                    static_cast<int>(desc->pixel_format), static_cast<int>(desc->type), mips,
+                    bytes, desc->label ? desc->label : "");
+    }
     si.desc.label = nullptr;
     si.desc.data = {};
     int maxMip = 0;
@@ -1142,6 +1171,9 @@ void ge_sokol_rec_sg_update_buffer(sg_buffer buf, const sg_range* data) {
         it->second.data.assign(p, p + data->size);
         it->second.dirtyUpdate = !st.frameActive;
     }
+    if (ge::cmdstream::sokol::blobLogEnabled() && data->size >= ge::cmdstream::sokol::kBlobLogMinBytes) {
+        SPDLOG_INFO("cmdstream blob: update_buffer id={} bytes={}", buf.id, data->size);
+    }
     if (st.frameActive && st.writer) {
         ge::cmdstream::writeSgUpdateBuffer(*st.writer, buf.id, data->ptr, data->size);
     }
@@ -1166,6 +1198,13 @@ void ge_sokol_rec_sg_update_image(sg_image img, const sg_image_data* data) {
             }
         }
         it->second.dirtyUpdate = !st.frameActive;
+    }
+    if (ge::cmdstream::sokol::blobLogEnabled()) {
+        size_t bytes = 0;
+        for (int i = 0; i < SG_MAX_MIPMAPS; ++i) bytes += data->mip_levels[i].size;
+        if (bytes >= ge::cmdstream::sokol::kBlobLogMinBytes) {
+            SPDLOG_INFO("cmdstream blob: update_image id={} bytes={}", img.id, bytes);
+        }
     }
     if (st.frameActive && st.writer) {
         ge::cmdstream::writeSgUpdateImage(*st.writer, img.id, *data);
