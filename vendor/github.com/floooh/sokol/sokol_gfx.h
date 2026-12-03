@@ -15283,12 +15283,23 @@ _SOKOL_PRIVATE void _sg_mtl_init_caps(void) {
         _sg.limits.max_image_array_layers = 2 * 1024;
         _sg.limits.max_texture_bindings_per_stage = _sg_min(128, SG_MAX_VIEW_BINDSLOTS);
     #else
-        // FIXME: newer iOS devices support 16k textures
+        // Start with Apple2 limits; query newer GPU families below.
         _sg.limits.max_image_size_2d = 8 * 1024;
         _sg.limits.max_image_size_cube = 8 * 1024;
         _sg.limits.max_image_size_3d = 2 * 1024;
         _sg.limits.max_image_size_array = 8 * 1024;
         _sg.limits.max_image_array_layers = 2 * 1024;
+        // Apple3+ and Mac2 support 16k cubes (Apple Metal feature tables).
+        #if (__IPHONE_OS_VERSION_MAX_ALLOWED >= 130000)
+        if (@available(iOS 13.0, *)) {
+            if ([_sg.mtl.device supportsFamily:MTLGPUFamilyApple3] ||
+                [_sg.mtl.device supportsFamily:MTLGPUFamilyMac2]) {
+                _sg.limits.max_image_size_2d = 16 * 1024;
+                _sg.limits.max_image_size_cube = 16 * 1024;
+                _sg.limits.max_image_size_array = 16 * 1024;
+            }
+        }
+        #endif
         _sg.limits.max_texture_bindings_per_stage = _sg_min(96, SG_MAX_VIEW_BINDSLOTS); // since iPhone8
     #endif
     _sg.limits.max_storage_image_bindings_per_stage = _sg.limits.max_texture_bindings_per_stage;    // shared with texture bindings
