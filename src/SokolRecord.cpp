@@ -823,6 +823,7 @@ void beginFrame(uint32_t seq, uint16_t contentW, uint16_t contentH,
     auto& st = state();
     std::lock_guard<std::mutex> lk(st.mu);
     st.writer = std::make_unique<Writer>(serverCache);
+    st.writer->setStreamFeatures(playerCaps.streamFeatures);  // 🎯T204.9
     st.prePackets.clear();
     // Bound each SP2S WebSocket packet to ~4 MB (well below spyder's 16 MB
     // relay frame cap) so large cold-start assets (yourworld2 meshes/cubemap)

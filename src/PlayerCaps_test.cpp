@@ -14,7 +14,7 @@
 
 TEST_CASE("PlayerCapabilities layout and capability bit parity") {
     static_assert(std::is_trivially_copyable_v<wire::PlayerCapabilities>);
-    CHECK(sizeof(wire::PlayerCapabilities) == 20);
+    CHECK(sizeof(wire::PlayerCapabilities) == 24);  // v2 (🎯T204.9)
     CHECK(wire::kCapCommandStream == 1u);
     CHECK(wire::kCapDualSafe == 2u);
     CHECK(wire::kCapHasAccelerometer == 4u);
@@ -47,6 +47,27 @@ TEST_CASE("PlayerCapabilities parses full v1 record and selects cmdstream") {
     CHECK(tc.astc);
     CHECK(tc.etc2);
     CHECK_FALSE(tc.eacR11);
+}
+
+TEST_CASE("PlayerCapabilities v1 record (20 bytes) parses streamFeatures as 0") {
+    wire::PlayerCapabilities in{};
+    in.version = 1;
+    in.sokolBackend = wire::kSokolBackendMetalMacOS;
+    in.transports = wire::kTransportBitCommandStream;
+    in.streamFeatures = 0xFFFFFFFFu;  // must NOT be read from a 20-byte record
+    wire::PlayerCapabilities out{};
+    REQUIRE(ge::parsePlayerCapabilities(
+        reinterpret_cast<const uint8_t*>(&in), 20, out));
+    CHECK(out.version == 1);
+    CHECK(out.streamFeatures == 0u);
+
+    in.version = wire::kPlayerCapsVersion;
+    in.streamFeatures = wire::kStreamFeatCompressedBlobs |
+                        wire::kStreamFeatBlobInventory |
+                        wire::kStreamFeatBlobResend;
+    REQUIRE(ge::parsePlayerCapabilities(
+        reinterpret_cast<const uint8_t*>(&in), sizeof(in), out));
+    CHECK(out.streamFeatures == 7u);
 }
 
 TEST_CASE("PlayerCapabilities missing record defaults to H.264-only") {

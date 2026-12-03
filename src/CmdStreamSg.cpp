@@ -61,10 +61,10 @@ void writeShaderFunc(Writer& w, const sg_shader_function& fn, Hash& outBlob,
     // kind: 0 = absent, 1 = source (utf8), 2 = bytecode
     if (fn.bytecode.ptr && fn.bytecode.size > 0) {
         outKind = 2;
-        outBlob = w.emitBlob(fn.bytecode.ptr, fn.bytecode.size);
+        outBlob = w.emitBlob(fn.bytecode.ptr, fn.bytecode.size, BlobClass::Asset);
     } else if (fn.source && fn.source[0] != '\0') {
         outKind = 1;
-        outBlob = w.emitBlob(fn.source, std::strlen(fn.source));
+        outBlob = w.emitBlob(fn.source, std::strlen(fn.source), BlobClass::Asset);
     } else {
         outKind = 0;
         outBlob = {};
@@ -130,7 +130,7 @@ void writeSgMakeBuffer(Writer& w, uint32_t id, const sg_buffer_desc& d) {
     const bool hasData = d.data.ptr && d.data.size > 0;
     Hash dataHash{};
     if (hasData) {
-        dataHash = w.emitBlob(d.data.ptr, d.data.size);
+        dataHash = w.emitBlob(d.data.ptr, d.data.size, BlobClass::Asset);
     }
     w.putOp(Op::SgMakeBuffer);
     w.putU32(id);
@@ -210,7 +210,7 @@ void writeSgMakeImage(Writer& w, uint32_t id, const sg_image_desc& d) {
     for (int i = 0; i < SG_MAX_MIPMAPS; ++i) {
         if (d.data.mip_levels[i].ptr && d.data.mip_levels[i].size > 0) {
             mipHashes[i] = w.emitBlob(d.data.mip_levels[i].ptr,
-                                      d.data.mip_levels[i].size);
+                                      d.data.mip_levels[i].size, BlobClass::Asset);
             nDataMips = static_cast<uint8_t>(i + 1);
         }
     }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <ge/CmdStream.h>
+#include <ge/Protocol.h>
 #include <ge/SessionHost.h>  // T175.6 liveSessionIds
 
 #include <lz4.h>
@@ -38,6 +39,63 @@ std::string keyOf(const Hash& h) {
     return std::string(reinterpret_cast<const char*>(h.data()), h.size());
 }
 
+void appendU16(std::vector<uint8_t>& v, uint16_t x) {
+    v.push_back(static_cast<uint8_t>(x));
+    v.push_back(static_cast<uint8_t>(x >> 8));
+}
+
+void appendU32(std::vector<uint8_t>& v, uint32_t x) {
+    v.push_back(static_cast<uint8_t>(x));
+    v.push_back(static_cast<uint8_t>(x >> 8));
+    v.push_back(static_cast<uint8_t>(x >> 16));
+    v.push_back(static_cast<uint8_t>(x >> 24));
+}
+
+uint32_t readU32(const uint8_t* p) {
+    return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) |
+           (uint32_t(p[3]) << 24);
+}
+
+uint16_t readU16(const uint8_t* p) {
+    return static_cast<uint16_t>(p[0] | (uint16_t(p[1]) << 8));
+}
+
+// LZ4-compress `n` bytes into `out` when it saves at least 1/32 of the input
+// (below that the decode cost buys nothing). False → send raw.
+bool compressLz4(const uint8_t* data, size_t n, std::vector<uint8_t>& out) {
+    if (n < kCompressMinBytes || n >= static_cast<size_t>(LZ4_MAX_INPUT_SIZE))
+        return false;
+    const int bound = LZ4_compressBound(static_cast<int>(n));
+    if (bound <= 0) return false;
+    out.resize(static_cast<size_t>(bound));
+    const int got = LZ4_compress_default(reinterpret_cast<const char*>(data),
+                                         reinterpret_cast<char*>(out.data()),
+                                         static_cast<int>(n), bound);
+    if (got <= 0 || static_cast<size_t>(got) >= n - n / 32) {
+        out.clear();
+        return false;
+    }
+    out.resize(static_cast<size_t>(got));
+    return true;
+}
+
+// Decode one BlobEx / BlobChunkEx body into `out` (rawLen bytes).
+bool decodeBlobBody(uint8_t flags, std::span<const uint8_t> body, uint32_t rawLen,
+                    std::vector<uint8_t>& out) {
+    if (flags & kBlobFlagLz4) {
+        out.resize(rawLen);
+        if (rawLen == 0) return body.empty();
+        const int got = LZ4_decompress_safe(
+            reinterpret_cast<const char*>(body.data()),
+            reinterpret_cast<char*>(out.data()),
+            static_cast<int>(body.size()), static_cast<int>(rawLen));
+        return got >= 0 && static_cast<uint32_t>(got) == rawLen;
+    }
+    if (body.size() != rawLen) return false;
+    out.assign(body.begin(), body.end());
+    return true;
+}
+
 } // namespace
 
 Hash hashBytes(const void* data, size_t n) {
@@ -67,7 +125,7 @@ const std::vector<uint8_t>* Cache::get(const Hash& h) const {
     return &it->second;
 }
 
-bool Cache::put(const Hash& h, std::vector<uint8_t> bytes) {
+bool Cache::put(const Hash& h, std::vector<uint8_t> bytes, bool persist) {
     HashKey k{h};
     auto it = map_.find(k);
     if (it != map_.end()) {
@@ -76,9 +134,45 @@ bool Cache::put(const Hash& h, std::vector<uint8_t> bytes) {
         it->second = std::move(bytes);
         return false;
     }
+    if (persist && store_) store_->store(h, bytes);
     totalBytes_ += bytes.size();
     map_.emplace(k, std::move(bytes));
     return true;
+}
+
+void Cache::markHeld(const Hash& h) {
+    map_.try_emplace(HashKey{h});
+}
+
+void Cache::erase(const Hash& h) {
+    auto it = map_.find(HashKey{h});
+    if (it == map_.end()) return;
+    totalBytes_ -= it->second.size();
+    map_.erase(it);
+}
+
+bool Cache::ensure(const Hash& h) {
+    if (map_.find(HashKey{h}) != map_.end()) {
+        if (store_) store_->touch(h);
+        return true;
+    }
+    if (!store_) return false;
+    std::vector<uint8_t> bytes;
+    if (!store_->load(h, bytes)) return false;
+    put(h, std::move(bytes));
+    return true;
+}
+
+void Cache::noteMissing(const Hash& h) {
+    std::lock_guard<std::mutex> lk(missingMu_);
+    missingList_.push_back(h);
+}
+
+std::vector<Hash> Cache::takeMissing() {
+    std::lock_guard<std::mutex> lk(missingMu_);
+    std::vector<Hash> out;
+    out.swap(missingList_);
+    return out;
 }
 
 bool Cache::put(const Hash& h, const void* data, size_t n) {
@@ -91,7 +185,7 @@ bool Cache::put(const Hash& h, const void* data, size_t n) {
 }
 
 bool Cache::putChunk(const Hash& h, uint32_t totalSize, uint32_t offset,
-                     const void* data, uint32_t chunkLen) {
+                     const void* data, uint32_t chunkLen, bool persist) {
     if (offset > totalSize || chunkLen > totalSize - offset) return false;
     HashKey k{h};
     auto& buf = partials_[k];
@@ -104,7 +198,7 @@ bool Cache::putChunk(const Hash& h, uint32_t totalSize, uint32_t offset,
     if (offset + chunkLen == totalSize) {
         std::vector<uint8_t> done = std::move(buf);
         partials_.erase(k);
-        put(h, std::move(done));
+        put(h, std::move(done), persist);
     }
     return true;
 }
@@ -191,7 +285,7 @@ void Writer::frameBegin(uint32_t seq, bool fullState,
 
 void Writer::frameEnd() { putOp(Op::FrameEnd); }
 
-Hash Writer::emitBlob(const void* data, size_t n) {
+Hash Writer::emitBlob(const void* data, size_t n, BlobClass cls) {
     // Empty / null payload: stable zero-length blob (no pointer deref).
     static const uint8_t kEmpty = 0;
     if (n == 0 || !data) {
@@ -208,94 +302,131 @@ Hash Writer::emitBlob(const void* data, size_t n) {
         ++stats_.refBlobCount;
         return h;
     }
-    if (packetSink_ && maxPacketBytes_ > 0 &&
-        (n > maxPacketBytes_ || buf_.size() + n + 32 > maxPacketBytes_)) {
-        // Emit the blob into standalone pre-packet(s) capped at maxPacketBytes_
-        // and leave only a tiny BlobRef in the main command buffer. Because
-        // pre-packets are sent before the main packet, this works identically
-        // whether or not a render pass is currently open (no pass splitting).
-        auto makeHeader = [&](std::vector<uint8_t>& pkt) {
-            auto pushU16 = [&](uint16_t v) {
-                pkt.push_back(static_cast<uint8_t>(v));
-                pkt.push_back(static_cast<uint8_t>(v >> 8));
-            };
-            auto pushU32 = [&](uint32_t v) {
-                pkt.push_back(static_cast<uint8_t>(v));
-                pkt.push_back(static_cast<uint8_t>(v >> 8));
-                pkt.push_back(static_cast<uint8_t>(v >> 16));
-                pkt.push_back(static_cast<uint8_t>(v >> 24));
-            };
-            pushU16(static_cast<uint16_t>(Op::FrameBegin));
-            pushU32(frameSeq_);
-            pkt.push_back(0);
-            pushU16(frameContentW_);
-            pushU16(frameContentH_);
-        };
-        auto finishPkt = [&](std::vector<uint8_t>& pkt) {
-            const uint16_t endOp = static_cast<uint16_t>(Op::FrameEnd);
-            pkt.push_back(static_cast<uint8_t>(endOp));
-            pkt.push_back(static_cast<uint8_t>(endOp >> 8));
-            packetSink_(std::move(pkt));
-        };
-        const auto* bytes = static_cast<const uint8_t*>(data);
-        if (n > maxPacketBytes_) {
-            size_t off = 0;
-            while (off < n) {
-                const size_t chunk = std::min(maxPacketBytes_, n - off);
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    const bool chunking = packetSink_ && maxPacketBytes_ > 0;
+
+    // Pre-packets carry a blob ahead of the main command packet, framed as
+    // FrameBegin(seq, not-cold) … FrameEnd so the player routes them like
+    // any other packet. Sent before the main packet, so this works whether
+    // or not a render pass is open (no pass splitting).
+    auto beginPkt = [&](std::vector<uint8_t>& pkt, size_t reserve) {
+        pkt.reserve(reserve + 64);
+        appendU16(pkt, static_cast<uint16_t>(Op::FrameBegin));
+        appendU32(pkt, frameSeq_);
+        pkt.push_back(0);
+        appendU16(pkt, frameContentW_);
+        appendU16(pkt, frameContentH_);
+    };
+    auto finishPkt = [&](std::vector<uint8_t>& pkt) {
+        appendU16(pkt, static_cast<uint16_t>(Op::FrameEnd));
+        packetSink_(std::move(pkt));
+    };
+
+    size_t wireBytes = 0;
+    if ((streamFeatures_ & wire::kStreamFeatCompressedBlobs) == 0) {
+        // Legacy wire: Blob / BlobChunk, raw bodies.
+        wireBytes = n;
+        if (chunking && (n > maxPacketBytes_ || buf_.size() + n + 32 > maxPacketBytes_)) {
+            if (n > maxPacketBytes_) {
+                for (size_t off = 0; off < n;) {
+                    const size_t chunk = std::min(maxPacketBytes_, n - off);
+                    std::vector<uint8_t> pkt;
+                    beginPkt(pkt, chunk);
+                    appendU16(pkt, static_cast<uint16_t>(Op::BlobChunk));
+                    pkt.insert(pkt.end(), h.begin(), h.end());
+                    appendU32(pkt, static_cast<uint32_t>(n));
+                    appendU32(pkt, static_cast<uint32_t>(off));
+                    appendU32(pkt, static_cast<uint32_t>(chunk));
+                    pkt.insert(pkt.end(), bytes + off, bytes + off + chunk);
+                    finishPkt(pkt);
+                    off += chunk;
+                }
+            } else {
                 std::vector<uint8_t> pkt;
-                pkt.reserve(chunk + 64);
-                makeHeader(pkt);
-                const uint16_t op = static_cast<uint16_t>(Op::BlobChunk);
-                pkt.push_back(static_cast<uint8_t>(op));
-                pkt.push_back(static_cast<uint8_t>(op >> 8));
+                beginPkt(pkt, n);
+                appendU16(pkt, static_cast<uint16_t>(Op::Blob));
                 pkt.insert(pkt.end(), h.begin(), h.end());
-                auto pushU32 = [&](uint32_t v) {
-                    pkt.push_back(static_cast<uint8_t>(v));
-                    pkt.push_back(static_cast<uint8_t>(v >> 8));
-                    pkt.push_back(static_cast<uint8_t>(v >> 16));
-                    pkt.push_back(static_cast<uint8_t>(v >> 24));
-                };
-                pushU32(static_cast<uint32_t>(n));
-                pushU32(static_cast<uint32_t>(off));
-                pushU32(static_cast<uint32_t>(chunk));
-                pkt.insert(pkt.end(), bytes + off, bytes + off + chunk);
+                appendU32(pkt, static_cast<uint32_t>(n));
+                pkt.insert(pkt.end(), bytes, bytes + n);
                 finishPkt(pkt);
+            }
+            putOp(Op::BlobRef);
+            putHash(h);
+        } else {
+            putOp(Op::Blob);
+            putHash(h);
+            putU32(static_cast<uint32_t>(n));
+            putBytes(data, n);
+        }
+    } else {
+        // 🎯T204.9: BlobEx / BlobChunkEx — per-blob (per-chunk) LZ4 when it
+        // saves bytes, persist hint for assets. Hash stays over raw bytes.
+        const uint8_t baseFlags =
+            cls == BlobClass::Asset ? kBlobFlagPersist : uint8_t{0};
+        std::vector<uint8_t> comp;
+        if (chunking && n > maxPacketBytes_) {
+            for (size_t off = 0; off < n;) {
+                const size_t chunk = std::min(maxPacketBytes_, n - off);
+                const bool z = compressLz4(bytes + off, chunk, comp);
+                const uint8_t* body = z ? comp.data() : bytes + off;
+                const size_t bodyLen = z ? comp.size() : chunk;
+                std::vector<uint8_t> pkt;
+                beginPkt(pkt, bodyLen);
+                appendU16(pkt, static_cast<uint16_t>(Op::BlobChunkEx));
+                pkt.insert(pkt.end(), h.begin(), h.end());
+                pkt.push_back(static_cast<uint8_t>(baseFlags | (z ? kBlobFlagLz4 : 0)));
+                appendU32(pkt, static_cast<uint32_t>(n));
+                appendU32(pkt, static_cast<uint32_t>(off));
+                appendU32(pkt, static_cast<uint32_t>(chunk));
+                appendU32(pkt, static_cast<uint32_t>(bodyLen));
+                pkt.insert(pkt.end(), body, body + bodyLen);
+                finishPkt(pkt);
+                if (z) ++stats_.compressedBlobCount;
+                wireBytes += bodyLen;
                 off += chunk;
             }
+            putOp(Op::BlobRef);
+            putHash(h);
         } else {
-            std::vector<uint8_t> pkt;
-            pkt.reserve(n + 64);
-            makeHeader(pkt);
-            const uint16_t op = static_cast<uint16_t>(Op::Blob);
-            pkt.push_back(static_cast<uint8_t>(op));
-            pkt.push_back(static_cast<uint8_t>(op >> 8));
-            pkt.insert(pkt.end(), h.begin(), h.end());
-            const uint32_t sz = static_cast<uint32_t>(n);
-            pkt.push_back(static_cast<uint8_t>(sz));
-            pkt.push_back(static_cast<uint8_t>(sz >> 8));
-            pkt.push_back(static_cast<uint8_t>(sz >> 16));
-            pkt.push_back(static_cast<uint8_t>(sz >> 24));
-            pkt.insert(pkt.end(), bytes, bytes + n);
-            finishPkt(pkt);
+            const bool z = compressLz4(bytes, n, comp);
+            const uint8_t* body = z ? comp.data() : bytes;
+            const size_t bodyLen = z ? comp.size() : n;
+            const uint8_t flags = static_cast<uint8_t>(baseFlags | (z ? kBlobFlagLz4 : 0));
+            if (z) ++stats_.compressedBlobCount;
+            wireBytes = bodyLen;
+            if (chunking && buf_.size() + bodyLen + 40 > maxPacketBytes_) {
+                std::vector<uint8_t> pkt;
+                beginPkt(pkt, bodyLen);
+                appendU16(pkt, static_cast<uint16_t>(Op::BlobEx));
+                pkt.insert(pkt.end(), h.begin(), h.end());
+                pkt.push_back(flags);
+                appendU32(pkt, static_cast<uint32_t>(n));
+                appendU32(pkt, static_cast<uint32_t>(bodyLen));
+                pkt.insert(pkt.end(), body, body + bodyLen);
+                finishPkt(pkt);
+                putOp(Op::BlobRef);
+                putHash(h);
+            } else {
+                putOp(Op::BlobEx);
+                putHash(h);
+                putU8(flags);
+                putU32(static_cast<uint32_t>(n));
+                putU32(static_cast<uint32_t>(bodyLen));
+                putBytes(body, bodyLen);
+            }
         }
-        putOp(Op::BlobRef);
-        putHash(h);
-    } else {
-        putOp(Op::Blob);
-        putHash(h);
-        putU32(static_cast<uint32_t>(n));
-        putBytes(data, n);
     }
     sentFull_[k] = true;
-    if (cache_) cache_->put(h, data, n);
+    if (cache_) cache_->markHeld(h);
     stats_.fullBlobBytes += n;
+    stats_.wireBlobBytes += wireBytes;
     ++stats_.fullBlobCount;
     return h;
 }
 
 void Writer::makeBuffer(uint32_t id, uint32_t size, uint32_t usage,
                         const void* data, size_t n) {
-    Hash h = emitBlob(data, n);
+    Hash h = emitBlob(data, n, BlobClass::Asset);
     putOp(Op::MakeBuffer);
     putU32(id);
     putU32(size);
@@ -305,7 +436,7 @@ void Writer::makeBuffer(uint32_t id, uint32_t size, uint32_t usage,
 
 void Writer::makeImage(uint32_t id, uint16_t w, uint16_t h, uint32_t pixelFormat,
                        const void* pixels, size_t n) {
-    Hash content = emitBlob(pixels, n);
+    Hash content = emitBlob(pixels, n, BlobClass::Asset);
     putOp(Op::MakeImage);
     putU32(id);
     putU16(w);
@@ -397,7 +528,7 @@ void Writer::spriteRun(uint32_t imageId, const void* verts, uint16_t nVerts,
 
 void Writer::makeSvg(uint32_t id, int16_t targetW, int16_t targetH,
                      const void* svgUtf8, size_t n) {
-    Hash h = emitBlob(svgUtf8, n);
+    Hash h = emitBlob(svgUtf8, n, BlobClass::Asset);
     putOp(Op::MakeSvg);
     putU32(id);
     putU16(static_cast<uint16_t>(targetW));
@@ -410,7 +541,7 @@ void Writer::makeText(uint32_t id, float sizePt,
                       int32_t faceIndex,
                       const void* fontBytes, size_t fontN,
                       const void* textUtf8, size_t textN) {
-    Hash fh = emitBlob(fontBytes, fontN);
+    Hash fh = emitBlob(fontBytes, fontN, BlobClass::Asset);
     Hash th = emitBlob(textUtf8, textN);
     putOp(Op::MakeText);
     putU32(id);
@@ -426,7 +557,7 @@ void Writer::makeText(uint32_t id, float sizePt,
 
 void Writer::makeEncodedImage(uint32_t id, uint8_t format,
                               const void* encoded, size_t n) {
-    Hash h = emitBlob(encoded, n);
+    Hash h = emitBlob(encoded, n, BlobClass::Asset);
     putOp(Op::MakeEncodedImage);
     putU32(id);
     putU8(format);
@@ -538,6 +669,7 @@ bool Reader::decode(std::span<const uint8_t> payload,
             if (!c.ok) return false;
             if (cache_) cache_->put(h, body.data(), body.size());
             stats_.fullBlobBytes += n;
+            stats_.wireBlobBytes += n;
             ++stats_.fullBlobCount;
             // Re-wrap as a mini cursor for the visitor (empty payload; blob
             // side-effect is the cache). Pass a cursor positioned after the op
@@ -546,12 +678,59 @@ bool Reader::decode(std::span<const uint8_t> payload,
             if (visit && !visit(op, empty, user)) return false;
             continue;
         }
+        if (op == Op::BlobEx) {
+            Hash h = c.hash();
+            const uint8_t flags = c.u8();
+            const uint32_t rawSize = c.u32();
+            const uint32_t wireSize = c.u32();
+            auto body = c.bytes(wireSize);
+            if (!c.ok) return false;
+            std::vector<uint8_t> raw;
+            if (!decodeBlobBody(flags, body, rawSize, raw)) return false;
+            if (cache_) cache_->put(h, std::move(raw), (flags & kBlobFlagPersist) != 0);
+            stats_.fullBlobBytes += rawSize;
+            stats_.wireBlobBytes += wireSize;
+            ++stats_.fullBlobCount;
+            Cursor empty{c.p, c.p, true};
+            if (visit && !visit(Op::Blob, empty, user)) return false;
+            continue;
+        }
+        if (op == Op::BlobChunkEx) {
+            Hash h = c.hash();
+            const uint8_t flags = c.u8();
+            const uint32_t totalSize = c.u32();
+            const uint32_t offset = c.u32();
+            const uint32_t rawLen = c.u32();
+            const uint32_t wireLen = c.u32();
+            auto body = c.bytes(wireLen);
+            if (!c.ok) return false;
+            std::vector<uint8_t> raw;
+            if (!decodeBlobBody(flags, body, rawLen, raw)) return false;
+            if (cache_ && !cache_->putChunk(h, totalSize, offset, raw.data(), rawLen,
+                                            (flags & kBlobFlagPersist) != 0)) {
+                return false;
+            }
+            stats_.fullBlobBytes += rawLen;
+            stats_.wireBlobBytes += wireLen;
+            if (offset + rawLen == totalSize) ++stats_.fullBlobCount;
+            Cursor empty{c.p, c.p, true};
+            if (visit && !visit(Op::BlobChunk, empty, user)) return false;
+            continue;
+        }
         if (op == Op::BlobRef) {
             Hash h = c.hash();
             if (!c.ok) return false;
-            if (!cache_ || !cache_->contains(h)) {
+            const bool inMemory = cache_ && cache_->contains(h);
+            if (!inMemory && !(cache_ && cache_->ensure(h))) {
                 ++stats_.cacheMisses;
+                missing_.push_back(h);
+                if (cache_) cache_->noteMissing(h);
                 return false;
+            }
+            if (inMemory) {
+                if (cache_->store()) cache_->store()->touch(h);
+            } else {
+                ++stats_.storeHits;
             }
             ++stats_.refBlobCount;
             Cursor empty{c.p, c.p, true};
@@ -569,6 +748,7 @@ bool Reader::decode(std::span<const uint8_t> payload,
                 return false;
             }
             stats_.fullBlobBytes += chunkLen;
+            stats_.wireBlobBytes += chunkLen;
             if (offset + chunkLen == totalSize) ++stats_.fullBlobCount;
             Cursor empty{c.p, c.p, true};
             if (visit && !visit(op, empty, user)) return false;
@@ -584,6 +764,80 @@ bool Reader::decode(std::span<const uint8_t> payload,
         if (!c.ok) return false;
     }
     return c.ok || c.p == c.end;
+}
+
+// ── Durable-cache handshake payloads (🎯T204.9) ───────────────────
+
+std::vector<std::vector<uint8_t>> encodeBlobInventory(std::span<const Hash> hashes,
+                                                      size_t maxPerMessage) {
+    if (maxPerMessage == 0) maxPerMessage = wire::kMaxInventoryHashesPerMessage;
+    std::vector<std::vector<uint8_t>> out;
+    size_t i = 0;
+    do {
+        const size_t count = std::min(maxPerMessage, hashes.size() - i);
+        const bool last = i + count == hashes.size();
+        std::vector<uint8_t> p;
+        p.reserve(sizeof(wire::BlobInventoryHeader) + count * 16);
+        appendU32(p, wire::kBlobInventoryMagic);
+        appendU16(p, wire::kBlobInventoryVersion);
+        appendU16(p, last ? wire::kBlobInventoryFinal : uint16_t{0});
+        appendU32(p, static_cast<uint32_t>(count));
+        for (size_t j = 0; j < count; ++j)
+            p.insert(p.end(), hashes[i + j].begin(), hashes[i + j].end());
+        out.push_back(std::move(p));
+        i += count;
+    } while (i < hashes.size());
+    return out;
+}
+
+bool parseBlobInventory(const uint8_t* payload, size_t len,
+                        std::vector<Hash>& out, bool& isFinal) {
+    constexpr size_t kHdr = sizeof(wire::BlobInventoryHeader);
+    if (!payload || len < kHdr) return false;
+    if (readU32(payload) != wire::kBlobInventoryMagic) return false;
+    if (readU16(payload + 4) == 0) return false;  // version
+    const uint16_t flags = readU16(payload + 6);
+    const uint32_t count = readU32(payload + 8);
+    if (count > wire::kMaxInventoryHashesPerMessage) return false;
+    if (len - kHdr < static_cast<size_t>(count) * 16) return false;
+    const uint8_t* p = payload + kHdr;
+    for (uint32_t i = 0; i < count; ++i, p += 16) {
+        Hash h;
+        std::memcpy(h.data(), p, 16);
+        out.push_back(h);
+    }
+    isFinal = (flags & wire::kBlobInventoryFinal) != 0;
+    return true;
+}
+
+std::vector<uint8_t> encodeBlobResend(std::span<const Hash> hashes) {
+    const size_t count = std::min<size_t>(hashes.size(), wire::kMaxResendHashesPerMessage);
+    std::vector<uint8_t> p;
+    p.reserve(sizeof(wire::BlobResendHeader) + count * 16);
+    appendU32(p, wire::kBlobResendMagic);
+    appendU16(p, wire::kBlobResendVersion);
+    appendU16(p, 0);
+    appendU32(p, static_cast<uint32_t>(count));
+    for (size_t j = 0; j < count; ++j)
+        p.insert(p.end(), hashes[j].begin(), hashes[j].end());
+    return p;
+}
+
+bool parseBlobResend(const uint8_t* payload, size_t len, std::vector<Hash>& out) {
+    constexpr size_t kHdr = sizeof(wire::BlobResendHeader);
+    if (!payload || len < kHdr) return false;
+    if (readU32(payload) != wire::kBlobResendMagic) return false;
+    if (readU16(payload + 4) == 0) return false;
+    const uint32_t count = readU32(payload + 8);
+    if (count > wire::kMaxResendHashesPerMessage) return false;
+    if (len - kHdr < static_cast<size_t>(count) * 16) return false;
+    const uint8_t* p = payload + kHdr;
+    for (uint32_t i = 0; i < count; ++i, p += 16) {
+        Hash h;
+        std::memcpy(h.data(), p, 16);
+        out.push_back(h);
+    }
+    return true;
 }
 
 // ── Synthetic scene ───────────────────────────────────────────────

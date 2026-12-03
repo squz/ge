@@ -165,7 +165,26 @@ struct ServerSession::Impl {
     bool handshakeDeviceInfo = false;
     bool handshakePlayerCaps = false;
     bool handshakeClosed = false;
+    // 🎯T204.9: player advertised kStreamFeatBlobInventory → hold the first
+    // frame until its final SP2H arrives (or the handshake deadline).
+    bool handshakeWantsInventory = false;
+    bool handshakeInventory = false;
     cmdstream::Cache cmdCache; // server-side "already sent" memo for SP2S
+    // 🎯T204.9 durable player cache. Guarded by inputDispatchMu.
+    //   peerInventory — hashes the primary glass said it holds (SP2H), minus
+    //                   any it later reported lost (SP2R). Re-seeds cmdCache
+    //                   whenever cmdCache is cleared (cold start).
+    //   inventoryAccum — SP2H records not yet terminated by the final flag.
+    //   inventoryDirty — peerInventory changed; merge into cmdCache on the
+    //                    render thread at the next frame.
+    //   forgetHashes   — SP2R hashes to drop from cmdCache before a resync.
+    std::vector<cmdstream::Hash> peerInventory;
+    std::vector<cmdstream::Hash> inventoryAccum;
+    std::vector<cmdstream::Hash> forgetHashes;
+    bool inventoryDirty = false;
+    // Set by SP2R: re-emit every live resource (refs for held blobs, bodies
+    // for forgotten ones) without clearing what the glass still holds.
+    std::atomic<bool> resyncRequested{false};
     cmdstream::LiveCapture live; // legacy sprite-run capture (kept for tests)
     // false when cmdstream is selected — skip multi-MB GPU readback (except
     // one-shot parity oracle frames when GE_PARITY_OUT_DIR is set).
@@ -287,6 +306,13 @@ void ServerSession::Impl::openWire(const std::string& sessionId) {
         seats.onAttach(w.get());
     }
     (void)first;
+    if (!first) {
+        // 🎯T204.9: a held-set seeded from one glass's inventory is wrong for
+        // a fan-out of several; fall back to "sent this session" only.
+        std::lock_guard<std::mutex> lk(inputDispatchMu);
+        peerInventory.clear();
+        inventoryAccum.clear();
+    }
     forceColdStart.store(true); // late joiner → next frame is cold for all
     inputThreads.emplace_back([this, w] { wireInputLoop(w); });
     SPDLOG_INFO("ServerSession: player attached (session {}), wires={} primary={}",
@@ -306,6 +332,11 @@ void ServerSession::Impl::closeWire() {
     hasPlayerCaps = false;
     playerCaps = {};
     forcedFallbackH264 = false;
+    peerInventory.clear();
+    inventoryAccum.clear();
+    forgetHashes.clear();
+    inventoryDirty = false;
+    resyncRequested.store(false);
     capturePixels.store(true);
     viewerNativeSize.store(false);
     // Disarm + destroy Writer under LiveCapture's mutex so the render
@@ -469,6 +500,11 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
             firstDeviceInfoUs.store(0);
             capturePixels.store(true);
             viewerNativeSize.store(false);
+            peerInventory.clear();
+            inventoryAccum.clear();
+            forgetHashes.clear();
+            inventoryDirty = false;
+            resyncRequested.store(false);
             cmdstream::setLiveCapture(hostSessionId, nullptr);  // T175.6
             live.resetSession();
             cmdstream::sokol::resetSession();
@@ -483,6 +519,8 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
             viewer.hasAccel.store(false, std::memory_order_relaxed);
             hasPlayerCaps = false;
             playerCaps = {};
+            peerInventory.clear();  // 🎯T204.9: it described the departed glass
+            inventoryAccum.clear();
             if (survivor) {
                 seats.promote(survivor.get());
                 promoted = survivor;
@@ -581,12 +619,16 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
         } else {
             playerCaps = parsed;
             hasPlayerCaps = true;
+            if (parsed.streamFeatures & wire::kStreamFeatBlobInventory) {
+                std::lock_guard<std::mutex> hlk(handshakeMu);
+                handshakeWantsInventory = true;
+            }
             SPDLOG_INFO("ServerSession: player PlayerCapabilities v={} backend={}({}) "
-                        "transports={:#x} shaders={:#x} textures={:#x}",
+                        "transports={:#x} shaders={:#x} textures={:#x} stream={:#x}",
                         parsed.version, parsed.sokolBackend,
                         sokolBackendName(parsed.sokolBackend),
                         parsed.transports, parsed.shaderFormats,
-                        parsed.textureFormats);
+                        parsed.textureFormats, parsed.streamFeatures);
         }
         negotiateTransport();
         {
@@ -594,6 +636,60 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
             handshakePlayerCaps = true;
         }
         handshakeCv.notify_all();
+    } else if (magic == wire::kBlobInventoryMagic) {
+        // 🎯T204.9 SP2H: hashes the glass's durable cache holds.
+        if (!seats.acceptDeviceInfo(from)) return;  // primary seat only
+        const auto* payload = reinterpret_cast<const uint8_t*>(
+            data.data() + sizeof(wire::MessageHeader));
+        const size_t avail = data.size() - sizeof(wire::MessageHeader);
+        bool isFinal = false;
+        const size_t before = inventoryAccum.size();
+        if (!cmdstream::parseBlobInventory(payload, avail, inventoryAccum, isFinal)) {
+            SPDLOG_WARN("ServerSession: malformed SP2H ({} bytes) — ignoring", avail);
+            inventoryAccum.resize(before);
+            isFinal = true;  // do not hold the handshake for a broken record
+        } else if (isFinal) {
+            size_t fanout = 0;
+            {
+                std::lock_guard<std::mutex> lk(wireSendMu);
+                fanout = wires.size();
+            }
+            if (fanout <= 1) {
+                peerInventory.insert(peerInventory.end(), inventoryAccum.begin(),
+                                     inventoryAccum.end());
+                inventoryDirty = true;
+            }
+            SPDLOG_INFO("ServerSession: SP2H blob inventory: {} hashes{}",
+                        inventoryAccum.size(),
+                        fanout <= 1 ? "" : " (ignored: fan-out to several glasses)");
+            inventoryAccum.clear();
+        }
+        if (isFinal) {
+            {
+                std::lock_guard<std::mutex> hlk(handshakeMu);
+                handshakeInventory = true;
+            }
+            handshakeCv.notify_all();
+        }
+    } else if (magic == wire::kBlobResendMagic) {
+        // 🎯T204.9 SP2R: the glass could not supply these BlobRefs. Forget
+        // them and resync: every live resource is re-emitted next frame; the
+        // forgotten hashes go out as bodies, everything else as refs.
+        const auto* payload = reinterpret_cast<const uint8_t*>(
+            data.data() + sizeof(wire::MessageHeader));
+        const size_t avail = data.size() - sizeof(wire::MessageHeader);
+        std::vector<cmdstream::Hash> lost;
+        if (!cmdstream::parseBlobResend(payload, avail, lost)) {
+            SPDLOG_WARN("ServerSession: malformed SP2R ({} bytes) — ignoring", avail);
+            return;
+        }
+        std::erase_if(peerInventory, [&](const cmdstream::Hash& h) {
+            return std::find(lost.begin(), lost.end(), h) != lost.end();
+        });
+        forgetHashes.insert(forgetHashes.end(), lost.begin(), lost.end());
+        resyncRequested.store(true);
+        SPDLOG_WARN("ServerSession: SP2R resend request for {} blob(s) (first {}) — resyncing",
+                    lost.size(), lost.empty() ? std::string("-") : cmdstream::hashHex(lost[0]));
     } else if (magic == wire::kSafeAreaMagic &&
                data.size() >= sizeof(wire::MessageHeader) + 12) {
         if (!seats.acceptSafeArea(from)) return;
@@ -859,11 +955,19 @@ void ServerSession::waitForInitialHandshake(int timeoutMs) {
             return i_->handshakeClosed || i_->handshakePlayerCaps;
         });
     }
+    // 🎯T204.9: a glass with a durable cache sends SP2H right after SP2K;
+    // the first frame must know what it holds or it re-sends every asset.
+    if (!i_->handshakeClosed && i_->handshakeWantsInventory) {
+        i_->handshakeCv.wait_until(lk, deadline, [&] {
+            return i_->handshakeClosed || i_->handshakeInventory;
+        });
+    }
     const auto waitedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start).count();
     SPDLOG_INFO("ServerSession: initial handshake ready in {}ms "
-                "(deviceInfo={} playerCaps={} transport={})",
+                "(deviceInfo={} playerCaps={} inventory={} transport={})",
                 waitedMs, i_->handshakeDeviceInfo, i_->handshakePlayerCaps,
+                i_->handshakeWantsInventory ? (i_->handshakeInventory ? "yes" : "timeout") : "n/a",
                 i_->transport.load() == wire::kTransportCommandStream ? "cmdstream" : "h264");
 }
 
@@ -984,13 +1088,33 @@ void ServerSession::onFrameBegin(int contentW, int contentH) {
     if (i_->transport.load() != wire::kTransportCommandStream) return;
     const uint32_t s = i_->seq.fetch_add(1);
     i_->lastFrameSeq = s;
-    if (i_->forceColdStart.exchange(false)) {
+    const bool coldForced = i_->forceColdStart.exchange(false);
+    if (coldForced) {
         // Render thread: safe to reset cmdstream state. Existing glasses
         // tolerate the re-sent full blobs; the newcomer needs them.
         i_->cmdCache.clear();
         i_->live.resetSession();
         cmdstream::sokol::resetSession();
         SPDLOG_INFO("ServerSession: cold frame forced for late joiner");
+    }
+    // 🎯T204.9: seed the held-set from the glass's durable-cache inventory
+    // (after any clear above), and apply SP2R forgets before a resync.
+    {
+        std::lock_guard<std::mutex> lk(i_->inputDispatchMu);
+        if (coldForced || i_->inventoryDirty) {
+            for (const auto& h : i_->peerInventory) i_->cmdCache.markHeld(h);
+            if (i_->inventoryDirty && !i_->peerInventory.empty())
+                SPDLOG_INFO("ServerSession: held-set seeded from inventory ({} hashes)",
+                            i_->peerInventory.size());
+            i_->inventoryDirty = false;
+        }
+        for (const auto& h : i_->forgetHashes) i_->cmdCache.erase(h);
+        i_->forgetHashes.clear();
+    }
+    if (i_->resyncRequested.exchange(false) && !coldForced) {
+        i_->live.resetSession();
+        cmdstream::sokol::resetSession();
+        SPDLOG_INFO("ServerSession: resync frame (player reported lost blobs)");
     }
 
     // 🎯T204.7 Parity oracle: arm local Metal readback on the requested seq.
@@ -1059,10 +1183,12 @@ void ServerSession::onFrameEnd() {
     const auto now = std::chrono::steady_clock::now();
     if (res.coldFrame) {
         SPDLOG_INFO("ServerSession: SP2S COLD frame seq={} wire={}B chunks={} ops={} "
-                    "passes={} draws={} full_blobs={} refs={} full_blob_bytes={} unsupported={}",
+                    "passes={} draws={} full_blobs={} refs={} full_blob_bytes={} "
+                    "blob_wire_bytes={} lz4_blobs={} unsupported={}",
                     i_->lastFrameSeq, totalBytes, res.prePackets.size() + 1, res.stats.opCount,
                     res.passCount, res.drawCalls, res.stats.fullBlobCount,
                     res.stats.refBlobCount, res.stats.fullBlobBytes,
+                    res.stats.wireBlobBytes, res.stats.compressedBlobCount,
                     res.unsupportedCalls);
         i_->bwWindowStart = now;
         i_->bwWindowBytes = 0;

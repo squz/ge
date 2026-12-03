@@ -6,8 +6,11 @@
 
 #include <doctest.h>
 #include <ge/CmdStream.h>
+#include <ge/Protocol.h>
 
 #include <cstring>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace ge::cmdstream;
@@ -19,6 +22,7 @@ bool skipVisit(Op op, Reader::Cursor& c, void*) {
     switch (op) {
     case Op::Blob:
     case Op::BlobRef:
+    case Op::BlobChunk:
     case Op::End:
         return true;
     case Op::FrameBegin:
@@ -514,4 +518,365 @@ TEST_CASE("image recipes: enabled registers, unregister erases, ids replace") {
     CHECK(imageRecipeCount() == before);
     CHECK(lookupImageRecipe(5301u) == nullptr);
     setImageRecipesEnabled(false); // restore default for other tests
+}
+
+// ── 🎯T204.9: compressed blobs, durable-cache inventory, resend ───────────
+
+namespace {
+
+std::vector<uint8_t> compressibleBytes(size_t n, uint8_t seed) {
+    std::vector<uint8_t> v(n);
+    for (size_t i = 0; i < n; ++i)
+        v[i] = static_cast<uint8_t>(((i / 64) * 7 + seed) & 0xff);  // long runs
+    return v;
+}
+
+std::vector<uint8_t> noiseBytes(size_t n, uint32_t seed) {
+    std::vector<uint8_t> v(n);
+    uint32_t x = seed * 2654435761u + 1;
+    for (size_t i = 0; i < n; ++i) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        v[i] = static_cast<uint8_t>(x);
+    }
+    return v;
+}
+
+// Walk a payload's top-level blob ops and report (op, flags) pairs; other
+// ops end the walk (the test payloads hold only blob ops + framing).
+struct BlobOpSeen {
+    Op op;
+    uint8_t flags;
+    uint32_t rawSize;
+    uint32_t wireSize;
+};
+std::vector<BlobOpSeen> scanBlobOps(const std::vector<uint8_t>& p) {
+    std::vector<BlobOpSeen> out;
+    Reader::Cursor c{p.data(), p.data() + p.size(), true};
+    while (c.remain()) {
+        const auto op = static_cast<Op>(c.u16());
+        if (op == Op::FrameBegin) {
+            (void)c.u32(); (void)c.u8(); (void)c.u16(); (void)c.u16();
+        } else if (op == Op::FrameEnd) {
+        } else if (op == Op::Blob) {
+            (void)c.hash();
+            const uint32_t n = c.u32();
+            (void)c.bytes(n);
+            out.push_back({op, 0, n, n});
+        } else if (op == Op::BlobRef) {
+            (void)c.hash();
+            out.push_back({op, 0, 0, 0});
+        } else if (op == Op::BlobChunk) {
+            (void)c.hash(); (void)c.u32(); (void)c.u32();
+            const uint32_t n = c.u32();
+            (void)c.bytes(n);
+            out.push_back({op, 0, n, n});
+        } else if (op == Op::BlobEx) {
+            (void)c.hash();
+            const uint8_t f = c.u8();
+            const uint32_t raw = c.u32();
+            const uint32_t wire = c.u32();
+            (void)c.bytes(wire);
+            out.push_back({op, f, raw, wire});
+        } else if (op == Op::BlobChunkEx) {
+            (void)c.hash();
+            const uint8_t f = c.u8();
+            (void)c.u32(); (void)c.u32();
+            const uint32_t raw = c.u32();
+            const uint32_t wire = c.u32();
+            (void)c.bytes(wire);
+            out.push_back({op, f, raw, wire});
+        } else {
+            break;
+        }
+    }
+    return out;
+}
+
+// In-memory BlobStore fake standing in for the player's disk store.
+struct FakeStore : BlobStore {
+    std::unordered_map<std::string, std::vector<uint8_t>> held;
+    size_t stores = 0, loads = 0, touches = 0;
+    static std::string key(const Hash& h) { return std::string(h.begin(), h.end()); }
+    bool load(const Hash& h, std::vector<uint8_t>& out) override {
+        auto it = held.find(key(h));
+        if (it == held.end()) return false;
+        ++loads;
+        out = it->second;
+        return true;
+    }
+    void store(const Hash& h, const std::vector<uint8_t>& bytes) override {
+        ++stores;
+        held[key(h)] = bytes;
+    }
+    void touch(const Hash&) override { ++touches; }
+};
+
+} // namespace
+
+TEST_CASE("cmdstream BlobEx: LZ4 when it saves bytes, raw otherwise, hash over raw") {
+    const auto text = compressibleBytes(64 * 1024, 3);
+    const auto noise = noiseBytes(64 * 1024, 9);
+    const auto tiny = compressibleBytes(100, 1);
+
+    Cache server;
+    Writer w(&server);
+    w.setStreamFeatures(wire::kStreamFeatCompressedBlobs);
+    const Hash ht = w.emitBlob(text.data(), text.size(), BlobClass::Asset);
+    const Hash hn = w.emitBlob(noise.data(), noise.size(), BlobClass::Asset);
+    const Hash hs = w.emitBlob(tiny.data(), tiny.size());
+    auto payload = w.take();
+
+    CHECK(ht == hashBytes(text.data(), text.size()));
+    CHECK(w.stats().fullBlobBytes == text.size() + noise.size() + tiny.size());
+    CHECK(w.stats().compressedBlobCount == 1);
+    CHECK(w.stats().wireBlobBytes < w.stats().fullBlobBytes);
+
+    const auto ops = scanBlobOps(payload);
+    REQUIRE(ops.size() == 3);
+    CHECK(ops[0].op == Op::BlobEx);
+    CHECK(ops[0].flags == (kBlobFlagLz4 | kBlobFlagPersist));
+    CHECK(ops[0].rawSize == text.size());
+    CHECK(ops[0].wireSize < text.size() / 4);
+    CHECK(ops[1].op == Op::BlobEx);
+    CHECK(ops[1].flags == kBlobFlagPersist);   // noise: not worth compressing
+    CHECK(ops[1].wireSize == noise.size());
+    CHECK(ops[2].op == Op::BlobEx);
+    CHECK(ops[2].flags == 0);                  // below kCompressMinBytes, transient
+
+    Cache player;
+    FakeStore store;
+    player.setStore(&store);
+    Reader r(&player);
+    CHECK(r.decode(payload, skipVisit, nullptr));
+    REQUIRE(player.get(ht));
+    CHECK(*player.get(ht) == text);
+    REQUIRE(player.get(hn));
+    CHECK(*player.get(hn) == noise);
+    REQUIRE(player.get(hs));
+    CHECK(*player.get(hs) == tiny);
+    CHECK(r.stats().fullBlobBytes == w.stats().fullBlobBytes);
+    CHECK(r.stats().wireBlobBytes == w.stats().wireBlobBytes);
+    // Persist hint: the two assets reach the durable store, the transient does not.
+    CHECK(store.stores == 2);
+    CHECK(store.held.count(FakeStore::key(ht)) == 1);
+    CHECK(store.held.count(FakeStore::key(hs)) == 0);
+}
+
+TEST_CASE("cmdstream legacy player (no streamFeatures) gets raw Blob only") {
+    const auto text = compressibleBytes(64 * 1024, 5);
+    Cache server;
+    Writer w(&server);
+    w.emitBlob(text.data(), text.size(), BlobClass::Asset);
+    auto payload = w.take();
+    const auto ops = scanBlobOps(payload);
+    REQUIRE(ops.size() == 1);
+    CHECK(ops[0].op == Op::Blob);
+    CHECK(w.stats().compressedBlobCount == 0);
+    CHECK(w.stats().wireBlobBytes == text.size());
+}
+
+TEST_CASE("cmdstream BlobChunkEx: chunked compressed pre-packets reassemble") {
+    const auto big = compressibleBytes(300 * 1024, 11);   // > 64 KB packet cap
+    const auto mid = compressibleBytes(40 * 1024, 13);    // fits one packet
+    const auto noise = noiseBytes(150 * 1024, 17);         // chunked, raw chunks
+    Cache server;
+    Writer w(&server);
+    w.setStreamFeatures(wire::kStreamFeatCompressedBlobs);
+    std::vector<std::vector<uint8_t>> pre;
+    w.setPacketSink(64 * 1024, [&](std::vector<uint8_t> p) { pre.push_back(std::move(p)); });
+    w.frameBegin(7, true, 100, 100);
+    const Hash hb = w.emitBlob(big.data(), big.size(), BlobClass::Asset);
+    const Hash hn = w.emitBlob(noise.data(), noise.size(), BlobClass::Asset);
+    const Hash hm = w.emitBlob(mid.data(), mid.size(), BlobClass::Asset);
+    w.frameEnd();
+    auto main = w.take();
+
+    size_t chunkEx = 0, lz4Chunks = 0;
+    for (const auto& p : pre) {
+        CHECK(p.size() <= 64 * 1024 + 128);
+        for (const auto& o : scanBlobOps(p)) {
+            if (o.op == Op::BlobChunkEx) {
+                ++chunkEx;
+                if (o.flags & kBlobFlagLz4) ++lz4Chunks;
+            }
+        }
+    }
+    CHECK(chunkEx == 5 + 3);      // ceil(300/64) + ceil(150/64)
+    CHECK(lz4Chunks == 5);        // noise chunks travel raw
+    // The two chunked blobs leave refs; the 40 KB one compresses small
+    // enough to ride inline in the main packet.
+    const auto mainOps = scanBlobOps(main);
+    REQUIRE(mainOps.size() == 3);
+    CHECK(mainOps[0].op == Op::BlobRef);
+    CHECK(mainOps[1].op == Op::BlobRef);
+    CHECK(mainOps[2].op == Op::BlobEx);
+    CHECK(mainOps[2].flags == (kBlobFlagLz4 | kBlobFlagPersist));
+
+    Cache player;
+    Reader r(&player);
+    for (const auto& p : pre) CHECK(r.decode(p, skipVisit, nullptr));
+    CHECK(r.decode(main, skipVisit, nullptr));
+    REQUIRE(player.get(hb));
+    CHECK(*player.get(hb) == big);
+    REQUIRE(player.get(hn));
+    CHECK(*player.get(hn) == noise);
+    REQUIRE(player.get(hm));
+    CHECK(*player.get(hm) == mid);
+}
+
+TEST_CASE("cmdstream BlobEx rejects a corrupt LZ4 body") {
+    const auto text = compressibleBytes(32 * 1024, 2);
+    Cache server;
+    Writer w(&server);
+    w.setStreamFeatures(wire::kStreamFeatCompressedBlobs);
+    w.emitBlob(text.data(), text.size());
+    auto payload = w.take();
+    // op(2) + hash(16) + flags(1) + raw(4) → wireSize at 23; claim a larger raw size.
+    REQUIRE(payload.size() > 30);
+    payload[19] = static_cast<uint8_t>(payload[19] + 1);  // rawSize + 1
+    Cache player;
+    Reader r(&player);
+    CHECK_FALSE(r.decode(payload, skipVisit, nullptr));
+    CHECK(player.size() == 0);
+}
+
+TEST_CASE("cmdstream SP2H inventory encode/parse round-trip and bounds") {
+    std::vector<Hash> hashes;
+    for (uint32_t i = 0; i < 150000; ++i) {
+        const uint32_t v[4] = {i, i * 3u, ~i, 0x5a5a5a5au};
+        Hash h;
+        std::memcpy(h.data(), v, 16);
+        hashes.push_back(h);
+    }
+    auto msgs = encodeBlobInventory(hashes);
+    REQUIRE(msgs.size() == 3);  // 65536 + 65536 + 18928
+    std::vector<Hash> got;
+    for (size_t i = 0; i < msgs.size(); ++i) {
+        bool fin = true;
+        REQUIRE(parseBlobInventory(msgs[i].data(), msgs[i].size(), got, fin));
+        CHECK(fin == (i + 1 == msgs.size()));
+    }
+    CHECK(got == hashes);
+
+    // Empty cache → one final record with no hashes.
+    auto empty = encodeBlobInventory({});
+    REQUIRE(empty.size() == 1);
+    CHECK(empty[0].size() == sizeof(wire::BlobInventoryHeader));
+    std::vector<Hash> none;
+    bool fin = false;
+    CHECK(parseBlobInventory(empty[0].data(), empty[0].size(), none, fin));
+    CHECK(fin);
+    CHECK(none.empty());
+
+    // Truncated body, bad magic, oversize count are rejected.
+    std::vector<Hash> sink;
+    CHECK_FALSE(parseBlobInventory(msgs[2].data(), msgs[2].size() - 1, sink, fin));
+    auto bad = msgs[2];
+    bad[0] ^= 0xff;
+    CHECK_FALSE(parseBlobInventory(bad.data(), bad.size(), sink, fin));
+    auto huge = empty[0];
+    const uint32_t tooMany = wire::kMaxInventoryHashesPerMessage + 1;
+    std::memcpy(huge.data() + 8, &tooMany, 4);
+    CHECK_FALSE(parseBlobInventory(huge.data(), huge.size(), sink, fin));
+
+    // SP2R round-trip.
+    auto rs = encodeBlobResend(std::span<const Hash>(hashes.data(), 3));
+    std::vector<Hash> lost;
+    REQUIRE(parseBlobResend(rs.data(), rs.size(), lost));
+    REQUIRE(lost.size() == 3);
+    CHECK(lost[2] == hashes[2]);
+    CHECK_FALSE(parseBlobResend(rs.data(), rs.size() - 1, lost));
+}
+
+TEST_CASE("cmdstream inventory-seeded server sends refs; player serves them from its store") {
+    const auto tex = compressibleBytes(256 * 1024, 21);
+    const Hash h = hashBytes(tex.data(), tex.size());
+
+    // The glass's durable store already holds the texture from a prior session.
+    FakeStore store;
+    store.held[FakeStore::key(h)] = tex;
+    auto inv = encodeBlobInventory(std::span<const Hash>(&h, 1));
+    std::vector<Hash> advertised;
+    bool fin = false;
+    REQUIRE(parseBlobInventory(inv[0].data(), inv[0].size(), advertised, fin));
+
+    // Server seeds its held-set from the inventory (ServerSession::onFrameBegin).
+    Cache server;
+    for (const auto& a : advertised) server.markHeld(a);
+    Writer w(&server);
+    w.setStreamFeatures(wire::kStreamFeatCompressedBlobs);
+    w.makeImage(1, 256, 256, 0, tex.data(), tex.size());
+    auto payload = w.take();
+    CHECK(w.stats().fullBlobCount == 0);
+    CHECK(w.stats().refBlobCount == 1);
+    CHECK(payload.size() < 128);
+
+    // Fresh player process: empty memory cache, durable store attached.
+    Cache player;
+    player.setStore(&store);
+    Reader r(&player);
+    CHECK(r.decode(payload, skipVisit, nullptr));
+    CHECK(r.stats().storeHits == 1);
+    CHECK(r.stats().cacheMisses == 0);
+    REQUIRE(player.get(h));
+    CHECK(*player.get(h) == tex);
+    CHECK(player.takeMissing().empty());
+}
+
+TEST_CASE("cmdstream stale inventory claim: miss → SP2R → server forgets → body resent") {
+    const auto tex = compressibleBytes(128 * 1024, 31);
+    const Hash h = hashBytes(tex.data(), tex.size());
+
+    // Player advertised the hash, then lost it (evicted / corrupt on disk).
+    Cache server;
+    server.markHeld(h);
+    Writer w1(&server);
+    w1.setStreamFeatures(wire::kStreamFeatCompressedBlobs);
+    w1.makeImage(1, 128, 256, 0, tex.data(), tex.size());
+    auto refOnly = w1.take();
+
+    FakeStore emptyStore;
+    Cache player;
+    player.setStore(&emptyStore);
+    Reader r1(&player);
+    CHECK_FALSE(r1.decode(refOnly, skipVisit, nullptr));
+    CHECK(r1.stats().cacheMisses == 1);
+    REQUIRE(r1.missing().size() == 1);
+    CHECK(r1.missing()[0] == h);
+
+    // Player turns the recorded misses into SP2R (PlayerWireBridge::pump).
+    auto missing = player.takeMissing();
+    REQUIRE(missing.size() == 1);
+    CHECK(player.takeMissing().empty());
+    auto sp2r = encodeBlobResend(missing);
+
+    // Server: forget the lost hashes, resync — the body goes out again.
+    std::vector<Hash> lost;
+    REQUIRE(parseBlobResend(sp2r.data(), sp2r.size(), lost));
+    for (const auto& x : lost) server.erase(x);
+    CHECK_FALSE(server.contains(h));
+    Writer w2(&server);
+    w2.setStreamFeatures(wire::kStreamFeatCompressedBlobs);
+    w2.makeImage(1, 128, 256, 0, tex.data(), tex.size());
+    auto resent = w2.take();
+    CHECK(w2.stats().fullBlobCount == 1);
+    CHECK(w2.stats().compressedBlobCount == 1);
+
+    Reader r2(&player);
+    CHECK(r2.decode(resent, skipVisit, nullptr));
+    REQUIRE(player.get(h));
+    CHECK(*player.get(h) == tex);
+    // Asset bodies refill the durable store on the way through.
+    CHECK(emptyStore.held.count(FakeStore::key(h)) == 1);
+}
+
+TEST_CASE("cmdstream server held-set keeps no body copies") {
+    const auto tex = compressibleBytes(64 * 1024, 41);
+    Cache server;
+    Writer w(&server);
+    w.emitBlob(tex.data(), tex.size());
+    CHECK(server.size() == 1);
+    CHECK(server.totalBytes() == 0);
 }
