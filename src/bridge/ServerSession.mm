@@ -177,14 +177,9 @@ struct ServerSession::Impl {
     //   inventoryAccum — SP2H records not yet terminated by the final flag.
     //   inventoryDirty — peerInventory changed; merge into cmdCache on the
     //                    render thread at the next frame.
-    //   forgetHashes   — SP2R hashes to drop from cmdCache before a resync.
     std::vector<cmdstream::Hash> peerInventory;
     std::vector<cmdstream::Hash> inventoryAccum;
-    std::vector<cmdstream::Hash> forgetHashes;
     bool inventoryDirty = false;
-    // Set by SP2R: re-emit every live resource (refs for held blobs, bodies
-    // for forgotten ones) without clearing what the glass still holds.
-    std::atomic<bool> resyncRequested{false};
     cmdstream::LiveCapture live; // legacy sprite-run capture (kept for tests)
     // false when cmdstream is selected — skip multi-MB GPU readback (except
     // one-shot parity oracle frames when GE_PARITY_OUT_DIR is set).
@@ -334,9 +329,7 @@ void ServerSession::Impl::closeWire() {
     forcedFallbackH264 = false;
     peerInventory.clear();
     inventoryAccum.clear();
-    forgetHashes.clear();
     inventoryDirty = false;
-    resyncRequested.store(false);
     capturePixels.store(true);
     viewerNativeSize.store(false);
     // Disarm + destroy Writer under LiveCapture's mutex so the render
@@ -502,9 +495,7 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
             viewerNativeSize.store(false);
             peerInventory.clear();
             inventoryAccum.clear();
-            forgetHashes.clear();
             inventoryDirty = false;
-            resyncRequested.store(false);
             cmdstream::setLiveCapture(hostSessionId, nullptr);  // T175.6
             live.resetSession();
             cmdstream::sokol::resetSession();
@@ -672,9 +663,11 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
             handshakeCv.notify_all();
         }
     } else if (magic == wire::kBlobResendMagic) {
-        // 🎯T204.9 SP2R: the glass could not supply these BlobRefs. Forget
-        // them and resync: every live resource is re-emitted next frame; the
-        // forgotten hashes go out as bodies, everything else as refs.
+        // 🎯T204.9 SP2R: the glass could not supply these BlobRefs. The packet
+        // that missed was only partly applied, so anything sent in it (or in
+        // packets the glass skipped while waiting) may be gone too. Restart
+        // cold with the held-set = inventory minus the lost hashes: inventory
+        // assets go out as refs, everything else as bodies.
         const auto* payload = reinterpret_cast<const uint8_t*>(
             data.data() + sizeof(wire::MessageHeader));
         const size_t avail = data.size() - sizeof(wire::MessageHeader);
@@ -686,8 +679,7 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
         std::erase_if(peerInventory, [&](const cmdstream::Hash& h) {
             return std::find(lost.begin(), lost.end(), h) != lost.end();
         });
-        forgetHashes.insert(forgetHashes.end(), lost.begin(), lost.end());
-        resyncRequested.store(true);
+        forceColdStart.store(true);
         SPDLOG_WARN("ServerSession: SP2R resend request for {} blob(s) (first {}) — resyncing",
                     lost.size(), lost.empty() ? std::string("-") : cmdstream::hashHex(lost[0]));
     } else if (magic == wire::kSafeAreaMagic &&
@@ -1095,10 +1087,10 @@ void ServerSession::onFrameBegin(int contentW, int contentH) {
         i_->cmdCache.clear();
         i_->live.resetSession();
         cmdstream::sokol::resetSession();
-        SPDLOG_INFO("ServerSession: cold frame forced for late joiner");
+        SPDLOG_INFO("ServerSession: cold frame forced (late joiner or SP2R)");
     }
     // 🎯T204.9: seed the held-set from the glass's durable-cache inventory
-    // (after any clear above), and apply SP2R forgets before a resync.
+    // (after any clear above).
     {
         std::lock_guard<std::mutex> lk(i_->inputDispatchMu);
         if (coldForced || i_->inventoryDirty) {
@@ -1108,13 +1100,6 @@ void ServerSession::onFrameBegin(int contentW, int contentH) {
                             i_->peerInventory.size());
             i_->inventoryDirty = false;
         }
-        for (const auto& h : i_->forgetHashes) i_->cmdCache.erase(h);
-        i_->forgetHashes.clear();
-    }
-    if (i_->resyncRequested.exchange(false) && !coldForced) {
-        i_->live.resetSession();
-        cmdstream::sokol::resetSession();
-        SPDLOG_INFO("ServerSession: resync frame (player reported lost blobs)");
     }
 
     // 🎯T204.7 Parity oracle: arm local Metal readback on the requested seq.

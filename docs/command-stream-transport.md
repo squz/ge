@@ -656,3 +656,97 @@ Measured 2026-12-03 over `GE_CMDSTREAM_STRICT=1` against `spyder/bin/player` (Me
 
 
 ```
+
+## Compressed blobs and the durable player cache (🎯T204.9, 🎯T128.5)
+
+Protocol v11 (both repos, lockstep). Everything is gated on
+`PlayerCapabilities.streamFeatures` (SP2K v2, 24 bytes; a v1 record parses
+as 0), so an old player gets the v10 wire unchanged and an old server ignores
+the new player messages.
+
+| Bit | Player promise | Server behaviour |
+|---|---|---|
+| `kStreamFeatCompressedBlobs` | decodes `Op::BlobEx` / `Op::BlobChunkEx` | sends bodies as BlobEx/BlobChunkEx: LZ4 per blob (per 4 MB chunk) when it saves ≥ 1/32, `kBlobFlagPersist` on resource-creation assets |
+| `kStreamFeatBlobInventory` | sends SP2H after SP2K | holds the first frame for the final SP2H; seeds its held-set with the hashes |
+| `kStreamFeatBlobResend` | sends SP2R on a BlobRef miss | held-set ← inventory − lost, cold frame |
+
+- **Hashes stay over raw bytes**, so BlobRef, the server held-set and the
+  player cache are indifferent to compression. Blobs under 4 KB travel raw.
+  Chunks are independent LZ4 blocks, compressed in parallel on the server.
+- **Wire ops.** `BlobEx = 4`: `hash[16] u8 flags u32 rawSize u32 wireSize
+  bytes[wireSize]`. `BlobChunkEx = 5`: `hash[16] u8 flags u32 totalRaw
+  u32 rawOffset u32 rawLen u32 wireLen bytes[wireLen]`. Flags: bit0 LZ4,
+  bit1 persist. `Reader::decode` hands them to visitors as `Blob` /
+  `BlobChunk`, so replay code needed no new cases.
+- **SP2H** (`0x53503248`) payload: `u32 magic u16 version u16 flags(bit0
+  final) u32 count` + count × 16-byte hashes, ≤ 65,536 hashes per message.
+  An empty store sends one empty final record. yourworld2's 6,221-blob
+  inventory is 99.5 KB.
+- **SP2R** (`0x53503252`) payload: same 12-byte header shape (no flags),
+  ≤ 4,096 hashes.
+- **Server held-set** (`cmdstream::Cache::markHeld`) no longer copies blob
+  bodies. Before this change it kept a second copy of everything sent (~3 GB for
+  yourworld2).
+
+**Player store** (`spyder player/src/BlobStore.cpp`): `<SDL pref path
+squz/spyder-player>/blobs/<hh>/<hash>.blob`. Each file has a 24-byte header
+(`SPB2`, encoding, raw size, 64-bit checksum) and then the body, LZ4 when that is
+smaller. Writes happen on a worker thread through a temp file and a rename. The
+directory itself is the index: a scan of 6,221 files takes 65 ms. LRU order is
+the file mtime. The budget is 4 GB on desktop and 512 MB on iOS/Android, in
+on-disk bytes; `SPYDER_BLOB_CACHE_MB` overrides it and `=0` disables the store.
+Hashes advertised in this session are pinned against eviction. A body that fails
+its checksum is deleted and reported as a miss.
+
+The first budget was 1 GB. yourworld2's desktop assets come to 3.0 GB raw and
+1.9 GB stored, so 1 GB evicted the cubemap within the first session.
+Re-hashing bodies with the 128-bit FNV on load ran at 0.77 GB/s, about 4 s for
+3 GB, so the stored checksum replaced it.
+
+**Misses never wedge the glass.** A packet that misses is only partly
+applied, and the blob bodies later in it never reach the cache while the
+server counts them as held. After a miss the player's Reader therefore skips
+every packet until a cold frame arrives (FrameBegin flag bit0, which the
+server's pre-packets now repeat). The gate expires after 2 s in case a pre-v11
+server never answers. The server answers SP2R with a full cold restart whose
+held-set is the inventory minus the lost hashes. SokolReplay closes a pass left
+open by a failed packet. A cold re-emission creates a dynamic or stream image
+empty and then replays its saved content as an update, which fixes a latent
+late-joiner bug that the resync exposed.
+
+### Measurements (2026-12-03, yourworld2, desktop player, loopback)
+
+Run: dev relay `devrelay -addr 127.0.0.1:3141`; server `GE_SERVER=127.0.0.1:3141
+bin/yourworld-server` (from the yourworld2 root); player `SPYDER_BLOB_CACHE_DIR=<dir>
+bin/player --host 127.0.0.1 --port 3141 --name yourworld --geometry 744x1133`
+for 40–45 s. Byte counts come from the server's `SP2S COLD frame wire=` line plus
+the 2-second `SP2S steady` windows (frames × avg). "Loading" counts up to the
+first window under 10 MB/s. Times are measured from the SessionConfig send. The
+"before" server is ge 9369e3a. "Cold" means an empty store; "warm" is the next
+connect with the same store.
+
+| | cold frame on wire | loading phase on wire | loading done by | first 30 s on wire |
+|---|---|---|---|---|
+| before (no compression, no store) | 257.5 MB | 2,998 MB | +9.6 s | 3,049 MB |
+| cold (LZ4, empty store) | 152.3 MB (raw 257.4) | 2,047 MB | +9.5 s | 2,089 MB |
+| warm (same store) | 0.1 MB (81 refs) | 0.1 MB | +1.2 s | 52.4 MB |
+
+- **Warm/cold:** 52.4 / 2,089 MB = **2.5 %** over the first 30 s. That 52.4 MB
+  is the steady per-frame stream (~1.7 MB/s, about 29 KB/frame of updates and
+  uniforms, which LZ4 does not shrink). Asset bytes fall from 2,047 MB to 0.1 MB.
+- **Compression** saves 41 % of the cold frame and 32 % of the loading phase.
+  Parallel chunk compression keeps the server's cold frame on time (+1.42 s
+  against +1.54 s before; serial LZ4 took +2.44 s).
+- **Loopback hides the bandwidth win.** The relay is not the bottleneck there:
+  the glass reached steady 120 fps ~8 s after connect when cold and ~5.5 s when
+  warm, the warm time going to disk loads on the render thread. At 25 MB/s
+  (good Wi-Fi) the loading phase alone is ~120 s before, ~82 s compressed and
+  ~0 s warm. Through a 2.5 MB/s public relay it is ~20 min before, ~14 min
+  compressed and ~0 warm. These are estimates from the bytes, not measured
+  link runs.
+- **Resend path (live):** a corrupted 100.8 MB cubemap file produced one
+  SP2R and one resync cold frame (the cubemap resent as 71.5 MB). The glass
+  rendered the full globe at 60 fps within ~6 s, with no sokol validation errors.
+
+Not measured yet: Jevons and the Pixel Tablet (the target's device rows), and
+an actual bandwidth-limited link.

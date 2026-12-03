@@ -675,6 +675,26 @@ bool buildPlayerCompatibleImage(RecorderState& st, const SavedImage& img,
 }
 
 void emitImageLocked(RecorderState& st, const SavedImage& img) {
+    // Dynamic / stream images cannot be created with data (sokol validation:
+    // VALIDATE_IMAGEDESC_DYNAMIC_NO_DATA). Their saved mips hold the latest
+    // update, so a cold re-emission (late joiner, or the 🎯T204.9 SP2R
+    // resync) creates them empty and then replays that content as an update.
+    if (img.desc.usage.dynamic_update || img.desc.usage.stream_update) {
+        sg_image_desc d = img.desc;
+        d.data = {};
+        writeSgMakeImage(*st.writer, img.id, d);
+        st.emittedImages.insert(img.id);
+        sg_image_data data{};
+        bool any = false;
+        for (size_t i = 0; i < img.mips.size() && i < SG_MAX_MIPMAPS; ++i) {
+            if (!img.mips[i].empty()) {
+                data.mip_levels[i] = {img.mips[i].data(), img.mips[i].size()};
+                any = true;
+            }
+        }
+        if (any) writeSgUpdateImage(*st.writer, img.id, data);
+        return;
+    }
     const PlayerTextureCaps tc = textureCapsFromPlayer(st.playerCaps);
     sg_image_desc transDesc{};
     std::vector<std::vector<uint8_t>> transMips;

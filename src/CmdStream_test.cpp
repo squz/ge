@@ -704,6 +704,12 @@ TEST_CASE("cmdstream BlobChunkEx: chunked compressed pre-packets reassemble") {
         }
     }
     CHECK(chunkEx == 5 + 3);      // ceil(300/64) + ceil(150/64)
+    // Pre-packets repeat the frame's cold flag (a resyncing glass accepts them).
+    for (const auto& p : pre) {
+        REQUIRE(p.size() > 8);
+        CHECK(p[0] == static_cast<uint8_t>(Op::FrameBegin));
+        CHECK(p[6] == 1);  // op(2) + seq(4) → flags
+    }
     CHECK(lz4Chunks == 5);        // noise chunks travel raw
     // The two chunked blobs leave refs; the 40 KB one compresses small
     // enough to ride inline in the main packet.
@@ -852,20 +858,37 @@ TEST_CASE("cmdstream stale inventory claim: miss → SP2R → server forgets →
     CHECK(player.takeMissing().empty());
     auto sp2r = encodeBlobResend(missing);
 
-    // Server: forget the lost hashes, resync — the body goes out again.
+    // Until the server answers with a cold frame, the glass skips packets:
+    // the one that missed was half-applied.
+    CHECK(player.awaitingResync());
+    {
+        Writer wn(&server);
+        wn.frameBegin(2, /*fullState=*/false);
+        wn.frameEnd();
+        auto warmPkt = wn.take();
+        Reader rs(&player);
+        CHECK_FALSE(rs.decode(warmPkt, skipVisit, nullptr));
+        CHECK(rs.stats().skippedAwaitingResync == 1);
+    }
+
+    // Server (ServerSession on SP2R): held-set = inventory minus the lost
+    // hashes, then a cold frame — the body goes out again.
     std::vector<Hash> lost;
     REQUIRE(parseBlobResend(sp2r.data(), sp2r.size(), lost));
     for (const auto& x : lost) server.erase(x);
     CHECK_FALSE(server.contains(h));
     Writer w2(&server);
     w2.setStreamFeatures(wire::kStreamFeatCompressedBlobs);
+    w2.frameBegin(3, /*fullState=*/true);
     w2.makeImage(1, 128, 256, 0, tex.data(), tex.size());
+    w2.frameEnd();
     auto resent = w2.take();
     CHECK(w2.stats().fullBlobCount == 1);
     CHECK(w2.stats().compressedBlobCount == 1);
 
     Reader r2(&player);
     CHECK(r2.decode(resent, skipVisit, nullptr));
+    CHECK_FALSE(player.awaitingResync());
     REQUIRE(player.get(h));
     CHECK(*player.get(h) == tex);
     // Asset bodies refill the durable store on the way through.

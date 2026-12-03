@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace ge::cmdstream {
@@ -166,6 +167,21 @@ bool Cache::ensure(const Hash& h) {
 void Cache::noteMissing(const Hash& h) {
     std::lock_guard<std::mutex> lk(missingMu_);
     missingList_.push_back(h);
+    if (!resyncPending_) {
+        resyncPending_ = true;
+        resyncSince_ = std::chrono::steady_clock::now();
+    }
+}
+
+bool Cache::awaitingResync() const {
+    std::lock_guard<std::mutex> lk(missingMu_);
+    return resyncPending_ &&
+           std::chrono::steady_clock::now() - resyncSince_ < kResyncTimeout;
+}
+
+void Cache::endResync() {
+    std::lock_guard<std::mutex> lk(missingMu_);
+    resyncPending_ = false;
 }
 
 std::vector<Hash> Cache::takeMissing() {
@@ -227,7 +243,9 @@ void Writer::flushPacketNow() {
     out.swap(buf_);
     packetSink_(std::move(out));
     buf_.reserve(4096);
+    const uint8_t flags = frameFlags_;
     frameBegin(frameSeq_, false, frameContentW_, frameContentH_);
+    frameFlags_ = flags;
 }
 
 void Writer::putU8(uint8_t v) { buf_.push_back(v); }
@@ -274,6 +292,7 @@ void Writer::putOp(Op op) {
 void Writer::frameBegin(uint32_t seq, bool fullState,
                         uint16_t contentW, uint16_t contentH) {
     frameSeq_ = seq;
+    frameFlags_ = fullState ? 1 : 0;
     frameContentW_ = contentW;
     frameContentH_ = contentH;
     putOp(Op::FrameBegin);
@@ -313,7 +332,9 @@ Hash Writer::emitBlob(const void* data, size_t n, BlobClass cls) {
         pkt.reserve(reserve + 64);
         appendU16(pkt, static_cast<uint16_t>(Op::FrameBegin));
         appendU32(pkt, frameSeq_);
-        pkt.push_back(0);
+        // Same cold flag as the frame: a player awaiting resync accepts the
+        // cold frame's blob pre-packets, which precede its main packet.
+        pkt.push_back(frameFlags_);
         appendU16(pkt, frameContentW_);
         appendU16(pkt, frameContentH_);
     };
@@ -365,11 +386,29 @@ Hash Writer::emitBlob(const void* data, size_t n, BlobClass cls) {
             cls == BlobClass::Asset ? kBlobFlagPersist : uint8_t{0};
         std::vector<uint8_t> comp;
         if (chunking && n > maxPacketBytes_) {
-            for (size_t off = 0; off < n;) {
+            // Chunks are independent LZ4 blocks: compress them in parallel
+            // (a 134 MB cubemap is ~34 chunks), then emit in order.
+            const size_t nChunks = (n + maxPacketBytes_ - 1) / maxPacketBytes_;
+            std::vector<std::vector<uint8_t>> zs(nChunks);
+            std::vector<char> zok(nChunks, 0);
+            const size_t workers = std::min<size_t>(
+                nChunks, std::max(1u, std::thread::hardware_concurrency()));
+            std::atomic<size_t> next{0};
+            auto work = [&] {
+                for (size_t i; (i = next.fetch_add(1)) < nChunks;) {
+                    const size_t off = i * maxPacketBytes_;
+                    zok[i] = compressLz4(bytes + off, std::min(maxPacketBytes_, n - off), zs[i]);
+                }
+            };
+            std::vector<std::thread> pool;
+            for (size_t t = 1; t < workers; ++t) pool.emplace_back(work);
+            work();
+            for (auto& t : pool) t.join();
+            for (size_t off = 0, i = 0; off < n; ++i) {
                 const size_t chunk = std::min(maxPacketBytes_, n - off);
-                const bool z = compressLz4(bytes + off, chunk, comp);
-                const uint8_t* body = z ? comp.data() : bytes + off;
-                const size_t bodyLen = z ? comp.size() : chunk;
+                const bool z = zok[i] != 0;
+                const uint8_t* body = z ? zs[i].data() : bytes + off;
+                const size_t bodyLen = z ? zs[i].size() : chunk;
                 std::vector<uint8_t> pkt;
                 beginPkt(pkt, bodyLen);
                 appendU16(pkt, static_cast<uint16_t>(Op::BlobChunkEx));
@@ -656,6 +695,20 @@ bool Reader::decode(std::span<const uint8_t> payload,
                     bool (*visit)(Op op, Cursor& c, void* user),
                     void* user) {
     Cursor c{payload.data(), payload.data() + payload.size(), true};
+    if (cache_ && cache_->awaitingResync()) {
+        // After a miss, only a cold frame (the server's SP2R answer) may run.
+        Cursor peek = c;
+        bool cold = false;
+        if (peek.u16() == static_cast<uint16_t>(Op::FrameBegin)) {
+            (void)peek.u32();  // seq
+            cold = (peek.u8() & 1) != 0 && peek.ok;
+        }
+        if (!cold) {
+            ++stats_.skippedAwaitingResync;
+            return false;
+        }
+        cache_->endResync();
+    }
     while (c.remain()) {
         uint16_t raw = c.u16();
         if (!c.ok) return false;
