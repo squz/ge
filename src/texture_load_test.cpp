@@ -16,6 +16,23 @@
 using ge::resolveTexturePath;
 using ge::textureCandidatePaths;
 
+TEST_CASE("ASTC square footprints round each mip to complete 16-byte blocks") {
+    const std::pair<sg_pixel_format, int> formats[] = {
+        {SG_PIXELFORMAT_ASTC_4x4_RGBA, 4}, {SG_PIXELFORMAT_ASTC_5x5_RGBA, 5},
+        {SG_PIXELFORMAT_ASTC_6x6_RGBA, 6}, {SG_PIXELFORMAT_ASTC_8x8_RGBA, 8},
+        {SG_PIXELFORMAT_ASTC_10x10_RGBA, 10}, {SG_PIXELFORMAT_ASTC_12x12_RGBA, 12},
+    };
+    for (auto [format, block] : formats) {
+        for (int edge : {1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 2048, 4096, 6144, 8192}) {
+            CAPTURE(block);
+            CAPTURE(edge);
+            const int blocks = (edge + block - 1) / block;
+            CHECK(sg_query_row_pitch(format, edge, 1) == blocks * 16);
+            CHECK(sg_query_surface_pitch(format, edge, edge, 1) == blocks * blocks * 16);
+        }
+    }
+}
+
 TEST_CASE("textureCandidatePaths prefers ASTC then ETC2 then PNG (🎯T167)") {
     auto c = textureCandidatePaths("data/tex/globe", /*hasAstc=*/true,
                                    /*hasEtc2=*/true);

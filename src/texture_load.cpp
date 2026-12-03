@@ -106,6 +106,16 @@ sg_pixel_format formatForEncoding(uint16_t enc) {
     switch (static_cast<ge::GeTexEncoding>(enc)) {
     case ge::GeTexEncoding::Astc4x4:
         return SG_PIXELFORMAT_ASTC_4x4_RGBA;
+    case ge::GeTexEncoding::Astc5x5:
+        return SG_PIXELFORMAT_ASTC_5x5_RGBA;
+    case ge::GeTexEncoding::Astc6x6:
+        return SG_PIXELFORMAT_ASTC_6x6_RGBA;
+    case ge::GeTexEncoding::Astc8x8:
+        return SG_PIXELFORMAT_ASTC_8x8_RGBA;
+    case ge::GeTexEncoding::Astc10x10:
+        return SG_PIXELFORMAT_ASTC_10x10_RGBA;
+    case ge::GeTexEncoding::Astc12x12:
+        return SG_PIXELFORMAT_ASTC_12x12_RGBA;
     case ge::GeTexEncoding::Etc2Rgba8:
         return SG_PIXELFORMAT_ETC2_RGBA8;
     case ge::GeTexEncoding::Png:
@@ -537,7 +547,7 @@ GpuTexture loadCube(const std::string& facePrefix) {
     out.type = SG_IMAGETYPE_CUBE;
     out.format = d.pixel_format;
     SPDLOG_INFO("ge::loadCube: {}* {} {}x{} mips={}", facePrefix,
-                enc == ge::GeTexEncoding::Astc4x4   ? "ASTC"
+                enc != ge::GeTexEncoding::Png && enc != ge::GeTexEncoding::Etc2Rgba8 ? "ASTC"
                 : enc == ge::GeTexEncoding::Etc2Rgba8 ? "ETC2"
                                                       : "PNG",
                 faceW, faceH, nMips);
