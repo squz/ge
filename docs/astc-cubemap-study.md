@@ -1,0 +1,57 @@
+# Native ASTC cubemap evidence, 4 December 2026
+
+YourWorld2's compression study exercised the native cube loader on Pixel
+Tablet (Tensor G2 / Mali-G710, Vulkan) and Pippa iPad Air 5 (M1, Metal).
+The engine work is local: canonical commits dffa094, 56112db and 8832d07;
+the consumer's equivalent tested pin is 2aba8cc, based on its older pin.
+No engine release or remote publication is implied.
+
+GETX IDs for ASTC 5×5, 6×6, 8×8, 10×10 and 12×12 append to the existing
+values. Sokol backend format maps and capability checks support these square
+footprints; row and surface sizing round every mip to whole 16-byte blocks.
+The standalone dummy-backend pitch oracle passes 90 format/dimension cases,
+including tiny mip tails and non-power-of-two dimensions. YourWorld2's
+`make test` passed 460 engine suites and 145 app suites on the tested pin.
+The existing engine encoder remains medium-effort 4×4; the research cooker
+uses astcenc 5.3.0 to supply the other footprints.
+
+The complete native matrix contains 13 candidates plus the packaged baseline
+on each device. Candidate face sizes range from 2048 to 16384, including
+6144 and 12288; native footprints include 4×4, 6×6, 8×8 and 12×12.
+Each trial checks the answering build and asset hashes, actual GPU validity,
+format, dimensions, mip count and compressed bytes, then exercises real
+pan, zoom, carousel and Vatican-loupe rendering. A fallback, invalid resource,
+stale build or unexpected format cannot count as a successful candidate.
+5×5 and 10×10 are covered by the pitch oracle and backend maps, but were not
+separately rendered on these physical devices. Unsupported hardware was not
+available for a physical fallback test.
+
+Pippa reports and successfully renders 12288- and 16384-pixel faces after
+runtime GPU-family detection replaces the unconditional iOS 8192 cap. The
+policy uses 16384 for Apple3-or-newer and Mac2, retaining 8192 for older
+families. Pixel reports 32768; the common tested upper bound is 16384.
+Pippa's 16384/8×8 trial holds about 60 FPS but reaches a 2056 MiB physical
+high-water mark during loading; capability does not establish a safe game
+memory policy. The selected 8192/8×8 research pack uses 128 MiB of compressed
+GPU payload. Ten-minute loupe trials average 60.00 FPS on Pippa and 40.38
+on Pixel. These are optimized instrumented Debug frame-loop measurements,
+not compositor-presented or Release performance claims.
+
+Evidence is retained in the sibling YourWorld2 repository:
+
+- docs/cubemap-study-2026-12.json: curated numerical results, source recipe,
+  environment, format and asset identities.
+- docs/multiband-imagery.md: methodology, scope and remaining production work.
+- build/reports/cubemap-study/report.html and evidence/: standalone report,
+  raw emitted samples and captured comparisons (local generated artifacts).
+
+The matrix completed in durable lab jobs 2944, 2945, 2950, 2952 and 2953;
+ten-minute trials completed in 2946 and 2947. The application gate passed
+in 2957. This evidence supports engine targets T214 and T215. It does not
+approve the study's new color fit or ship a higher-resolution production pack.
+
+The study also found that SessionHost clamps dt to 100 ms before perfTick,
+onUpdate and frame-time recording. One non-headline short Pixel sample and
+one soak window reach the ceiling, censoring the actual stall duration.
+Baseline and balanced-pack short samples do not hit it. Raw timing telemetry
+is a separate open target T216; these results explicitly retain that residue.
