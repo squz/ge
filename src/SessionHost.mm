@@ -278,6 +278,10 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
         if (server->armSink) host.setArmStateSink(server->armSink);
         if (server->bindDb) server->bindDb(host.context().db());
         if (server->bindSession) server->bindSession(host.context().sessionId());  // T175.8
+        // Apply any already-received initial DeviceInfo (child-session
+        // handshake) so factory(ctx) sees the player's real viewport/device
+        // class from the very first call.
+        host.refreshFrame(0.0f);
     }
 
     // 🎯T136 Crash diagnostics: gate the callback guards (below) on the same

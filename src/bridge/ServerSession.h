@@ -50,6 +50,11 @@ public:
 
     // Spawn the relay connection thread (returns immediately).
     void start();
+    // Child-session mode (GE_WIRE_SESSION): block briefly until the player's
+    // initial DeviceInfo + PlayerCapabilities handshake arrives (or timeout),
+    // so factory(ctx) sees the player's real dimensions and DeviceTier before
+    // opening GPU textures/tile pyramids. No-op in mother mode.
+    void waitForInitialHandshake(int timeoutMs = 3000);
     // Tear down: stop capture, close sockets, join threads.
     void stop();
 

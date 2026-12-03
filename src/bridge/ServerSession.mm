@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <map>
 
 #include <mach-o/dyld.h>
@@ -47,6 +48,10 @@ extern char** environ;
 namespace ge {
 
 namespace {
+
+// DeviceTier RAM assumed for a phone or tablet stream player, which reports
+// no RAM figure of its own.
+constexpr uint64_t kStreamPlayerAssumedRamBytes = 4ull * 1024 * 1024 * 1024;
 
 // Minimal JSON string-field extractor (moved from StreamClient).
 std::string jsonStr(const std::string& json, const std::string& key) {
@@ -155,6 +160,11 @@ struct ServerSession::Impl {
     wire::PlayerCapabilities playerCaps{};
     bool forcedFallbackH264 = false; // 🎯T128.2.4 missing shader variant fallback
     std::atomic<int64_t> firstDeviceInfoUs{0}; // grace window for SP2K after DeviceInfo
+    std::mutex handshakeMu;
+    std::condition_variable handshakeCv;
+    bool handshakeDeviceInfo = false;
+    bool handshakePlayerCaps = false;
+    bool handshakeClosed = false;
     cmdstream::Cache cmdCache; // server-side "already sent" memo for SP2S
     cmdstream::LiveCapture live; // legacy sprite-run capture (kept for tests)
     // false when cmdstream is selected — skip multi-MB GPU readback (except
@@ -537,6 +547,23 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
             firstDeviceInfoUs.store(nowUs);
         }
         negotiateTransport();
+        if (transport.load() == wire::kTransportCommandStream) {
+            const bool pAstc = (playerCaps.textureFormats & wire::kTexFmtAstc) != 0;
+            const bool pEtc2 = (playerCaps.textureFormats & wire::kTexFmtEtc2) != 0;
+            const auto vw = viewer.snapshot();
+            // The player reports no RAM figure, so a phone or tablet glass is
+            // assumed to have kStreamPlayerAssumedRamBytes for DeviceTier.
+            const uint64_t ramOverride =
+                (vw.deviceClass == DeviceClass::Phone || vw.deviceClass == DeviceClass::Tablet)
+                    ? kStreamPlayerAssumedRamBytes
+                    : 0ull;
+            detail::setStreamPlayerTierOverride(true, pAstc, pEtc2, ramOverride);
+        }
+        {
+            std::lock_guard<std::mutex> hlk(handshakeMu);
+            handshakeDeviceInfo = true;
+        }
+        handshakeCv.notify_all();
     } else if (magic == wire::kPlayerCapsMagic) {
         if (!seats.acceptDeviceInfo(from)) {
             SPDLOG_INFO("ServerSession: ignoring PlayerCapabilities from non-primary seat");
@@ -562,6 +589,11 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
                         parsed.textureFormats);
         }
         negotiateTransport();
+        {
+            std::lock_guard<std::mutex> hlk(handshakeMu);
+            handshakePlayerCaps = true;
+        }
+        handshakeCv.notify_all();
     } else if (magic == wire::kSafeAreaMagic &&
                data.size() >= sizeof(wire::MessageHeader) + 12) {
         if (!seats.acceptSafeArea(from)) return;
@@ -800,8 +832,48 @@ void ServerSession::start() {
     i_->sidebandThread = std::thread([this] { i_->sidebandLoop(); });
 }
 
+namespace {
+// After DeviceInfo, how long to wait for a PlayerCapabilities record that a
+// legacy player may never send.
+constexpr int kPlayerCapsGraceMs = 250;
+} // namespace
+
+void ServerSession::waitForInitialHandshake(int timeoutMs) {
+    if (!i_->childMode) return;
+    const auto start = std::chrono::steady_clock::now();
+    const auto deadline = start + std::chrono::milliseconds(timeoutMs);
+    std::unique_lock<std::mutex> lk(i_->handshakeMu);
+    // Wait until DeviceInfo + PlayerCapabilities arrive (or session closes).
+    // If DeviceInfo arrives first from a legacy player that never sends SP2K,
+    // wait at most 250ms more for PlayerCapabilities before proceeding.
+    i_->handshakeCv.wait_until(lk, deadline, [&] {
+        return i_->handshakeClosed ||
+               (i_->handshakeDeviceInfo && i_->handshakePlayerCaps) ||
+               i_->handshakeDeviceInfo;
+    });
+    if (!i_->handshakeClosed && i_->handshakeDeviceInfo && !i_->handshakePlayerCaps) {
+        const auto capsDeadline = std::min(
+            deadline,
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(kPlayerCapsGraceMs));
+        i_->handshakeCv.wait_until(lk, capsDeadline, [&] {
+            return i_->handshakeClosed || i_->handshakePlayerCaps;
+        });
+    }
+    const auto waitedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    SPDLOG_INFO("ServerSession: initial handshake ready in {}ms "
+                "(deviceInfo={} playerCaps={} transport={})",
+                waitedMs, i_->handshakeDeviceInfo, i_->handshakePlayerCaps,
+                i_->transport.load() == wire::kTransportCommandStream ? "cmdstream" : "h264");
+}
+
 void ServerSession::stop() {
     if (!i_->running.exchange(false)) return;
+    {
+        std::lock_guard<std::mutex> hlk(i_->handshakeMu);
+        i_->handshakeClosed = true;
+    }
+    i_->handshakeCv.notify_all();
     if (i_->sideband) i_->sideband->close();
     {
         std::lock_guard<std::mutex> lk(i_->wireSendMu);

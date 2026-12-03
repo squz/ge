@@ -95,6 +95,11 @@ void runServer(Factory factory, const SessionHostConfig& config) {
 
     auto server = std::make_shared<ServerSession>(host, port, name, sc);
     server->start();
+    // In per-session child mode (GE_WIRE_SESSION), wait briefly for the
+    // player's initial DeviceInfo + PlayerCapabilities so factory(ctx) sees
+    // the glass's real dimensions and DeviceTier (ASTC/ETC2/mobile RAM) before
+    // opening GPU textures or tile pyramids.
+    server->waitForInitialHandshake(3000);
     SPDLOG_INFO("runServer: '{}' streaming to relay {}:{}", name, host, port);
 
     // Offscreen drawable only — player is the glass. Not a user-facing window.
