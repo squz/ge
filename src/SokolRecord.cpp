@@ -192,6 +192,24 @@ bool strictModeEnabled() {
     return envStrict;
 }
 
+// 🎯T204.7 Parity oracle fault-injection knob (GE_CMDSTREAM_FAULT).
+// Off unless explicitly set; mutates only the recorded SP2S wire stream while
+// leaving the server's local render untouched so parity-oracle-test proves the
+// oracle rejects dropped draws, swapped textures, and wrong viewports.
+enum class FaultMode { None, DropDraw, SwapTexture, WrongViewport };
+
+FaultMode faultMode() {
+    static const FaultMode mode = [] {
+        const char* v = std::getenv("GE_CMDSTREAM_FAULT");
+        if (!v || !*v) return FaultMode::None;
+        if (std::strcmp(v, "drop_draw") == 0)      return FaultMode::DropDraw;
+        if (std::strcmp(v, "swap_texture") == 0)   return FaultMode::SwapTexture;
+        if (std::strcmp(v, "wrong_viewport") == 0) return FaultMode::WrongViewport;
+        return FaultMode::None;
+    }();
+    return mode;
+}
+
 // ── Shader provider matching (🎯T128.2.4) ────────────────────────────────────
 
 bool shaderFuncMatches(const sg_shader_function& a, const sg_shader_function& b) {
@@ -1164,6 +1182,13 @@ void ge_sokol_rec_sg_begin_pass(const sg_pass* pass) {
     if (st.frameActive && st.writer) {
         ++st.framePassCount;
         ge::cmdstream::writeSgBeginPass(*st.writer, *pass);
+        if (ge::cmdstream::sokol::faultMode() == ge::cmdstream::sokol::FaultMode::WrongViewport &&
+            pass->swapchain.width > 0 && pass->swapchain.height > 0) {
+            ge::cmdstream::writeSgApplyViewport(
+                *st.writer, 0.f, 0.f,
+                float(pass->swapchain.width) * 0.5f,
+                float(pass->swapchain.height) * 0.5f, true);
+        }
     }
 }
 
@@ -1172,9 +1197,13 @@ void ge_sokol_rec_sg_apply_viewport(int x, int y, int width, int height,
     auto& st = ge::cmdstream::sokol::state();
     std::lock_guard<std::mutex> lk(st.mu);
     if (st.frameActive && st.writer) {
+        float w = float(width), h = float(height);
+        if (ge::cmdstream::sokol::faultMode() == ge::cmdstream::sokol::FaultMode::WrongViewport) {
+            w *= 0.5f;
+            h *= 0.5f;
+        }
         ge::cmdstream::writeSgApplyViewport(*st.writer, float(x), float(y),
-                                            float(width), float(height),
-                                            origin_top_left);
+                                            w, h, origin_top_left);
     }
 }
 
@@ -1183,6 +1212,10 @@ void ge_sokol_rec_sg_apply_viewportf(float x, float y, float width, float height
     auto& st = ge::cmdstream::sokol::state();
     std::lock_guard<std::mutex> lk(st.mu);
     if (st.frameActive && st.writer) {
+        if (ge::cmdstream::sokol::faultMode() == ge::cmdstream::sokol::FaultMode::WrongViewport) {
+            width *= 0.5f;
+            height *= 0.5f;
+        }
         ge::cmdstream::writeSgApplyViewport(*st.writer, x, y, width, height,
                                             origin_top_left);
     }
@@ -1222,7 +1255,20 @@ void ge_sokol_rec_sg_apply_bindings(const sg_bindings* bindings) {
     auto& st = ge::cmdstream::sokol::state();
     std::lock_guard<std::mutex> lk(st.mu);
     if (st.frameActive && st.writer) {
-        ge::cmdstream::writeSgApplyBindings(*st.writer, *bindings);
+        sg_bindings b = *bindings;
+        if (ge::cmdstream::sokol::faultMode() == ge::cmdstream::sokol::FaultMode::SwapTexture) {
+            for (int vi = 0; vi < SG_MAX_VIEW_BINDSLOTS; ++vi) {
+                if (b.views[vi].id == SG_INVALID_ID) continue;
+                for (const auto& kv : st.views) {
+                    if (kv.first != b.views[vi].id &&
+                        kv.second.desc.texture.image.id != SG_INVALID_ID) {
+                        b.views[vi].id = kv.first;
+                        break;
+                    }
+                }
+            }
+        }
+        ge::cmdstream::writeSgApplyBindings(*st.writer, b);
     }
 }
 
@@ -1241,7 +1287,11 @@ void ge_sokol_rec_sg_draw(int base_element, int num_elements, int num_instances)
     auto& st = ge::cmdstream::sokol::state();
     std::lock_guard<std::mutex> lk(st.mu);
     if (st.frameActive && st.writer) {
-        ++st.frameDrawCalls;
+        const size_t idx = st.frameDrawCalls++;
+        if (ge::cmdstream::sokol::faultMode() == ge::cmdstream::sokol::FaultMode::DropDraw &&
+            idx == 0) {
+            return;
+        }
         ge::cmdstream::writeSgDraw(*st.writer, base_element, num_elements,
                                    num_instances);
     }

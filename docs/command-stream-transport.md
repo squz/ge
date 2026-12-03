@@ -621,4 +621,26 @@ T128 (umbrella) ── converges on ──▶ T128.3, T128.4, T128.5, T128.6, T1
   `bf97631`.
 - Still in tree: `src/TextureEncoder.cpp`, `include/ge/GeTexFormat.h`,
   `vendor/github.com/ARM-software/astc-encoder`, `vendor/github.com/wolfpld/etcpak`.
+
+---
+
+## Sizing policy — command-stream vs H.264 (🎯T204.4)
+
+| Rung | Surface size | `pixelsPerPt` | Rationale |
+|---|---|---|---|
+| **Command stream (`SP2S`)** | Exact viewer pixel dimensions (`DeviceInfo.width × DeviceInfo.height`) via `SokolContext::setVirtualSize`, bypassing macOS `NSWindow` display-height clamping | Viewer's reported `pixelRatio` | Replay draws directly into the player's swapchain pixels with zero scaling; touch/mouse coordinates map 1:1. |
+| **H.264 video (`SP2V`)** | Viewer aspect ratio capped at `GE_H264_MAX_EDGE` (default **2048 px** on the long edge; set `GE_H264_MAX_EDGE=0` for unclipped viewer size), rounded down to even dimensions for 4:2:0 | Scaled proportionally (`viewerPpt × surfaceW / viewerW`) | Explicit pixel budget keeps software/hardware H.264 encode/decode within 60 fps real-time envelope on 2560×1600+ tablets and high-DPI phones. |
+
+## Parity oracle & per-backend tolerances (🎯T204.7)
+
+`tools/parity-oracle.py` compares the server's local reference capture (`GE_PARITY_OUT_DIR` + `GE_PARITY_FRAME_SEQ` → `server_<seq>.png`) against the player's GPU readback of the same sequence number (`SPYDER_PARITY_OUT_DIR` + `SPYDER_PARITY_SEQ` → `player_<seq>.png`).
+
+| Backend pair | Channel tol (LSB) | Max pixels > tol | Max mean diff | Min PSNR | Rationale |
+|---|---|---|---|---|---|
+| `metal` (Metal server → Metal macOS/iOS/Sim player) | ±2 | 0.10% | 0.50 | 45.0 dB | Same MSL dialect and Apple Metal rasterizer rules. Same-GPU Metal-to-Metal replays bit-exact (`max_diff=0`, `mean_diff=0.0000` on tiltbuggy 2360×1640); ±2 LSB allows cross-GPU filter/blend rounding between Mac and iPhone/iPad. |
+| `vulkan` (Metal server → Vulkan Android player) | ±4 | 0.50% | 1.50 | 36.0 dB | Distinct GPU triangle-edge tie-break rules, SPIR-V math precision, and hardware ASTC/ETC2 block decoder rounding (±2–3 LSB). |
+| `gles3` (Metal server → GLES3 Android fallback player) | ±6 | 1.00% | 2.50 | 32.0 dB | GLES3 shader precision qualifiers, BGRA↔RGBA upload swizzle, and ETC2/RGBA8 fallback texture decoding. |
+
+Fault-injection verification (`GE_CMDSTREAM_FAULT=drop_draw|swap_texture|wrong_viewport` via `tools/parity-oracle.py --live-fault-test`) confirms all three failure classes fail the oracle (`PSNR 11.8–15.1 dB`, `65.8%–99.97%` pixels over tolerance) while clean Metal replay passes bit-exact (`0.0000` mean diff).
+
 ```

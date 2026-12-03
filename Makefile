@@ -22,7 +22,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
         ledger-check ledger-land \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-        protocol-parity-test sokol-record-test \
+        protocol-parity-test sokol-record-test parity-oracle-test \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
         prebuild-libge prebuild-libge-ios-arm64 prebuild-libge-ios-arm64-simulator \
         prebuild-libge-android-arm64 \
@@ -58,7 +58,7 @@ cell.%:
 # which release.yml already defers for cost, so the gate rides the local
 # standing path that /cv actually runs. Incremental after the first build.
 bullseye: ruby-test python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-          protocol-parity-test sokol-record-test unit-test
+          protocol-parity-test sokol-record-test parity-oracle-test unit-test
 	@git diff --quiet && git diff --cached --quiet \
 	  && echo "✓ no uncommitted changes to tracked files" \
 	  || { echo "✗ uncommitted changes to tracked files"; \
@@ -166,6 +166,10 @@ sokol-record-test:
 	    -framework VideoToolbox -framework CoreMotion -framework StoreKit \
 	    -o build/sokol-record-test
 	@build/sokol-record-test
+
+# 🎯T204.7: parity oracle self-test (clean pass + dropped draw / swapped texture / wrong viewport fail).
+parity-oracle-test:
+	@python3 tools/parity-oracle.py --self-test
 
 # ── Prebuilt static libs (🎯T73) ───────────────────────────────────
 #
