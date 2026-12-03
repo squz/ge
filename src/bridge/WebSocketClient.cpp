@@ -7,9 +7,13 @@
 
 #include "wire_input.h"
 
+#include <atomic>
+#include <cerrno>
 #include <mutex>
 #include <sstream>
 #include <vector>
+
+#include <poll.h>
 
 using asio::ip::tcp;
 
@@ -140,17 +144,31 @@ private:
             p += n;
             len -= n;
         }
-        if (len > 0) {
-            asio::error_code ec;
-            asio::read(socket_, asio::buffer(p, len), ec);
-            if (ec) {
-                // SO_RCVTIMEO fires EAGAIN — treat as a soft timeout, not a fatal error
-                if (ec == asio::error::would_block || ec == asio::error::try_again) {
-                    return false;
-                }
+        // Wait for readability in short slices that re-check open_, then read
+        // what is available. asio's synchronous read on a socket its async
+        // connect left in internal non-blocking mode waits in poll() with no
+        // timeout, and close() from another thread did not reliably wake it:
+        // ServerSession::stop() then hung forever joining the sideband
+        // thread, so a stream server connected to a relay ignored SIGTERM
+        // (2026-12-03: eight orphaned tiltbuggy-server processes).
+        while (len > 0) {
+            if (!open_) return false;
+            pollfd pfd{socket_.native_handle(), POLLIN, 0};
+            const int ready = ::poll(&pfd, 1, kReadPollSliceMs);
+            if (ready < 0 && errno != EINTR) {
                 open_ = false;
                 return false;
             }
+            if (ready <= 0) continue;
+            asio::error_code ec;
+            const size_t n = socket_.read_some(asio::buffer(p, len), ec);
+            if (ec == asio::error::would_block || ec == asio::error::try_again) continue;
+            if (ec || n == 0) {
+                open_ = false;
+                return false;
+            }
+            p += n;
+            len -= n;
         }
         return true;
     }
@@ -262,7 +280,9 @@ private:
     std::mutex writeMtx_;
     bool serverSide_;
     std::vector<char> preread_;  // bytes over-read during HTTP upgrade
-    bool open_ = true;
+    std::atomic<bool> open_{true};
+    // How long readExact blocks before re-checking whether close() was called.
+    static constexpr int kReadPollSliceMs = 200;
 };
 
 std::shared_ptr<WsConnection> connectWebSocket(
