@@ -153,6 +153,7 @@ struct ServerSession::Impl {
     bool hasPlayerCaps = false;
     wire::PlayerCapabilities playerCaps{};
     bool forcedFallbackH264 = false; // 🎯T128.2.4 missing shader variant fallback
+    std::atomic<int64_t> firstDeviceInfoUs{0}; // grace window for SP2K after DeviceInfo
     cmdstream::Cache cmdCache; // server-side "already sent" memo for SP2S
     cmdstream::LiveCapture live; // legacy sprite-run capture (kept for tests)
     // false when cmdstream is selected — skip multi-MB GPU readback (except
@@ -213,6 +214,7 @@ struct ServerSession::Impl {
 
 void ServerSession::Impl::onEncoded(VideoEncoder::Frame f) {
     if (!f.data || f.size == 0) return;
+    if (transport.load() == wire::kTransportCommandStream) return;
     uint32_t s = seq.fetch_add(1);
     uint8_t flags = f.isKeyframe ? 1 : 0;
     uint32_t payloadSize = uint32_t(sizeof(flags) + sizeof(s) + f.size);
@@ -438,7 +440,8 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
         if (lastWireGone && childMode) {
             SPDLOG_INFO("ServerSession: session {} wire closed — child "
                         "exiting", childSession);
-            std::exit(0);
+            if (auto log = spdlog::default_logger()) log->flush();
+            _exit(0);
         }
         if (lastWireGone) {
             // Last glass gone: reset stream state. Mirrors closeWire minus
@@ -452,6 +455,7 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
             encW = encH = 0;
             transport.store(wire::kTransportH264);
             forcedFallbackH264 = false;
+            firstDeviceInfoUs.store(0);
             capturePixels.store(true);
             viewerNativeSize.store(false);
             cmdstream::setLiveCapture(hostSessionId, nullptr);  // T175.6
@@ -526,6 +530,11 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
                     info.safeX, info.safeY, info.safeW, info.safeH,
                     info.drawSafeX, info.drawSafeY, info.drawSafeW, info.drawSafeH,
                     info.capabilities);
+        if (firstDeviceInfoUs.load() == 0) {
+            const auto nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            firstDeviceInfoUs.store(nowUs);
+        }
         negotiateTransport();
     } else if (magic == wire::kPlayerCapsMagic) {
         if (!seats.acceptDeviceInfo(from)) {
@@ -732,7 +741,8 @@ void ServerSession::Impl::sidebandLoop() {
     if (running.load()) {
         SPDLOG_INFO("ServerSession: sideband closed (replaced or relay gone) "
                     "— exiting superseded server process");
-        std::exit(0);
+        if (auto log = spdlog::default_logger()) log->flush();
+        _exit(0);
     }
 }
 
@@ -845,6 +855,27 @@ void ServerSession::onCapturedFrame(const std::uint8_t* px, int w, int h) {
             }
         }
         return;
+    }
+
+    // Wait briefly for the player's DeviceInfo + PlayerCapabilities (SP2K)
+    // handshake before spinning up VideoToolbox H.264. Modern players send
+    // SP2K immediately after DeviceInfo and negotiate cmdstream within ~5ms,
+    // so skipping pre-handshake H.264 avoids 200ms of wasted VT init and
+    // stray H.264 AUs arriving on a cmdstream player. Legacy players that
+    // never send SP2K start H.264 after the 150ms grace window.
+    if (!i_->encoder) {
+        const int64_t diUs = i_->firstDeviceInfoUs.load();
+        if (diUs == 0) return;
+        const bool capsKnown = [&] {
+            std::lock_guard<std::mutex> lk(i_->inputDispatchMu);
+            return i_->hasPlayerCaps || i_->forcedFallbackH264;
+        }();
+        if (!capsKnown) {
+            const int64_t nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (nowUs - diUs < 150000) return;
+        }
+        if (i_->transport.load() == wire::kTransportCommandStream) return;
     }
 
     // Encode at the CAPTURED frame's actual dimensions (StreamClient's original

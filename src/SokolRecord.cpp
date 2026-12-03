@@ -51,13 +51,13 @@ namespace {
 using ShaderProviderFn = const sg_shader_desc* (*)(sg_backend);
 
 std::mutex& providerMu() {
-    static std::mutex m;
-    return m;
+    static auto* m = new std::mutex();
+    return *m;
 }
 
 std::vector<ShaderProviderFn>& shaderProviders() {
-    static std::vector<ShaderProviderFn> v;
-    return v;
+    static auto* v = new std::vector<ShaderProviderFn>();
+    return *v;
 }
 
 // ── Saved live resources (tracks everything created since sg_setup) ──────────
@@ -179,8 +179,8 @@ struct RecorderState {
 };
 
 RecorderState& state() {
-    static RecorderState s;
-    return s;
+    static auto* s = new RecorderState();
+    return *s;
 }
 
 bool strictModeEnabled() {
