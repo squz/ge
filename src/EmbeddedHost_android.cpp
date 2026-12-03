@@ -46,7 +46,7 @@ using GetFrameTimestamps = EGLBoolean (*)(EGLDisplay, EGLSurface, EGLuint64KHR, 
 // A frame stays pending this many frames at most; after that what is unknown
 // stays unknown.
 constexpr std::size_t kPendingFrames = 32;
-constexpr GLuint kQueryPool = 8;
+constexpr GLuint kQueryPool = 32;
 
 std::int64_t nowNs() {
     timespec t{};
@@ -67,7 +67,9 @@ struct EmbeddedHost::M {
         FrameTiming t;
         EGLuint64KHR eglFrame = 0;
         bool hasEglFrame = false;
-        GLuint query = 0;
+        // One timer query per GPU section, in order; labels alongside.
+        std::vector<GLuint> queries;
+        std::vector<const char*> labels;
         bool gpuDone = false;
         bool presentDone = false;
     };
@@ -186,7 +188,8 @@ struct EmbeddedHost::M {
             if (timers && !freeQueries.empty())
                 glDeleteQueries(GLsizei(freeQueries.size()), freeQueries.data());
             for (auto& p : pending)
-                if (p.query) glDeleteQueries(1, &p.query);
+                if (!p.queries.empty())
+                    glDeleteQueries(GLsizei(p.queries.size()), p.queries.data());
             sg_shutdown();
         }
         detachSurface();
@@ -200,14 +203,20 @@ struct EmbeddedHost::M {
         if (timers) glGetIntegerv(kGpuDisjoint, &disjoint);
         for (auto& p : pending) {
             if (!p.gpuDone) {
+                // The last query ends last: when it is in, all are.
                 GLuint available = 0;
-                glGetQueryObjectuiv(p.query, GL_QUERY_RESULT_AVAILABLE, &available);
+                glGetQueryObjectuiv(p.queries.back(), GL_QUERY_RESULT_AVAILABLE, &available);
                 if (available) {
-                    GLuint ns = 0;
-                    glGetQueryObjectuiv(p.query, GL_QUERY_RESULT, &ns);
-                    p.t.gpuNs = disjoint ? -1 : std::int64_t(ns);
-                    freeQueries.push_back(p.query);
-                    p.query = 0;
+                    std::int64_t total = 0;
+                    for (std::size_t i = 0; i < p.queries.size(); i++) {
+                        GLuint ns = 0;
+                        glGetQueryObjectuiv(p.queries[i], GL_QUERY_RESULT, &ns);
+                        p.t.sections.push_back({p.labels[i], disjoint ? -1 : std::int64_t(ns)});
+                        total += ns;
+                    }
+                    p.t.gpuNs = disjoint ? -1 : total;
+                    freeQueries.insert(freeQueries.end(), p.queries.begin(), p.queries.end());
+                    p.queries.clear();
                     p.gpuDone = true;
                 }
             }
@@ -227,7 +236,8 @@ struct EmbeddedHost::M {
                && ((pending.front().gpuDone && pending.front().presentDone)
                    || pending.size() > kPendingFrames)) {
             auto& p = pending.front();
-            if (p.query) freeQueries.push_back(p.query);  // abandoned: reused once the GPU is done
+            // Abandoned queries are reused; beginning one again discards its old result.
+            freeQueries.insert(freeQueries.end(), p.queries.begin(), p.queries.end());
             done.push_back(p.t);
             pending.pop_front();
         }
@@ -271,13 +281,24 @@ std::uint64_t EmbeddedHost::beginFrame() {
     m->querySize();
     if (m->timestampsOn)
         m->current.hasEglFrame = m->nextFrameId(m->display, m->surface, &m->current.eglFrame);
-    if (m->timers && !m->freeQueries.empty()) {
-        m->current.query = m->freeQueries.back();
-        m->freeQueries.pop_back();
-        glBeginQuery(kTimeElapsed, m->current.query);
-    }
     m->inFrame = true;
+    gpuSection("frame");
     return m->frame;
+}
+
+void EmbeddedHost::gpuSection(const char* label) {
+    if (!m->inFrame || !m->timers) return;
+    if (!m->current.queries.empty()) glEndQuery(kTimeElapsed);
+    if (m->freeQueries.empty()) {
+        GLuint q = 0;
+        glGenQueries(1, &q);
+        m->freeQueries.push_back(q);
+    }
+    GLuint q = m->freeQueries.back();
+    m->freeQueries.pop_back();
+    m->current.queries.push_back(q);
+    m->current.labels.push_back(label);
+    glBeginQuery(kTimeElapsed, q);
 }
 
 Pass EmbeddedHost::swapchainPass(const float clearRgba[4]) {
@@ -304,11 +325,11 @@ Pass EmbeddedHost::swapchainPass(const float clearRgba[4]) {
         sg_commit();
         if (!mm->inFrame) return;
         mm->inFrame = false;
-        if (mm->current.query) glEndQuery(kTimeElapsed);
+        if (!mm->current.queries.empty()) glEndQuery(kTimeElapsed);
         mm->current.t.submitNs = nowNs();
         eglSwapBuffers(mm->display, mm->surface);
         M::Pending p = mm->current;
-        p.gpuDone = p.query == 0;
+        p.gpuDone = p.queries.empty();
         p.presentDone = !p.hasEglFrame;
         mm->pending.push_back(p);
         mm->poll();

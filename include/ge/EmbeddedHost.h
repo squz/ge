@@ -47,6 +47,13 @@ public:
         std::uint64_t frame = 0;
         std::int64_t  submitNs = 0;            // swapchain pass ended (CPU)
         std::int64_t  gpuNs = -1;              // GPU time from beginFrame to present
+        // The GPU time of each section (gpuSection), in order; their sum is gpuNs.
+        // A section's ns is -1 when the measurement was disjoint.
+        struct GpuSection {
+            const char*  label;
+            std::int64_t ns;
+        };
+        std::vector<GpuSection> sections;
         std::int64_t  renderingCompleteNs = 0; // GPU finished the frame
         std::int64_t  latchNs = 0;             // compositor took it
         std::int64_t  presentNs = 0;           // display showed it
@@ -77,8 +84,13 @@ public:
     bool ready() const;
 
     // Opens a frame: picks up the surface size and starts its GPU timer.
-    // Returns the frame's number, which its FrameTiming carries.
+    // Returns the frame's number, which its FrameTiming carries. GPU time
+    // from here is counted under the section "frame" until gpuSection.
     std::uint64_t beginFrame();
+    // From here, the frame's GPU time counts under label (a string that
+    // outlives the host, such as a literal), until the next section or the
+    // end of the swapchain pass.
+    void gpuSection(const char* label);
     // The frame's swapchain pass. Ending it ends the pass, commits, stops the
     // GPU timer and presents. One per frame, after beginFrame.
     Pass swapchainPass(const float clearRgba[4]);
