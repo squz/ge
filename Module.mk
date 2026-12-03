@@ -670,8 +670,16 @@ ge/app-icons: $(ge/ICON_GEN) $(ge/APP_ICON_SVG)
 ge/TEST_BIN = bin/ge-test
 
 .PHONY: unit-test
-unit-test: $(ge/TEST_BIN)
+unit-test: $(ge/TEST_BIN) ge/astc-pitch-test
 	$(ge/TEST_BIN)
+
+.PHONY: ge/astc-pitch-test
+ge/astc-pitch-test: $(BUILD_DIR)/ge-astc-pitch-test
+	$<
+
+$(BUILD_DIR)/ge-astc-pitch-test: $(ge)/tools/astc-pitch-test.cpp $(ge)/vendor/github.com/floooh/sokol/sokol_gfx.h
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -O2 -I$(ge)/vendor/github.com/floooh/sokol $< -o $@
 
 # TilePackFormat_test.cpp calls ge::cookTilePack() (tools/TilePackWriter.cpp,
 # 🎯T168.1 — not part of libge.a), so its object and astcenc (the encoder it
