@@ -195,6 +195,13 @@ struct ServerSession::Impl {
     size_t bwWindowFrames = 0;
     // Legacy Present path (not used for 60 fps goal).
 
+    // 🎯T218: wires whose player advertised kStreamFeatAudio (any seat — a
+    // spectator hears the game too), mapped to "has had the stream config".
+    // Guarded by wireSendMu; audioConfig is the latest config payload.
+    std::map<const void*, bool> audioWires;
+    std::vector<uint8_t> audioConfig;
+    void noteAudioCaps(const std::vector<char>& data, SeatId from);
+
     void sidebandLoop();
     void openWire(const std::string& sessionId);
     void closeWire();
@@ -344,6 +351,7 @@ void ServerSession::Impl::closeWire() {
             if (w) w->close();
         }
         wires.clear();
+        audioWires.clear();
         if (wire) wire->close();
         wire.reset();
     }
@@ -464,6 +472,7 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
                                            return x.get() == w.get();
                                        }),
                         wires.end());
+            audioWires.erase(w.get());
             for (auto it = wireBySession.begin(); it != wireBySession.end();) {
                 auto sp = it->second.lock();
                 if (!sp || sp.get() == w.get()) it = wireBySession.erase(it);
@@ -594,6 +603,7 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
         }
         handshakeCv.notify_all();
     } else if (magic == wire::kPlayerCapsMagic) {
+        noteAudioCaps(data, from);  // 🎯T218: every seat may hear the game
         if (!seats.acceptDeviceInfo(from)) {
             SPDLOG_INFO("ServerSession: ignoring PlayerCapabilities from non-primary seat");
             return;
@@ -751,6 +761,23 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
             SPDLOG_WARN("ServerSession: SP2T snapshot apply failed "
                         "(db={} n={})", workingDb ? 1 : 0, n);
         }
+    }
+}
+
+void ServerSession::Impl::noteAudioCaps(const std::vector<char>& data, SeatId from) {
+    wire::PlayerCapabilities caps{};
+    if (!parsePlayerCapabilities(reinterpret_cast<const uint8_t*>(data.data()) +
+                                     sizeof(wire::MessageHeader),
+                                 data.size() - sizeof(wire::MessageHeader), caps))
+        return;
+    const bool wants = (caps.streamFeatures & wire::kStreamFeatAudio) != 0;
+    std::lock_guard<std::mutex> lk(wireSendMu);
+    if (!wants) {
+        audioWires.erase(from);
+    } else if (!audioWires.count(from)) {
+        audioWires[from] = false;
+        SPDLOG_INFO("ServerSession: player plays SP2O game audio (audio wires={})",
+                    audioWires.size());
     }
 }
 
@@ -1070,6 +1097,45 @@ void ServerSession::onCapturedFrame(const std::uint8_t* px, int w, int h) {
             w, h, 60, [this](VideoEncoder::Frame f) { i_->onEncoded(f); });
     }
     i_->encoder->encode(px, static_cast<size_t>(w) * 4);
+}
+
+void ServerSession::sendAudio(const std::uint8_t* payload, std::size_t n,
+                              bool isConfig) {
+    auto frame = [](uint32_t len) {
+        std::vector<uint8_t> m(sizeof(wire::MessageHeader) + len);
+        const wire::MessageHeader hdr{wire::kAudioMagic, len};
+        std::memcpy(m.data(), &hdr, sizeof(hdr));
+        return m;
+    };
+    std::vector<uint8_t> msg = frame(static_cast<uint32_t>(n));
+    std::memcpy(msg.data() + sizeof(wire::MessageHeader), payload, n);
+    std::lock_guard<std::mutex> lk(i_->wireSendMu);
+    if (isConfig) {
+        i_->audioConfig = msg;
+        for (auto& [seat, configured] : i_->audioWires) configured = false;
+    }
+    for (auto& w : i_->wires) {
+        if (!w || !w->isOpen()) continue;
+        auto it = i_->audioWires.find(w.get());
+        if (it == i_->audioWires.end()) continue;
+        if (!it->second) {
+            if (i_->audioConfig.empty()) continue;  // no config yet: hold data
+            w->sendBinary(i_->audioConfig.data(), i_->audioConfig.size());
+            it->second = true;
+            if (isConfig) continue;  // the config was this message
+        }
+        w->sendBinary(msg.data(), msg.size());
+    }
+}
+
+bool ServerSession::audioListening() const {
+    std::lock_guard<std::mutex> lk(i_->wireSendMu);
+    return !i_->audioWires.empty();
+}
+
+std::uint32_t ServerSession::latestFrameSeq() const {
+    const uint32_t s = i_->seq.load();
+    return s == 0 ? 0 : s - 1;
 }
 
 std::atomic<bool>* ServerSession::capturePixelsFlag() { return &i_->capturePixels; }

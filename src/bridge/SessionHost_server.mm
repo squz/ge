@@ -17,6 +17,7 @@
 
 #include "../RunDirect.h"
 #include "ServerSession.h"
+#include "StreamAudio.h"
 
 #include <ge/Protocol.h>
 #include <ge/SessionHost.h>
@@ -56,9 +57,17 @@ void adoptConsoleProcessIdentity() {
 #endif
 }
 
+// 🎯T218: select the dummy audio driver at static-initialisation time, so a
+// game that touches SDL audio before ge::run still never opens the host's
+// output. runServer repeats it (idempotent) for clarity.
+const bool kHostAudioPrepared = (StreamAudio::prepareHostAudio(), true);
+
 } // namespace
 
 void runServer(Factory factory, const SessionHostConfig& config) {
+    // 🎯T218: before anything can initialise SDL audio — the host's own
+    // speakers are never a sink in a server build.
+    StreamAudio::prepareHostAudio();
     adoptConsoleProcessIdentity();
     std::string name =
         config.appName && *config.appName ? config.appName : "server";
@@ -102,6 +111,16 @@ void runServer(Factory factory, const SessionHostConfig& config) {
     server->waitForInitialHandshake(3000);
     SPDLOG_INFO("runServer: '{}' streaming to relay {}:{}", name, host, port);
 
+    // 🎯T218: capture the game's audio for the player. Started before the
+    // factory runs so the capture fixes the (dummy) device format first.
+    auto audio = std::make_shared<StreamAudio>(
+        [server](const std::uint8_t* p, std::size_t n, bool isConfig) {
+            server->sendAudio(p, n, isConfig);
+        },
+        [server] { return server->audioListening(); },
+        [server] { return server->latestFrameSeq(); });
+    audio->start();
+
     // Offscreen drawable only — player is the glass. Not a user-facing window.
     SessionHostConfig cfg = config;
     cfg.hidden = true;
@@ -120,7 +139,10 @@ void runServer(Factory factory, const SessionHostConfig& config) {
         // 🎯T154 SP2T: continuous fire-and-forget durable push (~0.5s).
         server->maybePushSp2t();
     };
-    hook.onStop = [server] { server->stop(); };
+    hook.onStop = [server, audio] {
+        audio->stop();
+        server->stop();
+    };
     // 🎯T158: AccelSynth arm transitions → SP2A to the primary glass.
     hook.armSink = [server](bool armed) { server->sendArmState(armed); };
     hook.bindSession = [server](std::uint32_t sid) { server->setSessionId(sid); };  // T175.8
