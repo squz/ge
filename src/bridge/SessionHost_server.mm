@@ -19,6 +19,7 @@
 #include "ServerSession.h"
 #include "StreamAudio.h"
 
+#include <ge/MotionStream.h>
 #include <ge/Protocol.h>
 #include <ge/SessionHost.h>
 #include <sqlpipe.h>
@@ -98,7 +99,10 @@ void runServer(Factory factory, const SessionHostConfig& config) {
     // policy the direct host would apply locally (sensors, orientation,
     // immersive chrome, screen-saver). 🎯T154: viewer glass applies these.
     wire::SessionConfig sc{};
-    sc.sensors = config.sensors;
+    // 🎯T219.1: parallax opts the glass's attitude sensor in, as it does the
+    // local one in direct mode; gyro / attitude arrive as SP2Q at motionHz.
+    sc.sensors = sessionSensors(config.sensors, config.parallaxFactor);
+    sc.motionHz = config.motionHz;
     sc.orientation = config.orientation;
     if (config.immersive) sc.flags |= wire::kSessionFlagImmersive;
     if (config.disableScreenSaver) sc.flags |= wire::kSessionFlagNoScreenSaver;
@@ -136,6 +140,7 @@ void runServer(Factory factory, const SessionHostConfig& config) {
     hook.capturePixels = server->capturePixelsFlag();
     hook.viewerNativeSize = server->viewerNativeSizeFlag();
     hook.viewer = server->viewerMetrics();
+    hook.motion = server->motionStore();  // 🎯T219.1
     hook.sink = [server](const std::uint8_t* px, int w, int h) {
         server->onCapturedFrame(px, w, h);
     };

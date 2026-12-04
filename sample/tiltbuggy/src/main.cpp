@@ -36,6 +36,7 @@
 #include <ge/transform.h>
 #include <ge/Protocol.h>
 #include <ge/Resource.h>
+#include <ge/SensorEvent.h>  // 🎯T219.1 gyro vs accelerometer
 #include <ge/sdl_input.h>
 #include <ge/SessionHost.h>
 #include <sqlpipe.h>
@@ -101,6 +102,15 @@ struct State {
     b2Vec2 gravity{0, 0};
     bool rendererInited = false;
     bool renderOnDemand = false;        // 🎯T131.5 GE_RENDER_ON_DEMAND demo
+    // 🎯T219.1 motion-sensor proving ground (GE_PARALLAX / GE_GYRO): the last
+    // Context::parallax() and gyroscope sample the game saw, for the "motion"
+    // state slice and the periodic log. Identical in direct and stream builds.
+    float parallaxFactor = 0.f;
+    bool wantGyro = false;
+    ge::la::float2 parallax{0.f, 0.f};
+    float gyro[3] = {0.f, 0.f, 0.f};
+    uint64_t gyroEvents = 0;
+    uint64_t motionFrames = 0;
     float arenaAspect = 0.f;            // rebuild scene when content aspect changes
     float poseWriteAccum = 0.f;         // 🎯T154 durable pose write cadence
     std::shared_ptr<sqlpipe::Database> db;  // Context::db() for pose persistence
@@ -314,6 +324,14 @@ int main(int argc, char* argv[]) {
             // 🎯T137.2 Per-axle grip — drops when a tread is over ice/dirt, so a
             // state-capture across an input sequence shows the surface effect.
             {"grip",    {{"front", g.front}, {"rear", g.rear}}},
+        };
+    });
+    ge::appchannel::registerStateSlice("motion", [&state] {
+        return nlohmann::json{
+            {"parallaxFactor", state.parallaxFactor},
+            {"parallax", {{"x", state.parallax.x}, {"y", state.parallax.y}}},
+            {"gyro", {state.gyro[0], state.gyro[1], state.gyro[2]}},
+            {"gyroEvents", state.gyroEvents},
         };
     });
     ge::appchannel::registerStateSlice("iap", [] {
@@ -672,6 +690,20 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 state.renderer->drawFrame(*state.scene, c);
+                // 🎯T219.1 Record what the game sees of the device's motion:
+                // parallax follows the glass's attitude when streamed.
+                if (state.parallaxFactor > 0.f || state.wantGyro) {
+                    state.parallax = c.parallax();
+                    constexpr uint64_t kMotionLogFrames = 30;
+                    if (state.motionFrames++ % kMotionLogFrames == 0) {
+                        SPDLOG_INFO("motion: parallax=[{:.5f},{:.5f}] gyro=[{:.4f},{:.4f},{:.4f}] "
+                                    "gyroEvents={}",
+                                    state.parallax.x, state.parallax.y, state.gyro[0],
+                                    state.gyro[1], state.gyro[2], state.gyroEvents);
+                    }
+                    ge::appchannel::perfEmit("parallax_x", state.parallax.x);
+                    ge::appchannel::perfEmit("parallax_y", state.parallax.y);
+                }
                 // 🎯T131.5 Push the present counter so a spyder matrix cell can
                 // assert it goes flat when the buggy settles (idle) and resumes
                 // on tilt. Pushed from onRender, so it only advances on a drawn
@@ -689,6 +721,14 @@ int main(int argc, char* argv[]) {
                         if (state.renderOnDemand) ctx.requestRedraw();
                         return;
                     }
+                }
+                if (ge::sensorEventType(e) == SDL_SENSOR_GYRO) {
+                    // 🎯T219.1 Rotation rate (GE_GYRO=1): recorded, not gravity.
+                    state.gyro[0] = e.sensor.data[0];
+                    state.gyro[1] = e.sensor.data[1];
+                    state.gyro[2] = e.sensor.data[2];
+                    ++state.gyroEvents;
+                    return;
                 }
                 if (e.type == SDL_EVENT_SENSOR_UPDATE) {
                     // Engine delivers device acceleration in screen frame.
@@ -810,6 +850,13 @@ int main(int argc, char* argv[]) {
     // 🎯T131.5 Opt into the render-on-demand demo for the live run only — the
     // headless render path above must stay continuous/deterministic.
     state.renderOnDemand = std::getenv("GE_RENDER_ON_DEMAND") != nullptr;
+    // 🎯T219.1 Opt into tilt parallax (GE_PARALLAX=<factor>) and the
+    // gyroscope (GE_GYRO=1) for the live run; tiltbuggy draws neither, it
+    // reports them (log + "motion" slice + parallax_x/y perf counters).
+    if (const char* p = std::getenv("GE_PARALLAX")) state.parallaxFactor = std::strtof(p, nullptr);
+    state.wantGyro = std::getenv("GE_GYRO") != nullptr;
+    const uint8_t sensors = static_cast<uint8_t>(
+        wire::kSensorAccelerometer | (state.wantGyro ? wire::kSensorGyroscope : 0));
 
     // 🎯T92.2.2 Mode-agnostic: the app calls ge::run() identically in every
     // build. A server build (GE_SERVER_BUILD) makes ge::run a hidden-window
@@ -822,9 +869,10 @@ int main(int argc, char* argv[]) {
         .orgName = "squz",
         .appName = "tiltbuggy",
         .schemaDdl = kPoseSchemaDdl,
-        .sensors = wire::kSensorAccelerometer,
+        .sensors = sensors,
         .orientation = wire::kOrientationAnyLandscape,
         .disableScreenSaver = true,
+        .parallaxFactor = state.parallaxFactor,
         .immersive = true,
     });
     return 0;

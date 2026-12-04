@@ -17,6 +17,7 @@
 #include "ScreenshotBridge.h"
 
 #include "../Attitude.h"
+#include "ParallaxFilter.h"
 #include "../CutoutInsets.h"
 
 #include <ge/AccelScreen.h>
@@ -31,6 +32,8 @@
 #include <ge/Tweak.h>
 #include <ge/ViewerMetrics.h>
 #include <ge/InputScript.h>
+#include <ge/MotionStream.h>
+#include <ge/SensorEvent.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -348,6 +351,10 @@ struct DirectRenderHost::Impl {
 
     std::optional<AccelSynth> synth;
     SDL_Sensor* accelSensor = nullptr;
+    // 🎯T219.1 direct mode: the local gyroscope, opened when the game asks
+    // for wire::kSensorGyroscope. Stream mode gets the glass's gyro as
+    // kStreamGyroWhich events instead (ServerSession, SP2Q).
+    SDL_Sensor* gyroSensor = nullptr;
     // 🎯T156.2 session wants accelerometer input; seat authority decides the
     // source per frame (local device when direct/unattached, primary seat's
     // declared capability while streaming).
@@ -376,14 +383,15 @@ struct DirectRenderHost::Impl {
     // attitude provider polled per frame; baseline is the EMA-tracked
     // neutral, delta is computed inverse(baseline) * current and
     // projected to screen-XY radians, scaled by parallaxFactor.
-    // lastParallaxOrient: when the UI rotates (portrait↔landscape), the
-    // device-frame quaternion axes no longer map to screen axes — reset the
-    // EMA baseline so we don't get a one-shot jump until τ settles.
+    // The filter re-seeds its baseline when the screen orientation changes.
+    // 🎯T219.1 stream mode: the attitude comes from the glass (motionStore,
+    // SP2Q) framed by the glass's orientation; parallaxFromStream remembers
+    // which source fed the filter last so a switch re-seeds it.
     float parallaxFactor = 0.0f;
     std::unique_ptr<AttitudeProvider> attitude;
-    bool   baselineSet = false;
-    la::float4 baseline{0, 0, 0, 1};
-    SDL_DisplayOrientation lastParallaxOrient = SDL_ORIENTATION_UNKNOWN;
+    ParallaxFilter parallax;
+    MotionStore* motionStore = nullptr;
+    bool parallaxFromStream = false;
 
     // 🎯T44 / 🎯T45 callbacks — set by runDirect after factory.
     std::function<void()> onBackPressed;
@@ -488,6 +496,24 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config)
         }
     }
 
+    // 🎯T219.1 Gyroscope (direct mode): a real sensor only — there is no
+    // gesture synthesis for rotation rate. Events reach the game as
+    // SENSOR_UPDATE in the screen frame; sensorEventType() tells them apart.
+    if ((config.sensors & wire::kSensorGyroscope) && AccelSynth::realSensorAvailable()) {
+        int count = 0;
+        SDL_SensorID* sensors = SDL_GetSensors(&count);
+        if (sensors) {
+            for (int k = 0; k < count && !i_->gyroSensor; k++) {
+                if (SDL_GetSensorTypeForID(sensors[k]) == SDL_SENSOR_GYRO) {
+                    i_->gyroSensor = SDL_OpenSensor(sensors[k]);
+                }
+            }
+            SDL_free(sensors);
+        }
+        SPDLOG_INFO("DirectRenderHost: gyroscope {}",
+                    i_->gyroSensor ? "opened" : "requested but not present");
+    }
+
     if (const char* sp = std::getenv("GE_INPUT_SCRIPT")) {
         std::vector<ScriptedEvent> evs;
         if (loadInputScript(sp, evs)) {
@@ -520,7 +546,14 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config)
     // > 0 starts the platform sensor, scales the screen-XY delta the
     // engine exposes via Context::parallax().
     i_->parallaxFactor = config.parallaxFactor;
-    if (i_->parallaxFactor > 0.0f) {
+#if defined(GE_SERVER_BUILD)
+    // 🎯T219.1 A stream server's attitude is the glass's (SP2Q); the host has
+    // no sensor of its own to start.
+    const bool startLocalAttitude = false;
+#else
+    const bool startLocalAttitude = i_->parallaxFactor > 0.0f;
+#endif
+    if (startLocalAttitude) {
         i_->attitude = makeAttitudeProvider();
         if (!i_->attitude) {
             SPDLOG_INFO("DirectRenderHost: parallax requested but no platform "
@@ -639,6 +672,10 @@ DirectRenderHost::~DirectRenderHost() {
     if (i_->accelSensor) {
         SDL_CloseSensor(i_->accelSensor);
         i_->accelSensor = nullptr;
+    }
+    if (i_->gyroSensor) {
+        SDL_CloseSensor(i_->gyroSensor);
+        i_->gyroSensor = nullptr;
     }
     g_backHandlerActive.store(false);
 #if defined(__APPLE__) && TARGET_OS_IOS
@@ -843,6 +880,10 @@ void DirectRenderHost::setServerFrameSink(
 
 void DirectRenderHost::setViewerMetricsStore(ViewerMetricsStore* store) {
     i_->viewerMetrics = store;
+}
+
+void DirectRenderHost::setMotionStore(MotionStore* store) {
+    i_->motionStore = store;
 }
 
 void DirectRenderHost::setArmStateSink(std::function<void(bool)> sink) {
@@ -1055,11 +1096,20 @@ void DirectRenderHost::pumpEvents() {
             }
         }
         if (i_->synth && i_->synth->handle(e)) continue;
-        // Fine-grained accel authority (app-channel sensor_control):
-        //   passthrough — real + synthetic both flow (default)
-        //   override    — drop real samples; synthetic / latch only
-        //   mute        — drop all SENSOR_UPDATE; neutral sample applied below
-        if (e.type == SDL_EVENT_SENSOR_UPDATE) {
+        // 🎯T219.1 Gyroscope samples are not the accelerometer: the accel
+        // authority below (sensor_control, synth ownership) does not apply.
+        // Direct: rotate to the screen frame like the accelerometer. Stream:
+        // ServerSession already framed them by the glass's orientation.
+        if (sensorEventType(e) == SDL_SENSOR_GYRO) {
+            if (!(i_->serverActive && i_->serverActive->load())) {
+                ge::rotateAccelToScreen(screenOrientation(i_->sokolCtx->window()),
+                                        e.sensor.data);
+            }
+        } else if (e.type == SDL_EVENT_SENSOR_UPDATE) {
+            // Fine-grained accel authority (app-channel sensor_control):
+            //   passthrough — real + synthetic both flow (default)
+            //   override    — drop real samples; synthetic / latch only
+            //   mute        — drop all SENSOR_UPDATE; neutral sample applied below
             using ge::detail::SensorStreamMode;
             using ge::detail::kSyntheticAccelWhich;
             const auto mode = ge::detail::accelStreamMode(i_->ctx->sessionId());  // T175.7
@@ -1375,9 +1425,9 @@ void DirectRenderHost::refreshFrame(float dt) {
             i_->ctx->setPixelsPerPt(effectivePpt);
             i_->ctx->setDeviceUiScale(
                 computeDeviceUiScale(v.deviceClass, v.w, v.h, viewerPpt));
-            // Parallax from host attitude would lie about the viewer — zero it
-            // under stream (🎯T154: same call site, documented zero).
-            i_->ctx->setParallax({0, 0});
+            // 🎯T219.1 Parallax follows the glass's attitude (SP2Q), never
+            // the host's; {0,0} until the glass sends one.
+            i_->ctx->setParallax(updateParallax(/*stream=*/true));
         } else {
             i_->ctx->setSurfaceDimensions(i_->width, i_->height);
             i_->ctx->setDrawSafeInsets(drawSafeInsetsInPts());
@@ -1386,64 +1436,42 @@ void DirectRenderHost::refreshFrame(float dt) {
             i_->ctx->setPixelsPerPt(ppt);
             i_->ctx->setDeviceUiScale(
                 computeDeviceUiScale(deviceClass(), i_->width, i_->height, ppt));
-            i_->ctx->setParallax(updateParallax());
+            i_->ctx->setParallax(updateParallax(/*stream=*/false));
         }
         i_->ctx->setPresentationTilt(presentationTilt);
         i_->ctx->recordFrameTime(dt);  // 🎯T111 frame-time EMA → fps()/onMetrics
     }
 }
 
-la::float2 DirectRenderHost::updateParallax() {
-    using la::float4;
-    if (i_->parallaxFactor <= 0.0f || !i_->attitude || !i_->attitude->valid()) {
-        return {0, 0};
+la::float2 DirectRenderHost::updateParallax(bool stream) {
+    if (stream != i_->parallaxFromStream) {
+        // Seat attached or detached: the attitude source changed under the
+        // filter. Re-seed rather than read one device's pose as a tilt of
+        // the other.
+        i_->parallaxFromStream = stream;
+        i_->parallax.reset();
+    }
+    if (i_->parallaxFactor <= 0.0f) return {0, 0};
+
+    if (stream) {
+        // 🎯T219.1 The glass's latest attitude, framed by the glass's own
+        // screen orientation — the values a direct host on that device
+        // would compute.
+        MotionStore::Attitude a;
+        if (!i_->motionStore || !i_->motionStore->attitude(a)) {
+            i_->parallax.reset();
+            return {0, 0};
+        }
+        return i_->parallax.update(a.q, a.orientation, i_->parallaxFactor);
     }
 
+    if (!i_->attitude || !i_->attitude->valid()) return {0, 0};
     // Live UI orientation — same source as SENSOR_UPDATE screen-framing.
     // CMAttitude / Android GAME_ROTATION_VECTOR are device-hardware framed;
     // without this remap, landscape swaps pitch/yaw relative to the pixels.
     const SDL_DisplayOrientation orient =
         i_->sokolCtx ? screenOrientation(i_->sokolCtx->window()) : SDL_ORIENTATION_UNKNOWN;
-    if (orient != i_->lastParallaxOrient) {
-        i_->lastParallaxOrient = orient;
-        i_->baselineSet = false;  // re-seed baseline in the new frame
-        SPDLOG_INFO("parallax: tilt framed for screen orientation {}", int(orient));
-    }
-
-    // Quaternion EMA: with α small the result stays close to a unit
-    // quaternion, so plain componentwise lerp is fine — no slerp, no
-    // renormalization needed (drift is self-correcting under
-    // repeated blends toward unit-length samples).
-    constexpr float kBaselineTau = 1.0f;  // seconds
-    constexpr float kAssumedDt   = 1.0f / 60.0f;
-    const float a = 1.0f - std::exp(-kAssumedDt / kBaselineTau);
-
-    const float4 cur = i_->attitude->quaternion();
-    if (!i_->baselineSet) {
-        i_->baseline = cur;
-        i_->baselineSet = true;
-        return {0, 0};
-    }
-    i_->baseline = linalg::lerp(i_->baseline, cur, a);
-
-    // delta = inverse(baseline) * current. Quaternion inverse for a
-    // unit quaternion is the conjugate.
-    const float4 b = i_->baseline;
-    const float4 binv{-b.x, -b.y, -b.z, b.w};
-    // Hamilton product binv * cur.
-    const float4 d{
-        binv.w * cur.x + binv.x * cur.w + binv.y * cur.z - binv.z * cur.y,
-        binv.w * cur.y - binv.x * cur.z + binv.y * cur.w + binv.z * cur.x,
-        binv.w * cur.z + binv.x * cur.y - binv.y * cur.x + binv.z * cur.w,
-        binv.w * cur.w - binv.x * cur.x - binv.y * cur.y - binv.z * cur.z,
-    };
-    // Small-angle approx in *device* frame: rx≈2dx about device-X, ry≈2dy
-    // about device-Y. Remap to screen-local axes (same table as accel).
-    float screen[3] = {2.0f * d.x, 2.0f * d.y, 0.0f};
-    rotateAccelToScreen(orient, screen);
-    // Sign: "tilt toward +screen-axis = positive" — consumers (e.g. esfera)
-    // may invert for natural peek polarity.
-    return la::float2{screen[0], screen[1]} * i_->parallaxFactor;
+    return i_->parallax.update(i_->attitude->quaternion(), orient, i_->parallaxFactor);
 }
 
 bool DirectRenderHost::shouldQuit() const {

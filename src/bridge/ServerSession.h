@@ -32,6 +32,8 @@
 
 namespace ge {
 
+class MotionStore;
+
 class ServerSession {
 public:
     // host:port is the relay (spyder's HTTP addr); name identifies the server
@@ -92,6 +94,10 @@ public:
     // Player DeviceInfo / SafeAreaUpdate snapshot for Context discovery.
     // Owned by this session; outlives the host while start()..stop() is active.
     ViewerMetricsStore* viewerMetrics();
+
+    // 🎯T219.1 The primary glass's attitude (SP2Q) for Context::parallax().
+    // Owned by this session, like viewerMetrics().
+    MotionStore* motionStore();
 
     // 🎯T154 SP2T: bind the host Context::db() (:memory: under stream) so
     // player snapshots can seed it and continuous / detach pushes can write

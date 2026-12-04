@@ -699,7 +699,10 @@ struct SessionHostConfig {
     // Session requirements — sent to the player on attachment, BEFORE
     // DeviceInfo, so the player can apply orientation/sensor hints before
     // creating its window. Game-wide, not per-session.
-    uint8_t sensors = 0;      // Bitmask: wire::kSensorAccelerometer
+    // Bitmask: wire::kSensorAccelerometer, wire::kSensorGyroscope (🎯T219.1:
+    // SENSOR_UPDATE events that ge::sensorEventType() reports as
+    // SDL_SENSOR_GYRO), wire::kSensorAttitude (parallaxFactor > 0 implies it).
+    uint8_t sensors = 0;
     uint8_t orientation = 0;  // wire::kOrientation* value, 0 = no lock
 
     // Initial screen-saver policy. Default: false (let the device sleep
@@ -731,7 +734,14 @@ struct SessionHostConfig {
     //     fused-quaternion semantics, no magnetometer dependency
     //     so indoor magnetic interference doesn't muddy the signal.
     //   * Desktop — no-op (Context::parallax() returns {0, 0}).
+    //   * Stream server (🎯T219.1) — the glass's attitude, sent by the player
+    //     (SP2Q) at motionHz and framed by the glass's orientation.
     float parallaxFactor = 0.0f;
+
+    // 🎯T219.1 Stream only: how many gyroscope / attitude samples per second
+    // the glass sends while `sensors` (or parallax) asks for them.
+    // 0 = the player's default (wire::kDefaultMotionHz, 60).
+    uint16_t motionHz = 0;
 
     // Take the entire screen — hide system chrome (status bar, gesture
     // / navigation bar) so the game owns the full surface. Reduces

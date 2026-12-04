@@ -29,6 +29,8 @@ class Database;
 
 namespace ge {
 
+class MotionStore;
+
 // Server-mode hook grafted onto the direct run loop. When `active` is non-null
 // the host hides its window, arms per-frame capture into `sink`, and bypasses
 // render-on-demand so the remote player gets a continuous stream. `onStop` runs
@@ -53,6 +55,8 @@ struct ServerHook {
     // viewer pixel dimensions and pixelRatio (no 2048px H.264 budget cap).
     std::atomic<bool>* viewerNativeSize = nullptr;
     ViewerMetricsStore* viewer = nullptr;
+    // 🎯T219.1: glass attitude (SP2Q) for Context::parallax() while streaming.
+    MotionStore* motion = nullptr;
     // 🎯T154: after host Context is built, bind working db for SP2T apply.
     std::function<void(std::shared_ptr<sqlpipe::Database>)> bindDb;
     // 🎯T158: server-owned arm state — host reports AccelSynth arm
