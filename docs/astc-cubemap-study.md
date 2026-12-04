@@ -77,6 +77,11 @@ The low-RAM selection is32MiB rather than the balanced tier's128MiB.
 The exact count is six times the sum of `ceil(edge/8)^2 * 16` for edges4096
 down to1. Small mip tails account for the256 bytes above32MiB; use the
 manifest or runtime value rather than rounding it into an attestation.
+Android also bundles the existing ETC2 compatibility cube for genuinely
+non-ASTC devices. Its six GETX chains were checked for encoding2,4096-pixel
+faces,13mips and rounded16-byte blocks. No non-ASTC physical device was
+available, so that presence/format check is not a native fallback performance
+claim. A23's successful path is ASTC8 after the capability fix.
 
 Desktop integration also needed existing upstream build fix1faa556, which
 includes engine dependency files. Without it, the consumer kept a November12
