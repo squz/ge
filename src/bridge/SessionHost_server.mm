@@ -26,6 +26,7 @@
 #include <spdlog/spdlog.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <string>
 
@@ -113,11 +114,16 @@ void runServer(Factory factory, const SessionHostConfig& config) {
 
     // 🎯T218: capture the game's audio for the player. Started before the
     // factory runs so the capture fixes the (dummy) device format first.
+    // GE_STREAM_AUDIO=0 keeps the capture (the host stays silent) but sends
+    // nothing — the A/B switch for measuring the stream's transport cost.
+    const char* streamEnv = std::getenv("GE_STREAM_AUDIO");
+    const bool streamAudio = !(streamEnv && std::strcmp(streamEnv, "0") == 0);
+    if (!streamAudio) SPDLOG_INFO("runServer: GE_STREAM_AUDIO=0 — game audio is not streamed");
     auto audio = std::make_shared<StreamAudio>(
         [server](const std::uint8_t* p, std::size_t n, bool isConfig) {
             server->sendAudio(p, n, isConfig);
         },
-        [server] { return server->audioListening(); },
+        [server, streamAudio] { return streamAudio && server->audioListening(); },
         [server] { return server->latestFrameSeq(); });
     audio->start();
 
