@@ -20,6 +20,7 @@
 
 #include "Renderer.h"
 #include "Scene.h"
+#include "TextFieldDemo.h"  // 🎯T219.3 TEXT_FIELD demo
 
 #include <ge/appchannel.h>
 #include <ge/box2d_render.h>  // 🎯T131.2 renderWhileAwake
@@ -128,6 +129,8 @@ struct State {
     ge::hint::InputDriver   hintDriver;
     ge::Sprite              ringSprite;
     ge::SpriteBatch         ringBatch;
+    // 🎯T219.3 TEXT_FIELD=1|auto: a text field proving streamed text input.
+    std::unique_ptr<tiltbuggy::TextFieldDemo> textField;
 };
 
 ge::hint::Kind hintKindFromName(const std::string& name) {
@@ -451,6 +454,22 @@ int main(int argc, char* argv[]) {
             state.ringBatch.submit(mvp);
         };
 
+        // 🎯T219.3 TEXT_FIELD=1 (tap to type) or TEXT_FIELD=auto (keyboard
+        // up from the first frame): a text field drawn after the hint
+        // overlay. TEXT_FIELD_FONT overrides the face (CJK needs one).
+        state.textField.reset();
+        if (const char* tf = std::getenv("TEXT_FIELD"); tf && *tf) {
+            const char* font = std::getenv("TEXT_FIELD_FONT");
+            state.textField = std::make_unique<tiltbuggy::TextFieldDemo>(
+                font && *font ? font : "system:sans-serif",
+                std::strcmp(tf, "auto") == 0);
+            auto hintOverlay = std::move(state.renderer->overlay);
+            state.renderer->overlay = [&state, hintOverlay](const ge::Context& c) {
+                if (hintOverlay) hintOverlay(c);
+                if (state.textField) state.textField->draw(c);
+            };
+        }
+
         // 🎯T170 live hint demo: HINT=<kind> loops the gesture over the
         // playfield until quit. Contact ripples (ring tier) spawn from the
         // tag callback — the exact moment the finger meets the glass.
@@ -666,6 +685,10 @@ int main(int argc, char* argv[]) {
             },
             .onEvent = [&, ctx](const SDL_Event& e) {
                 SPDLOG_INFO("onEvent type=0x{:x}", e.type);
+                if (state.textField && state.textField->handleEvent(e, ctx)) {
+                    if (state.renderOnDemand) ctx.requestRedraw();
+                    return;
+                }
                 // Title reset button (T109 hit-target test case).
                 if (auto pe = ge::input::fromSdl(
                         e, {state.fullW > 0.f ? state.fullW : 1.f,
