@@ -18,6 +18,7 @@
 
 #include "Immersive.h"
 #include "RunDirect.h"
+#include "effects_internal.h"
 #include "render/DirectRenderHost.h"
 #include "../tools/player_orientation.h"
 
@@ -141,6 +142,7 @@ void DirectLoop::step() {
         // so they see a consistent snapshot. No-op when no channel is
         // active.
         ge::appchannel::pumpMainThreadTasks(host.context());  // T175.3 session-exact
+        ge::detail::drainEffectCallbacks(host.context().sessionId());  // 🎯T219.5 clipboard reads
         ge::cmdstream::bindActiveCapture(host.context().sessionId());  // T175.6
         // 🎯T109 Full-surface pts for hit_targets center_norm / bbox_norm.
         {

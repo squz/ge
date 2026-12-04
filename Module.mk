@@ -360,6 +360,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/SeatPolicy_test.cpp \
 	$(ge)/src/PlayerCaps_test.cpp \
 	$(ge)/src/MotionStream_test.cpp \
+	$(ge)/src/effects_test.cpp \
 	$(ge)/src/ViewerMetrics_test.cpp \
 	$(ge)/src/StreamDbPolicy_test.cpp
 ge/TEST_OBJ = $(patsubst $(ge)/src/%.cpp,$(BUILD_DIR)/ge/src/%.o,$(ge/TEST_SRC))
@@ -375,7 +376,10 @@ COMPILE_DB_DEPS = $(ge/SRC) $(ge/TEST_SRC) $(ge)/Module.mk $(APP_SRC) Makefile
 # Engine-managed base flags. Apps that want to extend CXXFLAGS keep these by
 # default (via `CXXFLAGS ?=` below) or reference $(ge/CXXFLAGS_BASE) explicitly
 # when constructing their own.
-ge/CXXFLAGS_BASE = -std=c++20 -O2 -g $(ge/INCLUDES) -I$(BUILD_DIR)/ge/shaders -I$(BUILD_DIR)/$(ge/SHADER_DIR) $(if $(GE_SERVER),-DGE_SERVER_BUILD)
+# Server builds also force-include ge/server_sdl_redirect.h (🎯T219.5) so raw
+# SDL_OpenURL / clipboard calls in engine and app code act on the glass, never
+# on the server host's browser or clipboard.
+ge/CXXFLAGS_BASE = -std=c++20 -O2 -g $(ge/INCLUDES) -I$(BUILD_DIR)/ge/shaders -I$(BUILD_DIR)/$(ge/SHADER_DIR) $(if $(GE_SERVER),-DGE_SERVER_BUILD -include $(ge)/include/ge/server_sdl_redirect.h)
 
 CXXFLAGS   ?= $(ge/CXXFLAGS_BASE) -Isrc
 SDL_CFLAGS ?= -I$(ge)/vendor/sdl3/include

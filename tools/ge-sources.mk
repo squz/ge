@@ -50,6 +50,8 @@ GE_SRC_COMMON := \
 	src/iap.cpp \
 	src/log.cpp \
 	src/audio.cpp \
+	src/effects.cpp \
+	src/effects_wire.cpp \
 	src/button.cpp \
 	src/long_press.cpp \
 	src/sdl_input.cpp \
@@ -75,6 +77,7 @@ GE_SRC_APPLE := \
 	src/FontLoader_apple.mm \
 	src/iap_apple.mm \
 	src/audio_apple.mm \
+	src/effects_apple.mm \
 	src/log_apple.mm \
 	src/Attitude_apple.mm \
 	src/DeviceTier_apple.mm \
@@ -91,6 +94,7 @@ GE_SRC_ANDROID := \
 	src/DeviceTier_android.cpp \
 	src/MemoryFootprint_android.cpp \
 	src/iap_android.cpp \
+	src/effects_android.cpp \
 	src/log_android.cpp \
 	src/SokolContext_android.cpp \
 	src/render/RefreshRateBoost_android.cpp \
@@ -105,6 +109,7 @@ GE_SRC_ANDROID := \
 GE_SRC_WEB := \
 	src/FontLoader_web.cpp \
 	src/MemoryFootprint_stub.cpp \
+	src/effects_stub.cpp \
 	src/SokolContext_web.cpp \
 	src/render/RefreshRateBoost_web.cpp
 # 🎯T107: the sokol IMPL is NOT in libge on Android — it lives in

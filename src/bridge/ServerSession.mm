@@ -4,6 +4,7 @@
 #include "ServerSession.h"
 #include "StreamPerf.h"
 
+#include "../effects_internal.h"
 #include "../render/LifecycleInject.h"
 
 #include <ge/CmdStream.h>
@@ -220,6 +221,7 @@ struct ServerSession::Impl {
     void onEncoded(VideoEncoder::Frame f);  // VideoToolbox thread
     void negotiateTransport();
     void fallbackToH264(const std::string& reason);
+    bool sendGlassEffect(const detail::GlassEffectRequest& r);  // 🎯T219.2/.5
 
     void sendWire(uint32_t magic, const void* payload, uint32_t payloadLen) {
         wire::MessageHeader hdr{magic, payloadLen};
@@ -784,6 +786,12 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
             break;
         }
         SPDLOG_INFO("ServerSession: viewer lifecycle kind={}", life.kind);
+    } else if (magic == wire::kGlassEffectReplyMagic) {
+        // 🎯T219.5 SP2u: the glass answered a clipboard read.
+        if (!seats.acceptDeviceInfo(from)) return;  // primary seat only
+        detail::onGlassEffectReply(
+            reinterpret_cast<const uint8_t*>(data.data() + sizeof(wire::MessageHeader)),
+            data.size() - sizeof(wire::MessageHeader));
     } else if (magic == wire::kSqlpipeMsgMagic &&
                data.size() > sizeof(wire::MessageHeader)) {
         // 🎯T154 SP2T: player → server durable seed into :memory: working set.
@@ -878,6 +886,37 @@ void ServerSession::Impl::negotiateTransport() {
     }
 }
 
+// 🎯T219.2/.5 SP2U to the primary seat's glass, only when it advertised
+// kStreamFeatGlassEffects. False ⇒ dropped (never performed on this host).
+// Game thread; lock order matches dispatch: inputDispatchMu, wireSendMu.
+bool ServerSession::Impl::sendGlassEffect(const detail::GlassEffectRequest& r) {
+    const auto payload = detail::encodeGlassEffect(r);
+    wire::MessageHeader hdr{wire::kGlassEffectMagic,
+                            static_cast<uint32_t>(payload.size())};
+    std::vector<uint8_t> msg(sizeof(hdr) + payload.size());
+    std::memcpy(msg.data(), &hdr, sizeof(hdr));
+    std::memcpy(msg.data() + sizeof(hdr), payload.data(), payload.size());
+    std::lock_guard<std::mutex> lk(inputDispatchMu);
+    if (!hasPlayerCaps || !(playerCaps.streamFeatures & wire::kStreamFeatGlassEffects))
+        return false;
+    const SeatId prim = seats.primary();
+    if (prim == nullptr) return false;
+    std::lock_guard<std::mutex> slk(wireSendMu);
+    for (auto& w : wires) {
+        if (w && w.get() == prim && w->isOpen()) {
+            w->sendBinary(msg.data(), msg.size());
+            SPDLOG_INFO("ServerSession: SP2U {}{}{} request={} → primary glass",
+                        detail::glassEffectKindName(r.kind),
+                        r.kind == wire::kGlassEffectHaptic ? " " : "",
+                        r.kind == wire::kGlassEffectHaptic
+                            ? detail::glassHapticStyleName(r.style) : "",
+                        r.requestId);
+            return true;
+        }
+    }
+    return false;
+}
+
 void ServerSession::Impl::fallbackToH264(const std::string& reason) {
     std::lock_guard<std::mutex> lk(inputDispatchMu);
     if (forcedFallbackH264) return;
@@ -963,7 +1002,13 @@ ServerSession::ServerSession(std::string host, int port, std::string name,
 
 ServerSession::~ServerSession() { stop(); }
 
-void ServerSession::setSessionId(std::uint32_t sid) { i_->hostSessionId = sid; }
+void ServerSession::setSessionId(std::uint32_t sid) {
+    i_->hostSessionId = sid;
+    // 🎯T219.2/.5: this session's device effects go to its glass.
+    detail::setGlassEffectSink(sid, [impl = i_.get()](const detail::GlassEffectRequest& r) {
+        return impl->sendGlassEffect(r);
+    });
+}
 
 void ServerSession::start() {
     i_->running.store(true);
@@ -1036,6 +1081,7 @@ void ServerSession::waitForInitialHandshake(int timeoutMs) {
 
 void ServerSession::stop() {
     if (!i_->running.exchange(false)) return;
+    if (i_->hostSessionId != 0) detail::setGlassEffectSink(i_->hostSessionId, {});
     {
         std::lock_guard<std::mutex> hlk(i_->handshakeMu);
         i_->handshakeClosed = true;
