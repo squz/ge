@@ -562,7 +562,7 @@ Server → player:        MessageHeader{kAspectLockMagic} + AspectLock (optional
 
 | Constant | Value | Purpose |
 |----------|-------|---------|
-| `kProtocolVersion` | 6 | Protocol version for compatibility checking |
+| `kProtocolVersion` | 12 | Protocol version for compatibility checking |
 | `kMaxMessageSize` | 512 MB | Maximum single message size |
 | `kDeviceInfoMagic` | `0x53503244` | "SP2D" — player → server: player dimensions/class |
 | `kSdlEventMagic` | `0x53503249` | "SP2I" — player → server: SDL input event |
