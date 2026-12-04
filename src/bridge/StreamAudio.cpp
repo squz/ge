@@ -63,6 +63,8 @@ constexpr int kBitrate = 96000;
 constexpr int kComplexity = 5;
 constexpr int kMaxOpusPacket = 1500;
 
+constexpr size_t kSendStatsEvery = 1000;  // ~10 s of packets
+
 // How often the encoder thread looks for logical devices the game opened
 // without registering them, and how far past the newest known id it probes.
 constexpr auto kScanInterval = std::chrono::milliseconds(50);
@@ -122,6 +124,9 @@ struct StreamAudio::Impl {
     uint64_t samplePos = 0;
     uint32_t seq = 0;
     bool wasListening = false;
+    // Slot → handed-to-wire lag of data packets, logged every kSendStatsEvery
+    // packets: separates server-side lateness from the network's share.
+    std::vector<double> sendLagMs;
 
     void tap(SDL_AudioDeviceID id);
     void scan();
@@ -278,6 +283,14 @@ void StreamAudio::Impl::emit(uint8_t kind, uint8_t flags, const Block& b,
     std::memcpy(msg.data(), &h, sizeof(h));
     if (bodyBytes) std::memcpy(msg.data() + sizeof(h), body, bodyBytes);
     sink(msg.data(), msg.size(), kind == wire::kAudioKindConfig);
+    if (kind != wire::kAudioKindOpus) return;
+    sendLagMs.push_back((double(epochUs()) - double(b.serverUs)) / 1e3);
+    if (sendLagMs.size() < kSendStatsEvery) return;
+    std::sort(sendLagMs.begin(), sendLagMs.end());
+    const auto at = [&](double q) { return sendLagMs[size_t(q * double(sendLagMs.size() - 1))]; };
+    SPDLOG_INFO("StreamAudio: {} packets, slot→send p50={:.1f} p90={:.1f} max={:.1f} ms",
+                sendLagMs.size(), at(0.5), at(0.9), sendLagMs.back());
+    sendLagMs.clear();
 }
 
 void StreamAudio::Impl::encoderLoop() {
