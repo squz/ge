@@ -18,6 +18,7 @@
 // (🎯T97), the headless `render` verb + goldens (🎯T124), presentation-tilt on
 // synth platforms (🎯T94), and the dormant ge::iap catalogue (🎯T65.7).
 
+#include "AvPulse.h"
 #include "Renderer.h"
 #include "Scene.h"
 
@@ -128,6 +129,7 @@ struct State {
     ge::hint::InputDriver   hintDriver;
     ge::Sprite              ringSprite;
     ge::SpriteBatch         ringBatch;
+    std::unique_ptr<tiltbuggy::AvPulse> avPulse;  // 🎯T218 AV_PULSE probe
 };
 
 ge::hint::Kind hintKindFromName(const std::string& name) {
@@ -451,6 +453,18 @@ int main(int argc, char* argv[]) {
             state.ringBatch.submit(mvp);
         };
 
+        // 🎯T218 AV_PULSE=1: tone + flash probe for streamed audio sync.
+        // Opened here (not before ge::run) so a server build's audio
+        // capture owns the device format first.
+        if (!state.avPulse) state.avPulse = tiltbuggy::AvPulse::fromEnv();
+        if (state.avPulse) {
+            auto inner = state.renderer->overlay;
+            state.renderer->overlay = [&state, inner](const ge::Context& c) {
+                if (inner) inner(c);
+                state.avPulse->drawFlash(c);
+            };
+        }
+
         // 🎯T170 live hint demo: HINT=<kind> loops the gesture over the
         // playfield until quit. Contact ripples (ring tier) spawn from the
         // tag callback — the exact moment the finger meets the glass.
@@ -557,6 +571,7 @@ int main(int argc, char* argv[]) {
                     std::erase_if(state.ripples,
                                   [](const State::HintRipple& r) { return r.age > 0.8f; });
                 }
+                if (state.avPulse) state.avPulse->update(dt);
                 state.scene->step(dt, state.gravity);
                 auto p = state.scene->buggyPose();
                 // 🎯T92.4 Sample app-channel perf counter — the copyable
@@ -714,6 +729,7 @@ int main(int argc, char* argv[]) {
                 // registered below so ge::iap is exercised, just not drawn.)
             },
             .onShutdown = [&] {
+                state.avPulse.reset();  // its SDL audio goes before SDL_Quit
                 state.scene.reset();
                 state.renderer.reset();
                 SPDLOG_INFO("TiltBuggy shutdown");
