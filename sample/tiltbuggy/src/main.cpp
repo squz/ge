@@ -19,6 +19,7 @@
 // synth platforms (🎯T94), and the dormant ge::iap catalogue (🎯T65.7).
 
 #include "Renderer.h"
+#include "GlassFx.h"
 #include "Scene.h"
 
 #include <ge/appchannel.h>
@@ -128,6 +129,8 @@ struct State {
     ge::hint::InputDriver   hintDriver;
     ge::Sprite              ringSprite;
     ge::SpriteBatch         ringBatch;
+    // 🎯T219.2/.5 wall-hit haptics + GLASS_FX_DEMO tap-driven effects.
+    tiltbuggy::GlassFx      glassFx;
 };
 
 ge::hint::Kind hintKindFromName(const std::string& name) {
@@ -558,6 +561,7 @@ int main(int argc, char* argv[]) {
                                   [](const State::HintRipple& r) { return r.age > 0.8f; });
                 }
                 state.scene->step(dt, state.gravity);
+                state.glassFx.onWallHit(state.scene->takeWallHitSpeed());
                 auto p = state.scene->buggyPose();
                 // 🎯T92.4 Sample app-channel perf counter — the copyable
                 // proving-ground pattern for ge consumers. Surfaces in
@@ -674,6 +678,8 @@ int main(int argc, char* argv[]) {
                         if (state.renderOnDemand) ctx.requestRedraw();
                         return;
                     }
+                    if (pe->kind == ge::PointerEvent::Down && state.glassFx.onTap())
+                        return;
                 }
                 if (e.type == SDL_EVENT_SENSOR_UPDATE) {
                     // Engine delivers device acceleration in screen frame.

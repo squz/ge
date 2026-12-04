@@ -151,6 +151,8 @@ struct Scene::Impl {
 
     b2JointId steeringJoint;  // revolute: chassis ↔ steering (limit only)
 
+    float wallHitSpeed = 0.0f;  // 🎯T219.2 max approach speed since takeWallHitSpeed
+
     // Sensor shapes for surface patches.
     b2ShapeId iceShapeId;
     b2ShapeId dirtShapeId;
@@ -200,6 +202,7 @@ struct Scene::Impl {
             sdef.material.restitution = 1.0f;
             sdef.filter.categoryBits = kCatWall;
             sdef.filter.maskBits = kCatBuggy;  // walls collide with the chassis only
+            sdef.enableHitEvents = true;  // 🎯T219.2 wall-hit haptics
             for (int i = 0; i < 4; ++i) {
                 b2Segment seg = { corners[i], corners[(i + 1) % 4] };
                 b2CreateSegmentShape(groundId, &sdef, &seg);
@@ -374,7 +377,17 @@ void Scene::step(float dt, b2Vec2 gravity) {
         }
         b2World_Step(i_->worldId, h, 4);
         i_->updateSurfaceGrip();
+        // 🎯T219.2 Hit events live for one step; collect them per substep.
+        const b2ContactEvents ev = b2World_GetContactEvents(i_->worldId);
+        for (int k = 0; k < ev.hitCount; ++k)
+            i_->wallHitSpeed = std::max(i_->wallHitSpeed, ev.hitEvents[k].approachSpeed);
     }
+}
+
+float Scene::takeWallHitSpeed() {
+    const float s = i_->wallHitSpeed;
+    i_->wallHitSpeed = 0.0f;
+    return s;
 }
 
 Pose Scene::buggyPose() const {
