@@ -32,6 +32,7 @@ session-shared; misbehaves under multi-session. **C** — borderline.
 | screenshot slot (`g_ssReq`) | one in-flight capture | **A — addressed (🎯T175.10)** | RPC validates the addressed session; the slot stays single-occupancy (the addressed session is the rendering one under process-per-session). |
 | `src/audio.cpp`, `audio_apple.mm` | device registry, observers | **A** | Process/OS facts. |
 | `src/iap.cpp` store, `iap_android.cpp` JNI | one store, JVM refs | **A** | Per-process app identity. |
+| `src/iap_glass.cpp` hub | catalogue; per-session glass link, entitlements, open requests | **A — per session (🎯T219.4)** | Catalogue is app identity; everything else is keyed by the binding ServerSession's session id. Context-less calls act on the sole bound session. |
 | `src/Signal.cpp`, `src/log.cpp`, `src/Resource.cpp`, `src/manifest.cpp`, `Immersive_apple.mm` | quit/crash/log/paths/build info/chrome | **A** | Process-scoped by definition. |
 | `src/text.cpp` `ftLibrary()`, `cachedFontBytes` | FreeType lib + font cache | **A + bug** | 🎯 filed: unsynchronised on a non-thread-safe library; `FontLoader_*` caches lock, `text.cpp` doesn't. |
 | `src/svg.cpp` font registration | family → face | **A** | Idempotent process facts. |

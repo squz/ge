@@ -574,6 +574,8 @@ Server → player:        MessageHeader{kAspectLockMagic} + AspectLock (optional
 | `kStreamStopMagic` | `0x53503258` | "SP2X" — relay → player: stop streaming |
 | `kSafeAreaMagic` | `0x53503245` | "SP2E" — player → server: safe area update |
 | `kAspectLockMagic` | `0x53503260` | "SP2`" — server → player: lock aspect ratio |
+| `kIapRequestMagic` | `0x53503250` | "SP2P" — server → primary glass: IAP buy / restore / cancel (🎯T219.4, gated on `kStreamFeatIap`) |
+| `kIapResultMagic` | `0x53503270` | "SP2p" — primary glass → server: IAP result for a request id (🎯T219.4) |
 
 ### Address Resolution (server-mode / stream)
 
@@ -1208,6 +1210,8 @@ ge::iap::restore([](auto){ });  // Apple App Review requires a "Restore Purchase
 | `local` | `.storekit` (iOS) / `android.test.*` (Android) — real framework, fake products | Fast dev iteration (T65.4) |
 | `platform` (default on mobile) | Real StoreKit / Play Billing | Release. Sandbox vs production decided by binary signing, not by code |
 
+**Stream-server builds confirm purchases on the glass (🎯T219.4).** In a `make server` build (`GE_SERVER_BUILD`) `GE_IAP_MODE` is ignored and ge::iap uses the *glass store* (`src/iap_glass.cpp`): `buy` / `restore` travel to the session's primary player as SP2P (`wire::IapRequest` — request id, local product id, type, title, price) and the player answers with SP2p (`wire::IapResult` — Purchased / Cancelled / Failed + reason, or Restored + the product ids). spyder's generic player is not the game's store listing, so it shows a native sheet clearly labelled **"Simulated purchase — no charge"** (iOS `UIAlertController`, Android `AlertDialog`, desktop SDL message box) with the product's title, price and id and Buy / Cancel; no money changes hands. Nothing is granted on the server without a Purchased answer, and a player that did not advertise `PlayerCapabilities.streamFeatures & kStreamFeatIap` makes `buy` / `restore` fail with a clear error. Per session (🎯T163): each `ServerSession` binds its session id; the Context-less API acts on the sole bound session (as the app-channel does, 🎯T175.1) and fails rather than guess when there is none or several. Ownership is the session's in-memory entitlement set; the **player keeps the ledger** (`<game>.db.iap` beside its durable db), and `restore` reconciles the session's set to it clear-then-populate (🎯T126 semantics). Callbacks fire on the game thread (posted via `SDL_RunOnMainThread`); a request still open when the session ends is cancelled on the glass and its callback dropped. `Product.title` / `Product.price` (optional) supply the simulated listing — StubStore's `products()` reports them too. Proving ground: `TILTBUGGY_IAP=1` adds Buy Pro / Restore buttons to `sample/tiltbuggy`; the `iap` state slice shows `pro` + the last outcome.
+
 **Product IDs are local.** Game registers `"pro"`, ge prepends the bundle ID to form the platform SKU `com.squz.tiltbuggy.pro`. The same string is what gets registered in App Store Connect and Play Console — no separate mapping table.
 
 **Explicit per-platform SKU override (🎯T67).** Legacy / migration apps that can't fit the auto-prefix convention pass an optional `sku` field on `Product`:
@@ -1269,7 +1273,7 @@ The bridge is wired into the iOS Xcode project via CMake (`enable_language(Swift
 
 See `docs/iap-testing.md` for the full LocalStore walkthrough and Android `android.test.*` SKU mapping.
 
-- **`<ge/iap.h>`** — Public surface. `Type`, `Product`, `SkuMapping`, `LocalisedProduct`, `Result`, `setCatalogue`, `owned`, `products`, `buy`, `restore`, `testing::setOwned`, `testing::clearAll`.
+- **`<ge/iap.h>`** — Public surface. `Type`, `Product` (incl. optional simulated-listing `title` / `price`, 🎯T219.4), `SkuMapping`, `LocalisedProduct`, `Result`, `setCatalogue`, `owned`, `products`, `buy`, `restore`, `testing::setOwned`, `testing::clearAll`.
 
 ### Testing
 

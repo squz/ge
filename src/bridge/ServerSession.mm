@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ServerSession.h"
+#include "ServerIap.h"
 
+#include "../iap_glass.h"
 #include "../render/LifecycleInject.h"
 
 #include <ge/CmdStream.h>
@@ -195,6 +197,11 @@ struct ServerSession::Impl {
     size_t bwWindowFrames = 0;
     // Legacy Present path (not used for 60 fps goal).
 
+    // 🎯T219.4 primary glass advertised kStreamFeatIap (ge::iap glass store).
+    std::atomic<bool> iapCapable{false};
+    bool sendIapToPrimary(const std::vector<uint8_t>& payload);
+    void iapGlassLost();
+
     void sidebandLoop();
     void openWire(const std::string& sessionId);
     void closeWire();
@@ -332,6 +339,7 @@ void ServerSession::Impl::closeWire() {
     inventoryDirty = false;
     capturePixels.store(true);
     viewerNativeSize.store(false);
+    iapGlassLost();  // 🎯T219.4
     // Disarm + destroy Writer under LiveCapture's mutex so the render
     // thread cannot UAF emitBlob mid-frame (was SIGSEGV on attach).
     cmdstream::setLiveCapture(hostSessionId, nullptr);  // T175.6
@@ -510,6 +518,7 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
             viewer.hasAccel.store(false, std::memory_order_relaxed);
             hasPlayerCaps = false;
             playerCaps = {};
+            iapGlassLost();  // 🎯T219.4: its open purchase requests fail
             peerInventory.clear();  // 🎯T204.9: it described the departed glass
             inventoryAccum.clear();
             if (survivor) {
@@ -607,9 +616,11 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
                         avail);
             hasPlayerCaps = false;
             playerCaps = {};
+            iapCapable.store(false);
         } else {
             playerCaps = parsed;
             hasPlayerCaps = true;
+            iapCapable.store((parsed.streamFeatures & wire::kStreamFeatIap) != 0);  // 🎯T219.4
             if (parsed.streamFeatures & wire::kStreamFeatBlobInventory) {
                 std::lock_guard<std::mutex> hlk(handshakeMu);
                 handshakeWantsInventory = true;
@@ -730,6 +741,13 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
             break;
         }
         SPDLOG_INFO("ServerSession: viewer lifecycle kind={}", life.kind);
+    } else if (magic == wire::kIapResultMagic) {
+        // 🎯T219.4 SP2p: the primary glass answered a purchase / restore.
+        if (!seats.isPrimary(from)) return;
+        iap::detail::glassOnResult(
+            hostSessionId,
+            reinterpret_cast<const uint8_t*>(data.data() + sizeof(wire::MessageHeader)),
+            data.size() - sizeof(wire::MessageHeader));
     } else if (magic == wire::kSqlpipeMsgMagic &&
                data.size() > sizeof(wire::MessageHeader)) {
         // 🎯T154 SP2T: player → server durable seed into :memory: working set.
@@ -892,7 +910,38 @@ ServerSession::ServerSession(std::string host, int port, std::string name,
 
 ServerSession::~ServerSession() { stop(); }
 
-void ServerSession::setSessionId(std::uint32_t sid) { i_->hostSessionId = sid; }
+void ServerSession::setSessionId(std::uint32_t sid) {
+    i_->hostSessionId = sid;
+    // 🎯T219.4 ge::iap in a server build routes buy / restore to this
+    // session's primary glass.
+    bindServerIap(sid, [impl = i_.get()](const std::vector<uint8_t>& p) {
+        return impl->sendIapToPrimary(p);
+    }, &i_->iapCapable);
+}
+
+bool ServerSession::Impl::sendIapToPrimary(const std::vector<uint8_t>& payload) {
+    wire::MessageHeader hdr{wire::kIapRequestMagic, static_cast<uint32_t>(payload.size())};
+    std::vector<uint8_t> msg(sizeof(hdr) + payload.size());
+    std::memcpy(msg.data(), &hdr, sizeof(hdr));
+    std::memcpy(msg.data() + sizeof(hdr), payload.data(), payload.size());
+    // Lock order matches dispatch: inputDispatchMu, then wireSendMu.
+    std::lock_guard<std::mutex> lk(inputDispatchMu);
+    const SeatId prim = seats.primary();
+    if (prim == nullptr) return false;
+    std::lock_guard<std::mutex> slk(wireSendMu);
+    for (auto& w : wires) {
+        if (w && w.get() == prim && w->isOpen()) {
+            w->sendBinary(msg.data(), msg.size());
+            return true;
+        }
+    }
+    return false;
+}
+
+void ServerSession::Impl::iapGlassLost() {
+    iapCapable.store(false);
+    if (hostSessionId != 0) iap::detail::glassOnGlassLost(hostSessionId);
+}
 
 void ServerSession::start() {
     i_->running.store(true);
@@ -965,6 +1014,8 @@ void ServerSession::waitForInitialHandshake(int timeoutMs) {
 
 void ServerSession::stop() {
     if (!i_->running.exchange(false)) return;
+    // 🎯T219.4 cancel open purchase sheets while the wire is still up.
+    if (i_->hostSessionId != 0) unbindServerIap(i_->hostSessionId);
     {
         std::lock_guard<std::mutex> hlk(i_->handshakeMu);
         i_->handshakeClosed = true;

@@ -7,6 +7,9 @@
 // picks one at process startup based on GE_IAP_MODE.
 
 #include "iap_internal.h"
+#if defined(GE_SERVER_BUILD)
+#include "iap_glass.h"
+#endif
 
 #include <spdlog/spdlog.h>
 
@@ -50,9 +53,9 @@ struct StubStore : Store {
         for (const auto& [id, p] : catalogue) {
             out.push_back({
                 .id          = id,
-                .title       = id,
+                .title       = p.title.empty() ? id : p.title,
                 .description = "(stub) " + id,
-                .price       = "$0.99",
+                .price       = p.price.empty() ? "$0.99" : p.price,
                 .currency    = "USD",
             });
         }
@@ -117,6 +120,17 @@ Store& store() {
     static std::unique_ptr<Store> instance;
     static std::once_flag         init;
     std::call_once(init, [] {
+#if defined(GE_SERVER_BUILD)
+        // 🎯T219.4 A stream server is not the player's device: purchases are
+        // confirmed on the glass, never granted here. No mode override.
+        if (const char* m = std::getenv("GE_IAP_MODE"); m && *m && std::string(m) != "glass") {
+            SPDLOG_WARN("ge::iap: GE_IAP_MODE={} ignored in a server build — "
+                        "purchases go to the stream player (glass store)", m);
+        }
+        SPDLOG_INFO("ge::iap: mode resolved to 'glass' (server build)");
+        instance = detail::makeGlassStore();
+        return;
+#endif
         const char* envMode = std::getenv("GE_IAP_MODE");
         std::string mode    = envMode ? envMode : "";
         // Default mode: platform on mobile, stub on desktop. macOS is
