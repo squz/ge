@@ -27,6 +27,11 @@ constexpr std::uint64_t kHapticCooldownMs = 150;
 // echoed as a mouse press, or a double tap) is the same tap.
 constexpr std::uint64_t kTapDebounceMs = 400;
 
+// GLASS_FX_DEMO=auto: the first step runs this long after the first frame
+// (the glass has attached by then), the rest at kAutoStepMs intervals, once.
+constexpr std::uint64_t kAutoFirstStepMs = 10000;
+constexpr std::uint64_t kAutoStepMs = 8000;
+
 constexpr int kDemoSteps = 6;
 constexpr const char* kShareText = "I'm racing a buggy in TiltBuggy";
 constexpr const char* kShareUrl = "https://github.com/squz/ge";
@@ -37,8 +42,18 @@ constexpr const char* kOpenUrl = "https://example.com/?from=tiltbuggy-glassfx";
 GlassFx::GlassFx() {
     const char* d = std::getenv("GLASS_FX_DEMO");
     demo_ = d && *d && *d != '0';
+    auto_ = demo_ && std::string(d) == "auto";
     token_ = "tiltbuggy-glassfx-" + std::to_string(SDL_GetTicksNS());
-    if (demo_) SPDLOG_INFO("GlassFx: demo on — each playfield tap runs the next effect");
+    if (auto_) SPDLOG_INFO("GlassFx: demo on (auto) — one effect every {} s", kAutoStepMs / 1000);
+    else if (demo_) SPDLOG_INFO("GlassFx: demo on — each playfield tap runs the next effect");
+}
+
+void GlassFx::update() {
+    if (!auto_ || step_ >= kDemoSteps) return;
+    const std::uint64_t now = SDL_GetTicks();
+    if (autoStartMs_ == 0) autoStartMs_ = now;
+    if (now - autoStartMs_ >= kAutoFirstStepMs + std::uint64_t(step_) * kAutoStepMs)
+        runStep();
 }
 
 void GlassFx::onWallHit(float approachSpeed) {
@@ -53,10 +68,15 @@ void GlassFx::onWallHit(float approachSpeed) {
 }
 
 bool GlassFx::onTap() {
-    if (!demo_) return false;
+    if (!demo_ || auto_) return false;
     const std::uint64_t now = SDL_GetTicks();
     if (lastTapMs_ != 0 && now - lastTapMs_ < kTapDebounceMs) return true;
     lastTapMs_ = now;
+    runStep();
+    return true;
+}
+
+void GlassFx::runStep() {
     const int step = step_ % kDemoSteps;
     ++step_;
     switch (step) {
@@ -89,7 +109,6 @@ bool GlassFx::onTap() {
         break;
     }
     }
-    return true;
 }
 
 } // namespace tiltbuggy
