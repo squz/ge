@@ -119,6 +119,7 @@ void runServer(Factory factory, const SessionHostConfig& config) {
         server->onFrameEnd();
         // 🎯T154 SP2T: continuous fire-and-forget durable push (~0.5s).
         server->maybePushSp2t();
+        server->pumpTextInput();  // 🎯T219.3 keyboard follows the game
     };
     hook.onStop = [server] { server->stop(); };
     // 🎯T158: AccelSynth arm transitions → SP2A to the primary glass.

@@ -53,6 +53,7 @@ GE_SRC_COMMON := \
 	src/button.cpp \
 	src/long_press.cpp \
 	src/sdl_input.cpp \
+	src/text_input.cpp \
 	src/manifest.cpp \
 	src/CmdStream.cpp \
 	src/CmdStreamSg.cpp \
@@ -155,6 +156,7 @@ GE_SRC_ORIENTATION_STUB := tools/player_orientation_stub.cpp
 GE_SRC_BROKERED := \
 	src/bridge/SessionHost_server.mm \
 	src/bridge/ServerSession.mm \
+	src/bridge/ServerTextInput.cpp \
 	src/bridge/WebSocketClient.cpp \
 	src/bridge/VideoEncoder_apple.mm \
 	src/bridge/H264Sps.cpp \

@@ -107,6 +107,11 @@ public:
     // on player ack — dump + wire send only.
     void maybePushSp2t();
 
+    // 🎯T219.3 Game thread, once per frame: forward the host window's
+    // text-input state (start / stop / area / hints) to the primary glass as
+    // SP2J when it changes. See ServerTextInput.h for the mechanism.
+    void pumpTextInput();
+
 private:
     struct Impl;
     std::unique_ptr<Impl> i_;
