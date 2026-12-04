@@ -7,6 +7,7 @@
 
 #include <ge/CmdStream.h>
 #include <ge/DeviceTier.h>
+#include <ge/MotionStream.h>
 #include <ge/PlayerCaps.h>
 #include <ge/Protocol.h>
 #include <ge/SeatPolicy.h>
@@ -139,6 +140,10 @@ struct ServerSession::Impl {
     // Context by DirectRenderHost when streaming. Encode/cmdstream size remains
     // the server surface — never resized from DeviceInfo.
     ViewerMetricsStore viewer{};
+    // 🎯T219.1 SP2Q: the primary glass's attitude for Context::parallax().
+    // The gyro goes straight into the SDL queue; only the attitude is held.
+    MotionStore motion;
+    uint64_t motionSamples = 0;  // guarded by inputDispatchMu (log cadence)
 
     // 🎯T154 SP2T: host Context::db() working set (:memory: under stream).
     // Player dumps seed on attach; continuous maybePushSp2t + detach push
@@ -352,6 +357,7 @@ void ServerSession::Impl::closeWire() {
     }
     inputThreads.clear();
     seats.onDetachAll();
+    motion.reset();
     SPDLOG_INFO("ServerSession: player detached (all sessions)");
 }
 
@@ -500,6 +506,7 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
             live.resetSession();
             cmdstream::sokol::resetSession();
             cmdCache.clear();
+            motion.reset();
             SPDLOG_INFO("ServerSession: last wire gone — stream state reset");
         }
         if (primaryLost) {
@@ -508,6 +515,7 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
             // (sent in response to SessionConfig below) re-establish them.
             viewer.valid.store(false, std::memory_order_release);
             viewer.hasAccel.store(false, std::memory_order_relaxed);
+            motion.reset();  // 🎯T219.1: that attitude was the departed glass's
             hasPlayerCaps = false;
             playerCaps = {};
             peerInventory.clear();  // 🎯T204.9: it described the departed glass
@@ -682,6 +690,35 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
         forceColdStart.store(true);
         SPDLOG_WARN("ServerSession: SP2R resend request for {} blob(s) (first {}) — resyncing",
                     lost.size(), lost.empty() ? std::string("-") : cmdstream::hashHex(lost[0]));
+    } else if (magic == wire::kMotionSampleMagic) {
+        // 🎯T219.1 SP2Q: gyroscope / attitude from the primary glass, only
+        // from a player that advertised kStreamFeatMotion.
+        if (!seats.isPrimary(from)) return;
+        if (!hasPlayerCaps || !(playerCaps.streamFeatures & wire::kStreamFeatMotion)) return;
+        wire::MotionSample ms{};
+        if (!parseMotionSample(reinterpret_cast<const uint8_t*>(data.data()) +
+                                   sizeof(wire::MessageHeader),
+                               data.size() - sizeof(wire::MessageHeader), ms)) {
+            return;
+        }
+        const MotionApplied applied = applyMotionSample(
+            ms, sessionConfig.sensors, motion,
+            [](const SDL_Event& e) {
+                SDL_Event copy = e;
+                SDL_PushEvent(&copy);
+            });
+        // First sample, then every ~5 s at the default rate: the evidence
+        // that real glass samples arrive (values, not just a count).
+        constexpr uint64_t kMotionLogEvery = 300;
+        if (motionSamples++ % kMotionLogEvery == 0) {
+            SPDLOG_INFO("ServerSession: SP2Q #{} flags={:#x} orient={} "
+                        "gyro=({:.4f},{:.4f},{:.4f}) att=({:.4f},{:.4f},{:.4f},{:.4f}) "
+                        "→ gyroEvent={} attitude={}",
+                        motionSamples, ms.flags, ms.orientation,
+                        ms.gyro[0], ms.gyro[1], ms.gyro[2],
+                        ms.attitude[0], ms.attitude[1], ms.attitude[2], ms.attitude[3],
+                        applied.gyro ? 1 : 0, applied.attitude ? 1 : 0);
+        }
     } else if (magic == wire::kSafeAreaMagic &&
                data.size() >= sizeof(wire::MessageHeader) + 12) {
         if (!seats.acceptSafeArea(from)) return;
@@ -990,6 +1027,7 @@ bool ServerSession::active() const { return i_->hasPlayer.load(); }
 std::atomic<bool>* ServerSession::activeFlag() { return &i_->hasPlayer; }
 
 ViewerMetricsStore* ServerSession::viewerMetrics() { return &i_->viewer; }
+MotionStore* ServerSession::motionStore() { return &i_->motion; }
 
 void ServerSession::setWorkingDb(std::shared_ptr<sqlpipe::Database> db,
                                  std::string schemaDdl) {

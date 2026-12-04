@@ -333,6 +333,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/AccelSynth_test.cpp \
 	$(ge)/src/SeatPolicy_test.cpp \
 	$(ge)/src/PlayerCaps_test.cpp \
+	$(ge)/src/MotionStream_test.cpp \
 	$(ge)/src/ViewerMetrics_test.cpp \
 	$(ge)/src/StreamDbPolicy_test.cpp
 ge/TEST_OBJ = $(patsubst $(ge)/src/%.cpp,$(BUILD_DIR)/ge/src/%.o,$(ge/TEST_SRC))

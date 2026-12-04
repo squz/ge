@@ -275,6 +275,7 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
         host.setServerFrameSink(server->sink, server->active,
                                 server->capturePixels, server->viewerNativeSize);
         host.setViewerMetricsStore(server->viewer);
+        host.setMotionStore(server->motion);  // 🎯T219.1
         if (server->armSink) host.setArmStateSink(server->armSink);
         if (server->bindDb) server->bindDb(host.context().db());
         if (server->bindSession) server->bindSession(host.context().sessionId());  // T175.8

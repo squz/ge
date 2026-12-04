@@ -18,6 +18,8 @@
 
 namespace ge {
 
+class MotionStore;
+
 class DirectRenderHost : public RenderHost {
 public:
     explicit DirectRenderHost(const SessionHostConfig&);
@@ -62,12 +64,17 @@ public:
     // Wire-mode viewer discovery (DeviceInfo / SafeAreaUpdate). Null = physical
     // host only. Server path installs the ServerSession store.
     void setViewerMetricsStore(ViewerMetricsStore* store);
+    // 🎯T219.1: the stream session's glass attitude (SP2Q). While a seat is
+    // attached, Context::parallax() follows it instead of the host. Null =
+    // direct only.
+    void setMotionStore(MotionStore* store);
     // 🎯T158: called with AccelSynth arm transitions while a seat is
     // attached (server mode); the session forwards SP2A to the primary glass.
     void setArmStateSink(std::function<void(bool)> sink);
 
 private:
-    la::float2 updateParallax();
+    // stream = a seat is attached: read the glass's attitude, not the host's.
+    la::float2 updateParallax(bool stream);
 
     struct Impl;
     std::unique_ptr<Impl> i_;
