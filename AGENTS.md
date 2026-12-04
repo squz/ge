@@ -1031,6 +1031,17 @@ playfield, buggy-chassis wireframe, tilt HUD); run it with `DEBUG_OVERLAY=1`.
   - `state()` → `FocusState::Active` or `FocusState::Paused`.
   - `onBackground()` / `onForeground()` / `onAudioFocusLost()` / `onAudioFocusGained()` — engine-internal lifecycle hooks called by DirectRenderHost and AVAudioSession observers.
 
+### Device effects: haptics, links, share, clipboard, review (🎯T219.2 / 🎯T219.5)
+
+- **`<ge/haptics.h>`** — `ge::haptics::impact(Impact)`, `notification(Notification)`, `selection()`.
+- **`<ge/system_ui.h>`** — `ge::openURL(url)`, `ge::share(text, url)`, `ge::requestReview()`, `ge::clipboard::setText(text)`, `ge::clipboard::getText(cb)`.
+
+They act on the device the player holds. A **direct** build performs them natively (iOS: UIFeedbackGenerator, UIActivityViewController, SKStoreReviewController; Android: `ge.GeDeviceEffects` — Vibrator / view feedback and the ACTION_SEND chooser, no Play review; URL and clipboard through SDL; desktop logs haptics / share / review). A **server** build has no native path at all: every call becomes an SP2U message to the session's primary glass, gated on `kStreamFeatGlassEffects`; without the bit the call logs a warning and returns false, and nothing happens on the Mac. `clipboard::getText` is asynchronous in both builds: the callback runs once, on the game thread, from a later frame's pump (`detail::drainEffectCallbacks` in the run loop), with `std::nullopt` on empty / unreadable / 5 s timeout.
+
+Raw SDL calls are covered in server builds: `Module.mk` force-includes `ge/server_sdl_redirect.h`, which renames `SDL_OpenURL`, `SDL_SetClipboardText`, `SDL_GetClipboardText` and `SDL_HasClipboardText` to the forwarding versions. A synchronous `SDL_GetClipboardText` there returns only the session's mirror (the last text it set on, or read from, the glass) — never the Mac clipboard. A link-time override is impossible (SDL's dynapi object defines every public symbol) and runtime interposition of LaunchServices / NSPasteboard is fragile, hence the compile-time rename.
+
+`sample/tiltbuggy` plays an impact haptic on wall hits (always) and, with `GLASS_FX_DEMO=1`, runs clipboard set → clipboard get → haptic → share → review → open URL, one per playfield tap.
+
 ### Platform
 
 - **`Resource`** (`Resource.h`) — `ge::resource(path)` resolves asset paths. Returns the path unchanged on desktop; prepends the iOS app bundle `Resources/` directory on iOS. Header-only.
