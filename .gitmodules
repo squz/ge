@@ -28,3 +28,6 @@
 [submodule "vendor/github.com/floooh/sokol-tools-bin"]
 	path = vendor/github.com/floooh/sokol-tools-bin
 	url = https://github.com/floooh/sokol-tools-bin.git
+[submodule "vendor/github.com/xiph/opus"]
+	path = vendor/github.com/xiph/opus
+	url = https://github.com/xiph/opus.git

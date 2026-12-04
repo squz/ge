@@ -61,7 +61,8 @@ ge/INCLUDES = \
 	-DLUNASVG_BUILD_STATIC \
 	-I$(ge)/vendor/github.com/floooh/sokol \
 	-I$(ge)/tools/sokol-dispatch/generated \
-	$(if $(GE_SERVER),-I$(ge/ASTCENC_DIR)/Source -DGE_HAS_ASTCENC)
+	$(if $(GE_SERVER),-I$(ge/ASTCENC_DIR)/Source -DGE_HAS_ASTCENC) \
+	$(if $(GE_SERVER),-I$(ge)/vendor/github.com/xiph/opus/include)
 
 # sokol_gfx (vendored single-header — no separate compile step;
 # SokolContext.mm / SokolContext_android.cpp do the SOKOL_IMPL include).
@@ -136,7 +137,10 @@ ge/SRC_SERVER_SOKOL := $(if $(GE_SERVER), \
 	$(ge)/tools/sokol-dispatch/generated/ge_sokol_dispatch.c \
 	$(ge)/tools/sokol-dispatch/generated/ge_sokol_record_table.c)
 
-ge/SRC = $(ge/SRC_DIRECT) $(ge/SRC_BROKERED) $(ge/SRC_SERVER_SOKOL)
+# 🎯T218: server builds capture game audio and Opus-encode it for the player.
+ge/SRC_SERVER_AUDIO := $(if $(GE_SERVER),$(ge)/src/bridge/StreamAudio.cpp)
+
+ge/SRC = $(ge/SRC_DIRECT) $(ge/SRC_BROKERED) $(ge/SRC_SERVER_SOKOL) $(ge/SRC_SERVER_AUDIO)
 
 ge/OBJ = $(patsubst $(ge)/src/%.cpp,$(BUILD_DIR)/ge/src/%.o,$(filter $(ge)/src/%.cpp,$(ge/SRC))) \
          $(patsubst $(ge)/src/%.mm,$(BUILD_DIR)/ge/src/%.o,$(filter $(ge)/src/%.mm,$(ge/SRC))) \
@@ -247,6 +251,27 @@ ge/TRIANGLE_CFLAGS = -O2 -I$(ge)/vendor/include -DTRILIBRARY -DREAL=double -DANS
 # lz4 compression (C code, used by sqlpipe)
 ge/LZ4_SRC = $(ge)/vendor/src/lz4.c
 ge/LZ4_OBJ = $(BUILD_DIR)/ge/vendor/lz4.o
+
+# libopus (xiph/opus, BSD-3-Clause; NOTICES.md) — 🎯T218: a server build
+# Opus-encodes the game's audio for the player. Server builds only. Float
+# build, portable C (no SIMD dispatch); the source lists are the library's
+# own manifests.
+ifdef GE_SERVER
+ge/OPUS_DIR = $(ge)/vendor/github.com/xiph/opus
+-include $(ge/OPUS_DIR)/celt_sources.mk
+-include $(ge/OPUS_DIR)/silk_sources.mk
+-include $(ge/OPUS_DIR)/opus_sources.mk
+ge/OPUS_SRC = $(addprefix $(ge/OPUS_DIR)/,$(CELT_SOURCES) $(SILK_SOURCES) \
+	$(SILK_SOURCES_FLOAT) $(OPUS_SOURCES) $(OPUS_SOURCES_FLOAT))
+ge/OPUS_OBJ = $(patsubst $(ge/OPUS_DIR)/%.c,$(BUILD_DIR)/ge/vendor/opus/%.o,$(ge/OPUS_SRC))
+ge/OPUS_CFLAGS = -std=c11 -O2 -DOPUS_BUILD -DUSE_ALLOCA -DHAVE_LRINTF -DHAVE_LRINT \
+	-I$(ge/OPUS_DIR)/include -I$(ge/OPUS_DIR)/celt -I$(ge/OPUS_DIR)/silk \
+	-I$(ge/OPUS_DIR)/silk/float
+
+$(BUILD_DIR)/ge/vendor/opus/%.o: $(ge/OPUS_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(ge/OPUS_CFLAGS) -MMD -MP -c $< -o $@
+endif
 
 # lunasvg + bundled plutovg (vendored from sammycage/lunasvg).
 #
@@ -464,7 +489,7 @@ $(BUILD_DIR)/ge/tools/%.o: $(ge)/tools/%.c
 	$(CC) -std=c11 -O2 -g $(ge/INCLUDES) -MMD -MP -c $< -o $@
 
 # Static library
-$(ge/LIB): $(ge/OBJ) $(ge/SQLITE_OBJ) $(ge/LZ4_OBJ) $(ge/LITEPARSER_OBJ) $(ge/VENDOR_CPP_OBJ) $(ge/LUNASVG_OBJ) $(ge/PLUTOVG_OBJ) $(if $(GE_SERVER),$(ge/ASTCENC_OBJ))
+$(ge/LIB): $(ge/OBJ) $(ge/SQLITE_OBJ) $(ge/LZ4_OBJ) $(ge/LITEPARSER_OBJ) $(ge/VENDOR_CPP_OBJ) $(ge/LUNASVG_OBJ) $(ge/PLUTOVG_OBJ) $(if $(GE_SERVER),$(ge/ASTCENC_OBJ) $(ge/OPUS_OBJ))
 	@mkdir -p $(dir $@)
 	libtool -static -o $@ $^
 

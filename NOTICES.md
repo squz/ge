@@ -117,6 +117,20 @@ compiled into the Android player.
   notice and this permission notice are included in all copies or
   substantial portions. See `vendor/github.com/erincatto/box2d/LICENSE`.
 
+### libopus
+- Source: https://github.com/xiph/opus
+- Version: commit `ddbe4838` (tag `v1.5.2`)
+- Licence: BSD 3-Clause
+- Copyright: © 2001–2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin,
+  Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, Erik de
+  Castro Lopo, Mozilla, Amazon.
+- Use: server builds only (`make server`) — Opus-encodes a stream session's
+  game audio for the player (🎯T218).
+- Notice: Redistributions must retain the copyright notice, conditions and
+  disclaimer. See `vendor/github.com/xiph/opus/COPYING`. Opus is also
+  covered by royalty-free patent licences listed at
+  https://opus-codec.org/license/.
+
 ### spdlog
 - Source: https://github.com/gabime/spdlog
 - Version: commit `472945ba48` (based on tag `v1.2.1`)
