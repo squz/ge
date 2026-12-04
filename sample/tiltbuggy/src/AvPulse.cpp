@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
+#include <unistd.h>
 #include <vector>
 
 namespace tiltbuggy {
@@ -99,7 +100,7 @@ void AvPulse::update(float dt) {
     using namespace std::chrono;
     const auto us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
     m->flashLeft = kFlashFrames;
-    SPDLOG_INFO("AVPULSE n={} event_us={}", ++m->pulses, us);
+    SPDLOG_INFO("AVPULSE pid={} n={} event_us={}", getpid(), ++m->pulses, us);
 }
 
 void AvPulse::drawFlash(const ge::Context& c) {
