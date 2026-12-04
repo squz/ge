@@ -37,6 +37,7 @@ private:
     bool demo_ = false;
     int step_ = 0;
     std::uint64_t lastHapticMs_ = 0;
+    std::uint64_t lastTapMs_ = 0;
     std::string token_;  // unique clipboard payload for this run
 };
 
