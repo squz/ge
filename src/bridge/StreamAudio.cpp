@@ -41,14 +41,18 @@ constexpr const char* kRateHint = "48000";
 constexpr const char* kChannelsHint = "2";
 
 // The dummy driver sleeps an integer number of milliseconds per block and
-// so drifts from real time. It is made to run fast (8 ms of sleep per 10 ms
-// block) and the pacer waits out the remainder against a real-time schedule,
-// holding SDL's device lock for at most ~2 ms per block.
-constexpr const char* kDummyTimescale = "0.8";
+// so drifts from real time. It is made to run at twice real time (5 ms of
+// sleep per 10 ms block) and the pacer waits out the remainder against a
+// real-time schedule, holding SDL's device lock for at most ~5 ms per block.
+// The headroom matters on a loaded host: a pass that starts late runs the
+// next ones back to back until the schedule is met again, so the stream
+// keeps real time instead of slowing down (0.8 left too little headroom on
+// a Mac at load average 80, and the stream ran at ~60% speed).
+constexpr const char* kDummyTimescale = "0.5";
 
 // A mix pass later than its schedule by more than this (host sleep, a
 // debugger stop) restarts the schedule instead of bursting to catch up.
-constexpr auto kResyncAfter = std::chrono::milliseconds(200);
+constexpr auto kResyncAfter = std::chrono::milliseconds(500);
 
 // Blocks waiting for the encoder; past this the encoder is wedged and the
 // oldest blocks are dropped (a discontinuity on the glass).
@@ -76,8 +80,9 @@ uint64_t epochUs() {
 
 struct Block {
     std::vector<float> pcm;
-    uint64_t serverUs = 0;
+    uint64_t serverUs = 0;   // the block's slot on the real-time schedule
     uint32_t frameSeq = 0;
+    bool resync = false;     // the schedule restarted before this block
 };
 
 } // namespace
@@ -95,7 +100,8 @@ struct StreamAudio::Impl {
     // so these need no lock: taps add, the pacer (always last) drains.
     std::vector<float> accum = std::vector<float>(kBlockSamples, 0.0f);
     uint64_t blockIndex = 0;
-    Clock::time_point t0{};
+    Clock::time_point t0{};   // schedule origin (block 0's slot)
+    uint64_t t0EpochUs = 0;   // the same instant on the unix-epoch clock
     std::atomic<bool> formatWarned{false};
 
     // Tapped logical devices (game devices whose mix we sum).
@@ -165,20 +171,37 @@ void SDLCALL StreamAudio::Impl::tapPostmix(void* ud, const SDL_AudioSpec* spec,
 void SDLCALL StreamAudio::Impl::pacerPostmix(void* ud, const SDL_AudioSpec*,
                                              float*, int) {
     auto* m = static_cast<Impl*>(ud);
-    auto now = Clock::now();
-    if (m->blockIndex == 0) m->t0 = now;
-    auto due = m->t0 + kBlockPeriod * static_cast<int64_t>(m->blockIndex);
+    const auto now = Clock::now();
+    const auto sinceT0 = [m] { return kBlockPeriod * static_cast<int64_t>(m->blockIndex); };
+    bool resync = false;
+    if (m->blockIndex == 0) {
+        m->t0 = now;
+        m->t0EpochUs = epochUs();
+    }
+    auto due = m->t0 + sinceT0();
     if (now > due + kResyncAfter) {
         SPDLOG_WARN("StreamAudio: mix pass {} ms late — restarting real-time schedule",
                     std::chrono::duration_cast<std::chrono::milliseconds>(now - due).count());
-        m->t0 = now - kBlockPeriod * static_cast<int64_t>(m->blockIndex);
+        const auto shift = now - due;
+        m->t0 += shift;
+        m->t0EpochUs += static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(shift).count());
         due = now;
+        resync = true;
     }
+    // Early: wait for the slot. Late: run now; the passes after this one
+    // follow back to back (the dummy device sleeps only half a block) until
+    // the schedule is met again.
     if (due > now) std::this_thread::sleep_until(due);
 
     Block b;
-    b.serverUs = epochUs();
+    // Stamp the slot, not the wall-clock moment of this pass: samplePos and
+    // serverUs then advance together at exactly real time, and a pass that
+    // ran late still names the instant its samples belong to.
+    b.serverUs = m->t0EpochUs + static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(sinceT0()).count());
     b.frameSeq = m->frameSeq ? m->frameSeq() : 0;
+    b.resync = resync;
     b.pcm.assign(m->accum.begin(), m->accum.end());
     std::fill(m->accum.begin(), m->accum.end(), 0.0f);
     ++m->blockIndex;
@@ -279,6 +302,7 @@ void StreamAudio::Impl::encoderLoop() {
         if (b.pcm.empty()) continue;
 
         uint8_t flags = 0;
+        if (b.resync) flags |= wire::kAudioFlagDiscontinuity;
         if (dropped != lastDropped) {
             SPDLOG_WARN("StreamAudio: encoder fell behind — {} block(s) dropped",
                         dropped - lastDropped);
