@@ -20,6 +20,7 @@
 
 #include "AvPulse.h"
 #include "Renderer.h"
+#include "GlassFx.h"
 #include "Scene.h"
 
 #include <ge/appchannel.h>
@@ -140,6 +141,8 @@ struct State {
     ge::Sprite              ringSprite;
     ge::SpriteBatch         ringBatch;
     std::unique_ptr<tiltbuggy::AvPulse> avPulse;  // 🎯T218 AV_PULSE probe
+    // 🎯T219.2/.5 wall-hit haptics + GLASS_FX_DEMO tap-driven effects.
+    tiltbuggy::GlassFx      glassFx;
 };
 
 ge::hint::Kind hintKindFromName(const std::string& name) {
@@ -591,6 +594,7 @@ int main(int argc, char* argv[]) {
                 }
                 if (state.avPulse) state.avPulse->update(dt);
                 state.scene->step(dt, state.gravity);
+                state.glassFx.onWallHit(state.scene->takeWallHitSpeed());
                 auto p = state.scene->buggyPose();
                 // 🎯T92.4 Sample app-channel perf counter — the copyable
                 // proving-ground pattern for ge consumers. Surfaces in
@@ -721,6 +725,8 @@ int main(int argc, char* argv[]) {
                         if (state.renderOnDemand) ctx.requestRedraw();
                         return;
                     }
+                    if (pe->kind == ge::PointerEvent::Down && state.glassFx.onTap())
+                        return;
                 }
                 if (ge::sensorEventType(e) == SDL_SENSOR_GYRO) {
                     // 🎯T219.1 Rotation rate (GE_GYRO=1): recorded, not gravity.

@@ -10,7 +10,7 @@ ge := ../..
 APP_NAME    := tiltbuggy
 APP_DISPLAY_NAME := TiltBuggy
 APP_ID      := com.squz.tiltbuggy
-APP_SRC     := src/main.cpp src/Scene.cpp src/Renderer.cpp src/AvPulse.cpp
+APP_SRC     := src/main.cpp src/Scene.cpp src/Renderer.cpp src/AvPulse.cpp src/GlassFx.cpp
 APP_SHADERS := build/shaders/simple.h
 
 -include $(ge)/Module.mk

@@ -63,6 +63,10 @@ public:
     // wake sleeping bodies, so a tilt has to wake it explicitly.
     void wakeBuggy();
 
+    // 🎯T219.2 Fastest wall impact (approach speed, m/s) since the last call;
+    // 0 when the chassis hit nothing. Drives the wall-hit haptic.
+    float takeWallHitSpeed();
+
     // The box2d world — exposed so the 🎯T117 geometry slice can read every body
     // out via ge::box2d::worldGeometry(scene->worldId()).
     b2WorldId worldId() const;
