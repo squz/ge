@@ -1040,7 +1040,9 @@ They act on the device the player holds. A **direct** build performs them native
 
 Raw SDL calls are covered in server builds: `Module.mk` force-includes `ge/server_sdl_redirect.h`, which renames `SDL_OpenURL`, `SDL_SetClipboardText`, `SDL_GetClipboardText` and `SDL_HasClipboardText` to the forwarding versions. A synchronous `SDL_GetClipboardText` there returns only the session's mirror (the last text it set on, or read from, the glass) — never the Mac clipboard. A link-time override is impossible (SDL's dynapi object defines every public symbol) and runtime interposition of LaunchServices / NSPasteboard is fragile, hence the compile-time rename.
 
-`sample/tiltbuggy` plays an impact haptic on wall hits (always) and, with `GLASS_FX_DEMO=1`, runs clipboard set → clipboard get → haptic → share → review → open URL, one per playfield tap.
+The spyder iOS player writes the glass clipboard local-only (`UIPasteboardOptionLocalOnly`): with a normal write, Universal Clipboard hands the text to a Mac on the same Apple ID, which is usually the stream server host.
+
+`sample/tiltbuggy` plays an impact haptic on wall hits (always) and, with `GLASS_FX_DEMO=1`, runs clipboard set → clipboard get → haptic → share → review → open URL, one per playfield tap (`GLASS_FX_DEMO=auto`: once, on a timer, for a glass a script cannot tap).
 
 ### Platform
 
