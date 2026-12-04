@@ -158,6 +158,7 @@ GE_SRC_BROKERED := \
 	src/bridge/WebSocketClient.cpp \
 	src/bridge/VideoEncoder_apple.mm \
 	src/bridge/H264Sps.cpp \
+	src/bridge/StreamPerf.cpp \
 	src/bridge/VideoDecoder_apple.mm
 
 # ── per-platform rollups ───────────────────────────────────────────

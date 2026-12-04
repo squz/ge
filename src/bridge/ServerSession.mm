@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ServerSession.h"
+#include "StreamPerf.h"
 
 #include "../render/LifecycleInject.h"
 
@@ -194,6 +195,10 @@ struct ServerSession::Impl {
     size_t bwWindowBytes = 0;
     size_t bwWindowFrames = 0;
     // Legacy Present path (not used for 60 fps goal).
+    // 🎯T220 production stats + SP2Z/SP2z (StreamPerfHooks below).
+    StreamPerf perf;
+    bool handlePerfMessage(uint32_t magic, const std::vector<char>& data, SeatId from);
+    void perfFrameSent(size_t bytes);
 
     void sidebandLoop();
     void openWire(const std::string& sessionId);
@@ -446,6 +451,7 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
         std::lock_guard<std::mutex> lk(inputDispatchMu);
         dispatchPlayerMessage(data, from);
     }
+    perf.forget(from);  // 🎯T220
     if (!running.load()) return; // session teardown handles the rest
 
     // Per-wire death (🎯T156.3): cull this wire; if it held the primary
@@ -537,6 +543,7 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
     if (data.size() < sizeof(wire::MessageHeader)) return;
     uint32_t magic = 0;
     std::memcpy(&magic, data.data(), 4);
+    if (handlePerfMessage(magic, data, from)) return;  // 🎯T220
     if (magic == wire::kSdlEventMagic) {
         SDL_Event ev{};
         // Shipped unpack (same as loopback inject oracle).
@@ -1080,6 +1087,8 @@ void ServerSession::onFrameBegin(int contentW, int contentH) {
     if (i_->transport.load() != wire::kTransportCommandStream) return;
     const uint32_t s = i_->seq.fetch_add(1);
     i_->lastFrameSeq = s;
+    i_->perf.frameBegin(perfNowUs());  // 🎯T220 (applies GE_PERF_THROTTLE_MS)
+    perfThrottle(i_->perf);
     const bool coldForced = i_->forceColdStart.exchange(false);
     if (coldForced) {
         // Render thread: safe to reset cmdstream state. Existing glasses
@@ -1150,6 +1159,7 @@ void ServerSession::onFrameEnd() {
         }
     }
 
+    i_->perf.frameSerialised(perfNowUs());  // 🎯T220
     // 🎯T159: emit metadata precedes its frame on the same ordered stream.
     {
         using namespace std::chrono;
@@ -1165,6 +1175,7 @@ void ServerSession::onFrameEnd() {
 
     // Bandwidth & capture telemetry (🎯T128.2.2 / 🎯T204.2).
     const size_t totalBytes = res.totalWireBytes ? res.totalWireBytes : res.payload.size();
+    i_->perfFrameSent(totalBytes + sizeof(wire::MessageHeader) + sizeof(wire::FrameMeta));  // 🎯T220
     const auto now = std::chrono::steady_clock::now();
     if (res.coldFrame) {
         SPDLOG_INFO("ServerSession: SP2S COLD frame seq={} wire={}B chunks={} ops={} "
@@ -1194,6 +1205,62 @@ void ServerSession::onFrameEnd() {
             i_->bwWindowBytes = 0;
             i_->bwWindowFrames = 0;
         }
+    }
+}
+
+// ── 🎯T220 stream performance attribution ───────────────────────────
+// SP2K: subscribe the wire to SP2Z when it advertised kStreamFeatPerfReport
+// (any seat, so spectators get their own records). SP2z: answer at once,
+// to that wire only, with the last window's report plus the clock echo.
+bool ServerSession::Impl::handlePerfMessage(uint32_t magic,
+                                            const std::vector<char>& data,
+                                            SeatId from) {
+    const auto* payload = reinterpret_cast<const uint8_t*>(
+        data.data() + sizeof(wire::MessageHeader));
+    const size_t avail = data.size() - sizeof(wire::MessageHeader);
+    if (magic == wire::kPlayerCapsMagic) {
+        wire::PlayerCapabilities caps{};
+        if (parsePlayerCapabilities(payload, avail, caps))
+            perf.noteCaps(from, caps.streamFeatures);
+        return false;  // normal SP2K handling continues
+    }
+    if (magic != wire::kPerfPingMagic) return false;
+    const uint64_t recvUs = perfUnixUs();
+    wire::PerfPing ping{};
+    if (!perf.wants(from) || !parsePerfPing(payload, avail, ping)) return true;
+    const wire::MessageHeader hdr{wire::kPerfReportMagic,
+                                  static_cast<uint32_t>(sizeof(wire::PerfReport))};
+    std::vector<uint8_t> msg(sizeof(hdr) + sizeof(wire::PerfReport));
+    std::lock_guard<std::mutex> lk(wireSendMu);
+    for (auto& w : wires) {
+        if (w.get() != from || !w->isOpen()) continue;
+        const auto rep = perfEcho(perf.lastReport(), ping.playerUs, recvUs, perfUnixUs());
+        std::memcpy(msg.data(), &hdr, sizeof(hdr));
+        std::memcpy(msg.data() + sizeof(hdr), &rep, sizeof(rep));
+        w->sendBinary(msg.data(), msg.size());
+    }
+    return true;
+}
+
+// Render thread, after a frame's packets went out: account it and, when a
+// window closes, send its SP2Z to every subscribed wire.
+void ServerSession::Impl::perfFrameSent(size_t bytes) {
+    const uint64_t now = perfNowUs();
+    perf.frameSent(now, bytes, lastFrameSeq);
+    wire::PerfReport rep{};
+    if (!perf.rollWindow(now, rep)) return;
+    const auto subs = perf.subscribers();
+    if (subs.empty()) return;
+    const wire::MessageHeader hdr{wire::kPerfReportMagic,
+                                  static_cast<uint32_t>(sizeof(rep))};
+    std::vector<uint8_t> msg(sizeof(hdr) + sizeof(rep));
+    std::memcpy(msg.data(), &hdr, sizeof(hdr));
+    std::memcpy(msg.data() + sizeof(hdr), &rep, sizeof(rep));
+    std::lock_guard<std::mutex> lk(wireSendMu);
+    for (auto& w : wires) {
+        if (w && w->isOpen() &&
+            std::find(subs.begin(), subs.end(), w.get()) != subs.end())
+            w->sendBinary(msg.data(), msg.size());
     }
 }
 
