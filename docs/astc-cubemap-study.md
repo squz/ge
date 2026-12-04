@@ -74,6 +74,9 @@ captures six views with no final error logs. Median stationary/interaction/
 loupe frame-loop rates are37.90/38.85/32.96FPS. Passing the journey verifies
 the resource and rendering path; it does not certify a60Hz performance budget.
 The low-RAM selection is32MiB rather than the balanced tier's128MiB.
+The exact count is six times the sum of `ceil(edge/8)^2 * 16` for edges4096
+down to1. Small mip tails account for the256 bytes above32MiB; use the
+manifest or runtime value rather than rounding it into an attestation.
 
 Desktop integration also needed existing upstream build fix1faa556, which
 includes engine dependency files. Without it, the consumer kept a November12
