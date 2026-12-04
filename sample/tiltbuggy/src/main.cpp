@@ -314,7 +314,7 @@ int main(int argc, char* argv[]) {
         {.id = "pro",           .type = ge::iap::Type::NonConsumable,
          .title = "TiltBuggy Pro", .price = "$2.99"},
         {.id = "powerboost10",  .type = ge::iap::Type::Consumable,
-         .title = "Power boost Ã" "10", .price = "$0.99"},
+         .title = "Power boost ×" "10", .price = "$0.99"},
     });
     if (tiltbuggy::IapDemo::enabledByEnv()) state.iapDemo = std::make_unique<tiltbuggy::IapDemo>();
     ge::iap::restore([](ge::iap::Result r) {
