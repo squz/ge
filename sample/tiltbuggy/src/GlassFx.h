@@ -8,7 +8,9 @@
 // does.
 //
 // GLASS_FX_DEMO=1 additionally turns every playfield tap into the next
-// system-UI effect, in a fixed cycle, logging each step:
+// system-UI effect, in a fixed cycle, logging each step. GLASS_FX_DEMO=auto
+// runs the six steps once on a timer instead (for glasses a script cannot
+// tap, such as an iPad over USB):
 //   1. clipboard set     (raw SDL_SetClipboardText — exercises the redirect)
 //   2. clipboard get     (ge::clipboard::getText — the async read)
 //   3. haptic            (ge::haptics::notification(Success))
@@ -33,8 +35,15 @@ public:
     // consumed it (GLASS_FX_DEMO set).
     bool onTap();
 
+    // Every frame: advances the GLASS_FX_DEMO=auto timer.
+    void update();
+
 private:
+    void runStep();
+
     bool demo_ = false;
+    bool auto_ = false;
+    std::uint64_t autoStartMs_ = 0;
     int step_ = 0;
     std::uint64_t lastHapticMs_ = 0;
     std::uint64_t lastTapMs_ = 0;

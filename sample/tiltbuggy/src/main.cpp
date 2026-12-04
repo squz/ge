@@ -562,6 +562,7 @@ int main(int argc, char* argv[]) {
                 }
                 state.scene->step(dt, state.gravity);
                 state.glassFx.onWallHit(state.scene->takeWallHitSpeed());
+                state.glassFx.update();
                 auto p = state.scene->buggyPose();
                 // 🎯T92.4 Sample app-channel perf counter — the copyable
                 // proving-ground pattern for ge consumers. Surfaces in
