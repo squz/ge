@@ -55,3 +55,29 @@ onUpdate and frame-time recording. One non-headline short Pixel sample and
 one soak window reach the ceiling, censoring the actual stall duration.
 Baseline and balanced-pack short samples do not hit it. Raw timing telemetry
 is a separate open target T216; these results explicitly retain that residue.
+
+## Selected-pack GLES validation
+
+Integrating the thorough production candidate exposed a native GLES capability
+bug on A23. Its Adreno610 driver advertises
+`GL_KHR_texture_compression_astc_ldr`, while the GLES extension scan matched
+only WebGL's `compressed_texture_astc` name. The GLCORE scan already recognized
+the native name. Canonical commit 4e1b272 (consumer equivalent dc0f17f) accepts
+both names in the GLES scan; it does not force support without an extension.
+
+The standing YourWorld2 `make cubemap-native` journey failed before this fix
+(task2996) and passed all eight workflow steps afterward (task3007). Actual
+GLES GPU status is valid4096/ASTC8,13mips and33554688 bytes across six faces,
+including rounded mip tails. No tile renderer is allocated. The ordinary
+optimized Debug build passes three input/zoom/carousel/loupe repeats and
+captures six views with no final error logs. Median stationary/interaction/
+loupe frame-loop rates are37.90/38.85/32.96FPS. Passing the journey verifies
+the resource and rendering path; it does not certify a60Hz performance budget.
+The low-RAM selection is32MiB rather than the balanced tier's128MiB.
+
+Desktop integration also needed existing upstream build fix1faa556, which
+includes engine dependency files. Without it, the consumer kept a November12
+Metal implementation object against the new ASTC enum and aborted before
+its first frame. Its equivalent consumer commit2cb07b7 rebuilds that object;
+the complete YourWorld2 local gate and both live fragment-loupe paths pass
+in task3003, including rejection of the vertex-displacement negative control.
