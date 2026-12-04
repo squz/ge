@@ -128,7 +128,7 @@ void IapDemo::draw(const ge::Context& c) {
     m.restore.setHitRect(restoreRect);
 
     const bool owned = ge::iap::owned(kProduct);
-    std::string buyText = owned ? "Pro \xe2\x9c\x93" : (m.busy ? "Waiting\xe2\x80\xa6" : "Buy Pro");
+    std::string buyText = owned ? "Pro (owned)" : (m.busy ? "Waiting\xe2\x80\xa6" : "Buy Pro");
     for (const auto& p : ge::iap::products()) {
         if (p.id == kProduct && !owned && !m.busy) buyText += " " + p.price;
     }
