@@ -107,6 +107,15 @@ public:
     // on player ack — dump + wire send only.
     void maybePushSp2t();
 
+    // 🎯T218 game audio (StreamAudio's sink): one SP2O payload, delivered to
+    // every wire whose player advertised kStreamFeatAudio. A config record is
+    // cached and sent ahead of the first data packet on each such wire.
+    void sendAudio(const std::uint8_t* payload, std::size_t n, bool isConfig);
+    // True while any attached player advertised kStreamFeatAudio.
+    bool audioListening() const;
+    // Newest frame seq emitted (0 before the first frame).
+    std::uint32_t latestFrameSeq() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> i_;

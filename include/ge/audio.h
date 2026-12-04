@@ -80,4 +80,10 @@ void onForeground();
 void onAudioFocusLost();
 void onAudioFocusGained();
 
+// Engine-internal (🎯T218): a server build's stream-audio capture taps each
+// device the moment the game registers it. Called after the device is added,
+// outside the registry lock. nullptr clears it.
+using RegistrationObserver = void (*)(ge_audio_DeviceID device);
+void setRegistrationObserver(RegistrationObserver observer);
+
 } // namespace ge::audio

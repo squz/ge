@@ -17,6 +17,7 @@
 #include <SDL3/SDL.h>
 #include <spdlog/spdlog.h>
 
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -55,20 +56,29 @@ State& g() {
     return *s;
 }
 
+std::atomic<RegistrationObserver> g_observer{nullptr};
+
 } // namespace
+
+void setRegistrationObserver(RegistrationObserver observer) {
+    g_observer.store(observer);
+}
 
 // ── Registration RAII ───────────────────────────────────────────────────────
 
 Registration registerDevice(ge_audio_DeviceID device) {
     if (device == 0) return {};
     auto& s = g();
-    std::lock_guard<std::mutex> lock(s.mu);
-    s.devices.push_back(device);
-    // If already silenced, pause the new device immediately.
-    if (s.isSilenced()) {
-        SDL_PauseAudioDevice(device);
+    {
+        std::lock_guard<std::mutex> lock(s.mu);
+        s.devices.push_back(device);
+        // If already silenced, pause the new device immediately.
+        if (s.isSilenced()) {
+            SDL_PauseAudioDevice(device);
+        }
     }
     SPDLOG_DEBUG("ge::audio: registered device {}", device);
+    if (auto observe = g_observer.load()) observe(device);
     return Registration{device};
 }
 

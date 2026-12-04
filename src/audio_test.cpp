@@ -4,6 +4,8 @@
 #include <doctest.h>
 #include <ge/audio.h>
 
+#include <vector>
+
 // Testing-only reset — declared here; defined in audio.cpp inside ge::audio.
 namespace ge::audio::testing { void reset(); }
 
@@ -144,4 +146,28 @@ TEST_CASE("audio: resumeAll is suppressed while backgrounded") {
     CHECK(ge::audio::state() == ge::audio::FocusState::Paused);
     ge::audio::onForeground();
     CHECK(ge::audio::state() == ge::audio::FocusState::Active);
+}
+
+// ── Registration observer (🎯T218: server-build stream capture) ────────────
+
+namespace {
+std::vector<ge_audio_DeviceID> g_seen;
+void recordRegistration(ge_audio_DeviceID id) { g_seen.push_back(id); }
+} // namespace
+
+TEST_CASE("audio: registration observer sees each registered device once") {
+    Fixture f;
+    g_seen.clear();
+    ge::audio::setRegistrationObserver(&recordRegistration);
+    {
+        auto a = ge::audio::registerDevice(41);
+        auto b = ge::audio::registerDevice(45);
+        auto none = ge::audio::registerDevice(0);  // invalid: not observed
+        CHECK(!none);
+    }
+    ge::audio::setRegistrationObserver(nullptr);
+    auto c = ge::audio::registerDevice(49);  // observer cleared
+    REQUIRE(g_seen.size() == 2);
+    CHECK(g_seen[0] == 41);
+    CHECK(g_seen[1] == 45);
 }
