@@ -23,6 +23,10 @@ constexpr float kHitSpeedHeavy = 5.0f;
 // One haptic per bounce: a fresh hit within this window is the same one.
 constexpr std::uint64_t kHapticCooldownMs = 150;
 
+// One demo step per tap: a second pointer-down within this window (a touch
+// echoed as a mouse press, or a double tap) is the same tap.
+constexpr std::uint64_t kTapDebounceMs = 400;
+
 constexpr int kDemoSteps = 6;
 constexpr const char* kShareText = "I'm racing a buggy in TiltBuggy";
 constexpr const char* kShareUrl = "https://github.com/squz/ge";
@@ -50,6 +54,9 @@ void GlassFx::onWallHit(float approachSpeed) {
 
 bool GlassFx::onTap() {
     if (!demo_) return false;
+    const std::uint64_t now = SDL_GetTicks();
+    if (lastTapMs_ != 0 && now - lastTapMs_ < kTapDebounceMs) return true;
+    lastTapMs_ = now;
     const int step = step_ % kDemoSteps;
     ++step_;
     switch (step) {
