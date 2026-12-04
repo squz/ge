@@ -7,7 +7,7 @@
 // through its own SDL audio device — opened and registered with ge::audio
 // exactly as a game's would be — and draws a full-screen white flash on the
 // same frame. Each pulse logs
-//   AVPULSE n=<i> event_us=<unix µs when the tone was queued>
+//   AVPULSE pid=<pid> n=<i> event_us=<unix µs when the tone was queued>
 // so the end-to-end audio latency (event → device speaker, e.g. via a
 // microphone on the server host's clock) and the audio/video offset on the
 // glass can be measured.
