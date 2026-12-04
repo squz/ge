@@ -122,6 +122,11 @@ public:
     // Newest frame seq emitted (0 before the first frame).
     std::uint32_t latestFrameSeq() const;
 
+    // 🎯T219.3 Game thread, once per frame: forward the host window's
+    // text-input state (start / stop / area / hints) to the primary glass as
+    // SP2J when it changes. See ServerTextInput.h for the mechanism.
+    void pumpTextInput();
+
 private:
     struct Impl;
     std::unique_ptr<Impl> i_;

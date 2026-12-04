@@ -3,6 +3,7 @@
 
 #include "ServerSession.h"
 #include "StreamPerf.h"
+#include "ServerTextInput.h"
 
 #include "../effects_internal.h"
 #include "../render/LifecycleInject.h"
@@ -212,6 +213,10 @@ struct ServerSession::Impl {
     std::map<const void*, bool> audioWires;
     std::vector<uint8_t> audioConfig;
     void noteAudioCaps(const std::vector<char>& data, SeatId from);
+    // 🎯T219.3 streamed text input (SP2J out, SP2j in). textResend: the
+    // primary glass changed or re-advertised caps — resend active state.
+    ServerTextInput textInput;
+    std::atomic<bool> textResend{false};
 
     void sidebandLoop();
     void openWire(const std::string& sessionId);
@@ -399,6 +404,35 @@ void ServerSession::sendArmState(bool armed) {
     }
 }
 
+// 🎯T219.3: game thread, once per frame — forward text-input state changes
+// to the primary glass as SP2J, if it speaks SP2J (kStreamFeatTextInput).
+void ServerSession::pumpTextInput() {
+    wire::TextInputControl c{};
+    if (!i_->textInput.frame(i_->textResend.exchange(false), c)) return;
+    const auto msg = textwire::encodeControl(c);
+    std::lock_guard<std::mutex> lk(i_->inputDispatchMu);
+    const SeatId prim = i_->seats.primary();
+    const bool speaks = i_->hasPlayerCaps &&
+                        (i_->playerCaps.streamFeatures & wire::kStreamFeatTextInput) != 0;
+    if (prim == nullptr || !speaks) {
+        SPDLOG_INFO("ServerSession: text input {} — glass {}; not forwarded",
+                    (c.flags & wire::kTextInputActive) ? "started" : "stopped",
+                    prim ? "lacks kStreamFeatTextInput" : "absent");
+        return;
+    }
+    std::lock_guard<std::mutex> slk(i_->wireSendMu);
+    for (auto& w : i_->wires) {
+        if (w && w.get() == prim && w->isOpen()) {
+            w->sendBinary(msg.data(), msg.size());
+            SPDLOG_INFO("ServerSession: SP2J text input {} type={} flags={:#x} "
+                        "area=({:.3f},{:.3f} {:.3f}x{:.3f}) → primary seat",
+                        (c.flags & wire::kTextInputActive) ? "start" : "stop",
+                        c.inputType, c.flags, c.areaX, c.areaY, c.areaW, c.areaH);
+            break;
+        }
+    }
+}
+
 void ServerSession::Impl::spawnChild(const std::string& sessionId) {
     char exe[4096];
     uint32_t sz = sizeof(exe);
@@ -540,6 +574,7 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
             if (survivor) {
                 seats.promote(survivor.get());
                 promoted = survivor;
+                textResend.store(true);  // 🎯T219.3: keyboard follows the seat
             }
             SPDLOG_INFO("ServerSession: primary seat detached; {}",
                         promoted ? "promoted eldest survivor" : "no seats left");
@@ -570,7 +605,24 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
                 reinterpret_cast<const uint8_t*>(data.data()), data.size(), ev))
             return;
         if (!seats.acceptSdlEvent(from, ev)) return; // spectator
+        // 🎯T219.3: a text/drop event's string pointer is the glass's
+        // memory — meaningless here. Text arrives as SP2j instead.
+        if (textwire::sdlEventCarriesPointer(ev.type)) return;
         SDL_PushEvent(&ev);
+    } else if (magic == wire::kTextInputEventMagic) {
+        // 🎯T219.3 SP2j: committed / composition text from the primary glass.
+        if (!seats.isPrimary(from)) return;  // spectators do not type
+        textwire::TextEvent te;
+        if (!textwire::parseEvent(reinterpret_cast<const uint8_t*>(data.data()) +
+                                      sizeof(wire::MessageHeader),
+                                  data.size() - sizeof(wire::MessageHeader), te)) {
+            SPDLOG_WARN("ServerSession: malformed SP2j ({} bytes) — ignoring", data.size());
+            return;
+        }
+        const bool pushed = textInput.deliver(te);
+        SPDLOG_INFO("ServerSession: SP2j {} '{}' start={} length={}{}",
+                    te.kind == wire::kTextEventCommit ? "commit" : "editing",
+                    te.text, te.start, te.length, pushed ? "" : " (dropped)");
     } else if (magic == wire::kDeviceInfoMagic &&
                data.size() >= sizeof(wire::MessageHeader) + 14) {
         if (!seats.acceptDeviceInfo(from)) {
@@ -637,6 +689,7 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
         } else {
             playerCaps = parsed;
             hasPlayerCaps = true;
+            textResend.store(true);  // 🎯T219.3: (re)tell this glass the text-input state
             if (parsed.streamFeatures & wire::kStreamFeatBlobInventory) {
                 std::lock_guard<std::mutex> hlk(handshakeMu);
                 handshakeWantsInventory = true;

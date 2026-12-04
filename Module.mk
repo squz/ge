@@ -350,6 +350,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/Signal_test.cpp \
 	$(ge)/src/render/RefreshRateBoost_test.cpp \
 	$(ge)/src/wire_input_test.cpp \
+	$(ge)/src/text_input_test.cpp \
 	$(ge)/src/VideoRoundtrip_test.cpp \
 	$(ge)/src/H264Sps_test.cpp \
 	$(ge)/src/StreamPerf_test.cpp \
