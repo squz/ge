@@ -574,6 +574,7 @@ Server → player:        MessageHeader{kAspectLockMagic} + AspectLock (optional
 | `kStreamStopMagic` | `0x53503258` | "SP2X" — relay → player: stop streaming |
 | `kSafeAreaMagic` | `0x53503245` | "SP2E" — player → server: safe area update |
 | `kAspectLockMagic` | `0x53503260` | "SP2`" — server → player: lock aspect ratio |
+| `kAudioMagic` | `0x5350324F` | "SP2O" — server → player: Opus game audio (🎯T218; only to players advertising `kStreamFeatAudio`) |
 
 ### Address Resolution (server-mode / stream)
 
@@ -629,6 +630,8 @@ The `Registration` RAII handle unregisters the device when dropped. `AudioPlayer
 The two "silence reasons" (background + focus lost) are independent: both must clear before audio resumes. iOS audio-focus integration installs `AVAudioSession` notification observers in `DirectRenderHost`'s constructor via `ge::audio::installAppleAudioObservers()`. Android routes audio focus through `GeActivity.java`'s `OnAudioFocusChangeListener` → `nativeOnAudioFocusChange()` JNI → atomic drained by `pumpEvents()`.
 
 Desktop builds are unaffected: SDL does not fire background/foreground events on macOS/Linux/Windows, and there is no audio focus concept.
+
+**Streamed sessions (🎯T218).** A server build never plays audio on the host. `runServer` forces SDL's `dummy` audio driver before anything can open CoreAudio, and `src/bridge/StreamAudio.cpp` taps every logical playback device the game opens (registered via `ge::audio::registerDevice`, or found by an id scan), sums each 10 ms mix, paces it to real time and Opus-encodes it (CELT low-delay, 48 kHz stereo, 96 kb/s; libopus is vendored for server builds only). Each `SP2O` packet carries `samplePos`, the server mix time on the same clock as `FrameMeta.serverUs`, and the newest frame seq; the spyder player plays it through a small jitter buffer held at the frames' emit-to-present lag. Game code is unchanged: open and register SDL audio exactly as for a direct build. The player's background and audio-focus loss reach the server as `kLifeBackground` / `kLifeAudioLost`, which pause the game's registered devices here as before. `tools/host-audio-clients.c` checks that no server pid is a CoreAudio client; `sample/tiltbuggy` `AV_PULSE=1` is the A/V sync probe.
 
 ### Dashboard
 
