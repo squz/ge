@@ -343,6 +343,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/iap_test.cpp \
 	$(ge)/src/iap_entitlement_cache_test.cpp \
 	$(ge)/src/iap_local_test.cpp \
+	$(ge)/src/iap_glass_test.cpp \
 	$(ge)/src/audio_test.cpp \
 	$(ge)/src/debug_test.cpp \
 	$(ge)/src/Context_test.cpp \

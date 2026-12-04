@@ -166,7 +166,9 @@ GE_SRC_BROKERED := \
 	src/bridge/VideoEncoder_apple.mm \
 	src/bridge/H264Sps.cpp \
 	src/bridge/StreamPerf.cpp \
-	src/bridge/VideoDecoder_apple.mm
+	src/bridge/VideoDecoder_apple.mm \
+	src/bridge/ServerIap.cpp \
+	src/iap_glass.cpp
 
 # ── per-platform rollups ───────────────────────────────────────────
 # These are what callers actually consume. Each combines the right

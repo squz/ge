@@ -14,6 +14,12 @@
 // On platforms where the requested backend isn't implemented, the
 // dispatcher falls back to stub and logs a warning.
 //
+// A stream-server build (GE_SERVER_BUILD, 🎯T219.4) ignores GE_IAP_MODE and
+// always uses the glass store: buy / restore go to the session's player,
+// which shows a simulated purchase sheet; nothing is granted on the server
+// without the player's answer, and a player that cannot confirm makes buy
+// fail. See src/iap_glass.h.
+//
 // Product IDs are local — the consumer writes "pro", and ge prepends
 // the bundle ID to form the platform SKU "com.squz.tiltbuggy.pro".
 // The same string registered in App Store Connect and Play Console
@@ -57,6 +63,12 @@ struct Product {
     std::string                 id;                          // Local ID, e.g. "pro"
     Type                        type = Type::NonConsumable;
     std::optional<SkuMapping>   sku;                         // Optional override (🎯T67)
+    // Simulated listing (🎯T219.4): what StubStore's products() reports and
+    // what a stream glass shows on its simulated purchase sheet. Empty means
+    // the id and "$0.99". Platform stores ignore these and use the store's
+    // own localised metadata.
+    std::string                 title;
+    std::string                 price;
 };
 
 struct LocalisedProduct {
