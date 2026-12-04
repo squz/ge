@@ -18,6 +18,7 @@
 // (🎯T97), the headless `render` verb + goldens (🎯T124), presentation-tilt on
 // synth platforms (🎯T94), and the dormant ge::iap catalogue (🎯T65.7).
 
+#include "IapDemo.h"
 #include "Renderer.h"
 #include "Scene.h"
 
@@ -128,6 +129,8 @@ struct State {
     ge::hint::InputDriver   hintDriver;
     ge::Sprite              ringSprite;
     ge::SpriteBatch         ringBatch;
+    // 🎯T219.4 TILTBUGGY_IAP=1: Buy Pro / Restore buttons (ge::iap proving ground).
+    std::unique_ptr<tiltbuggy::IapDemo> iapDemo;
 };
 
 ge::hint::Kind hintKindFromName(const std::string& name) {
@@ -290,9 +293,12 @@ int main(int argc, char* argv[]) {
     // T65.7 demo: once registered, sandbox / license-tester accounts
     // can buy() this from the device and `owned("pro")` will flip.
     ge::iap::setCatalogue({
-        {.id = "pro",           .type = ge::iap::Type::NonConsumable},
-        {.id = "powerboost10",  .type = ge::iap::Type::Consumable},
+        {.id = "pro",           .type = ge::iap::Type::NonConsumable,
+         .title = "TiltBuggy Pro", .price = "$2.99"},
+        {.id = "powerboost10",  .type = ge::iap::Type::Consumable,
+         .title = "Power boost Ã" "10", .price = "$0.99"},
     });
+    if (tiltbuggy::IapDemo::enabledByEnv()) state.iapDemo = std::make_unique<tiltbuggy::IapDemo>();
     ge::iap::restore([](ge::iap::Result r) {
         SPDLOG_INFO("iap: restore complete ok={} error={}", r.ok, r.error);
     });
@@ -314,8 +320,10 @@ int main(int argc, char* argv[]) {
             {"grip",    {{"front", g.front}, {"rear", g.rear}}},
         };
     });
-    ge::appchannel::registerStateSlice("iap", [] {
-        return nlohmann::json{{"pro", ge::iap::owned("pro")}};
+    ge::appchannel::registerStateSlice("iap", [&state] {
+        nlohmann::json j{{"pro", ge::iap::owned("pro")}};
+        if (state.iapDemo) j["demo"] = state.iapDemo->slice();  // 🎯T219.4
+        return j;
     });
     // 🎯T109 hit_targets is built-in (installFromEnv): published Buttons +
     // setExtraHitTargets. Title button publishes in the session factory.
@@ -450,6 +458,16 @@ int main(int argc, char* argv[]) {
             }
             state.ringBatch.submit(mvp);
         };
+
+        // 🎯T219.4 IAP demo buttons draw after (over) the hint overlay.
+        if (state.iapDemo) {
+            state.iapDemo->bind(ctx);
+            auto inner = std::move(state.renderer->overlay);
+            state.renderer->overlay = [&state, inner](const ge::Context& c) {
+                if (inner) inner(c);
+                state.iapDemo->draw(c);
+            };
+        }
 
         // 🎯T170 live hint demo: HINT=<kind> loops the gesture over the
         // playfield until quit. Contact ripples (ring tier) spawn from the
@@ -670,6 +688,7 @@ int main(int argc, char* argv[]) {
                 if (auto pe = ge::input::fromSdl(
                         e, {state.fullW > 0.f ? state.fullW : 1.f,
                             state.fullH > 0.f ? state.fullH : 1.f})) {
+                    if (state.iapDemo && state.iapDemo->handleEvent(*pe)) return;  // 🎯T219.4
                     if (state.titleResetBtn.handleEvent(*pe)) {
                         if (state.renderOnDemand) ctx.requestRedraw();
                         return;
