@@ -555,11 +555,12 @@ app_call(session_id=sid, method="reset_pose", params={})
 ```
 
 For silent direct-mode testing on desktop, simulators, emulators and real
-devices, Spyder launches default to muted audio. The engine suppresses registered SDL
+devices, instrumented Spyder launches default to muted audio. The engine suppresses registered SDL
 devices before they receive game audio. Playback continues normally; saved
 music preferences are untouched. Ordinary player launches are audible.
 `GE_AUDIO_MUTED=0` explicitly opts out for audio review; `=1` also silences
-a launch without Spyder.
+a launch without Spyder. Store binaries use the explicit `GE_AUDIO_MUTED=1`
+flag because their Spyder surface is stripped.
 With an app-channel session, change or query the process-wide test mute:
 
 ```starlark
