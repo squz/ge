@@ -17,7 +17,11 @@
 #include <SDL3/SDL.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace ge::audio {
@@ -27,6 +31,45 @@ namespace {
 struct State {
     std::mutex mu;
     std::vector<SDL_AudioDeviceID> devices;
+    bool outputMuted = [] {
+        const char* value = std::getenv("GE_AUDIO_MUTED");
+        if (value) return std::strcmp(value, "1") == 0;
+#if defined(GE_SERVER_BUILD)
+        return false;  // A stream server's mixer feeds the remote player.
+#else
+        const char* channel = std::getenv("SPYDER_APP_CHANNEL");
+        return channel && *channel;
+#endif
+    }();
+    std::unordered_map<SDL_AudioDeviceID, float> gainBeforeMute;
+
+    bool syncOutputGain(SDL_AudioDeviceID device) {
+        if (outputMuted) {
+            if (!gainBeforeMute.contains(device)) {
+                const float gain = SDL_GetAudioDeviceGain(device);
+                if (gain < 0.f) return false;
+                gainBeforeMute.emplace(device, gain);
+            }
+            return SDL_SetAudioDeviceGain(device, 0.f);
+        }
+        return restoreOutputGain(device);
+    }
+
+    bool restoreOutputGain(SDL_AudioDeviceID device) {
+        const auto it = gainBeforeMute.find(device);
+        if (it == gainBeforeMute.end()) return true;
+        if (!SDL_SetAudioDeviceGain(device, it->second)) return false;
+        gainBeforeMute.erase(it);
+        return true;
+    }
+
+    void unregisterDevice(SDL_AudioDeviceID device) {
+        if (!restoreOutputGain(device))
+            SPDLOG_WARN("ge::audio: restoring device {} gain failed: {}", device, SDL_GetError());
+        gainBeforeMute.erase(device);
+        const auto it = std::find(devices.begin(), devices.end(), device);
+        if (it != devices.end()) devices.erase(it);
+    }
     // Counts rather than bools: each nested onBackground/onForeground pair
     // is balanced. On a real device we'll never see nesting, but unit tests
     // call in arbitrary order.
@@ -64,6 +107,8 @@ Registration registerDevice(ge_audio_DeviceID device) {
     auto& s = g();
     std::lock_guard<std::mutex> lock(s.mu);
     s.devices.push_back(device);
+    if (!s.syncOutputGain(device))
+        SPDLOG_ERROR("ge::audio: suppressing device {} output failed: {}", device, SDL_GetError());
     // If already silenced, pause the new device immediately.
     if (s.isSilenced()) {
         SDL_PauseAudioDevice(device);
@@ -81,8 +126,7 @@ Registration& Registration::operator=(Registration&& o) noexcept {
         if (id_ != 0) {
             auto& s = g();
             std::lock_guard<std::mutex> lock(s.mu);
-            auto it = std::find(s.devices.begin(), s.devices.end(), id_);
-            if (it != s.devices.end()) s.devices.erase(it);
+            s.unregisterDevice(id_);
         }
         id_ = o.id_;
         o.id_ = 0;
@@ -94,8 +138,7 @@ Registration::~Registration() {
     if (id_ == 0) return;
     auto& s = g();
     std::lock_guard<std::mutex> lock(s.mu);
-    auto it = std::find(s.devices.begin(), s.devices.end(), id_);
-    if (it != s.devices.end()) s.devices.erase(it);
+    s.unregisterDevice(id_);
     SPDLOG_DEBUG("ge::audio: unregistered device {}", id_);
 }
 
@@ -118,6 +161,26 @@ void resumeAll() {
 }
 
 // ── State query ─────────────────────────────────────────────────────────────
+
+bool setOutputMuted(bool muted) {
+    auto& s = g();
+    std::lock_guard<std::mutex> lock(s.mu);
+    s.outputMuted = muted;
+    bool ok = true;
+    for (const auto device : s.devices) {
+        if (!s.syncOutputGain(device)) {
+            SPDLOG_ERROR("ge::audio: setting device {} output mute failed: {}", device, SDL_GetError());
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool outputMuted() {
+    auto& s = g();
+    std::lock_guard<std::mutex> lock(s.mu);
+    return s.outputMuted;
+}
 
 FocusState state() {
     auto& s = g();
@@ -181,6 +244,8 @@ void reset() {
     // Pause/Resume on the device IDs — tests use stub IDs that don't
     // correspond to real SDL devices.
     s.devices.clear();
+    s.gainBeforeMute.clear();
+    s.outputMuted = false;
     s.backgroundDepth = 0;
     s.focusLostDepth  = 0;
 }

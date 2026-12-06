@@ -60,6 +60,17 @@ private:
 void pauseAll();
 void resumeAll();
 
+// Process-wide output suppression for direct-mode automated tests. Playback
+// keeps advancing; game music preferences and stream gains are untouched.
+// Existing device gains are restored on unmute or unregistration. New devices
+// inherit the mute. Spyder-launched apps default to muted output before the
+// first registration. GE_AUDIO_MUTED=0 explicitly opts out; =1 also mutes a
+// launch without Spyder. Ordinary player launches remain audible.
+// False means SDL rejected a device-gain operation; callers must not claim a
+// successful mute/unmute in that case.
+bool setOutputMuted(bool muted);
+bool outputMuted();
+
 // Current focus state. Active = foreground + focus held.
 // Paused = backgrounded or interrupted (incoming call, alarm, etc.).
 enum class FocusState { Active, Paused };
