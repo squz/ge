@@ -34,8 +34,10 @@ struct State {
     bool outputMuted = [] {
         const char* value = std::getenv("GE_AUDIO_MUTED");
         if (value) return std::strcmp(value, "1") == 0;
-#if defined(GE_SERVER_BUILD)
-        return false;  // A stream server's mixer feeds the remote player.
+#if defined(GE_SERVER_BUILD) || defined(NDEBUG)
+        // Store builds contain no Spyder surface; use GE_AUDIO_MUTED for
+        // their external tests. Stream servers feed a separate player.
+        return false;
 #else
         const char* channel = std::getenv("SPYDER_APP_CHANNEL");
         return channel && *channel;
