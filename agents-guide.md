@@ -554,6 +554,22 @@ emit(app_methods(session_id=sid, scope="app"))
 app_call(session_id=sid, method="reset_pose", params={})
 ```
 
+For silent direct-mode testing on desktop, simulators, emulators and real
+devices, launch with `GE_AUDIO_MUTED=1`. The engine suppresses registered SDL
+devices before they receive game audio. Playback continues normally; saved
+music preferences are untouched. The default for ordinary launches is audible.
+With an app-channel session, change or query the process-wide test mute:
+
+```starlark
+app_call(session_id=sid, method="audio_set_muted", params={"muted": True})
+emit(app_call(session_id=sid, method="audio_status", params={}))
+```
+
+Use `muted=False` to restore the devices' previous gains. Background/foreground
+and audio-focus transitions do not clear this mute. These app-channel methods
+are absent in Release builds; the launch flag also works in Release. This
+controls direct-mode output, not a separate streamed player's speakers.
+
 The push half carries dev logs + perf over the same channel: a typed `log` push
 (`{ts, level, subsystem, format}`) drains via `app_log_get`, and a periodic `perf`
 push (`{ts, samples:{frame_ms, …counters}}`, ~1 Hz) drains via `app_perf_get`.

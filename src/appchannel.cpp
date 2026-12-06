@@ -10,6 +10,7 @@
 #include <ge/MemoryFootprint.h>
 #include <ge/metrics.h>
 #include <ge/button.h>
+#include <ge/audio.h>
 
 #include <spdlog/spdlog.h>
 
@@ -600,6 +601,19 @@ void registerBuiltins() {
         const auto now = std::chrono::system_clock::now().time_since_epoch();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
         return nlohmann::json{{"ts", static_cast<std::int64_t>(ms)}};
+    });
+
+    // Direct-mode test output control; independent of saved music preferences
+    // and lifecycle pause/resume. It applies to the process's registered devices.
+    reg("audio_set_muted", [](const nlohmann::json& p) {
+        if (!p.contains("muted") || !p["muted"].is_boolean())
+            throw Error{-32602, "audio_set_muted requires boolean muted"};
+        if (!ge::audio::setOutputMuted(p["muted"].get<bool>()))
+            throw Error{-32000, "audio_set_muted: SDL device gain operation failed"};
+        return nlohmann::json{{"muted", ge::audio::outputMuted()}, {"scope", "process"}};
+    });
+    reg("audio_status", [](const nlohmann::json&) {
+        return nlohmann::json{{"muted", ge::audio::outputMuted()}, {"scope", "process"}};
     });
 
     // ── tweaks (🎯T91.2) ──

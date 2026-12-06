@@ -1035,6 +1035,7 @@ playfield, buggy-chassis wireframe, tilt HUD); run it with `DEBUG_OVERLAY=1`.
 - **`ge::audio`** (`<ge/audio.h>`) — Engine-driven pause/resume for SDL audio devices. See the "Audio Lifecycle" section above for the full description. Key surface:
   - `registerDevice(SDL_AudioDeviceID)` → RAII `Registration`; unregisters on drop.
   - `pauseAll()` / `resumeAll()` — manual control (engine uses automatically).
+  - `setOutputMuted(bool)` / `outputMuted()` — test output suppression without pausing playback or changing saved music preferences. `GE_AUDIO_MUTED=1` applies it at launch; Spyder can call engine methods `audio_set_muted` and `audio_status`. Device gains restore on unmute or unregistration. Applies to direct-mode desktop, simulator, emulator and device output.
   - `state()` → `FocusState::Active` or `FocusState::Paused`.
   - `onBackground()` / `onForeground()` / `onAudioFocusLost()` / `onAudioFocusGained()` — engine-internal lifecycle hooks called by DirectRenderHost and AVAudioSession observers.
 

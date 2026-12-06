@@ -3,7 +3,9 @@
 
 #include <doctest.h>
 #include <ge/audio.h>
+#include <SDL3/SDL.h>
 
+#include <memory>
 #include <vector>
 
 // Testing-only reset — declared here; defined in audio.cpp inside ge::audio.
@@ -19,6 +21,58 @@ struct Fixture {
 };
 
 } // namespace
+
+TEST_CASE("audio: test output mute silences real SDL devices without stopping playback") {
+    Fixture f;
+    REQUIRE(SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy"));
+    REQUIRE(SDL_InitSubSystem(SDL_INIT_AUDIO));
+    struct QuitAudio {
+        ~QuitAudio() { SDL_QuitSubSystem(SDL_INIT_AUDIO); }
+    } quitAudio;
+    REQUIRE(std::string(SDL_GetCurrentAudioDriver()) == "dummy");
+    const SDL_AudioSpec spec{SDL_AUDIO_F32, 1, 48000};
+    using Stream = std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)>;
+    Stream stream(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+                                           nullptr, nullptr), SDL_DestroyAudioStream);
+    REQUIRE(stream);
+    const auto device = SDL_GetAudioStreamDevice(stream.get());
+    REQUIRE(SDL_SetAudioDeviceGain(device, 0.4f));
+    auto registration = ge::audio::registerDevice(device);
+    REQUIRE(ge::audio::setOutputMuted(true));
+    CHECK(ge::audio::outputMuted());
+    CHECK(SDL_GetAudioDeviceGain(device) == 0.f);
+    REQUIRE(ge::audio::setOutputMuted(true));  // repeated mute must preserve 0.4
+
+    const std::vector<float> pcm(48000, 0.25f);
+    REQUIRE(SDL_PutAudioStreamData(stream.get(), pcm.data(), int(pcm.size() * sizeof(float))));
+    const int queued = SDL_GetAudioStreamQueued(stream.get());
+    REQUIRE(queued > 0);
+    REQUIRE(SDL_ResumeAudioDevice(device));
+    const auto deadline = SDL_GetTicks() + 3000;
+    while (SDL_GetAudioStreamQueued(stream.get()) >= queued && SDL_GetTicks() < deadline)
+        SDL_Delay(10);
+    CHECK(SDL_GetAudioStreamQueued(stream.get()) < queued);
+    CHECK_FALSE(SDL_AudioDevicePaused(device));
+    ge::audio::onBackground();
+    ge::audio::onForeground();
+    ge::audio::onAudioFocusLost();
+    ge::audio::onAudioFocusGained();
+    CHECK(SDL_GetAudioDeviceGain(device) == 0.f);
+
+    Stream later(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+                                          nullptr, nullptr), SDL_DestroyAudioStream);
+    REQUIRE(later);
+    const auto laterDevice = SDL_GetAudioStreamDevice(later.get());
+    REQUIRE(SDL_SetAudioDeviceGain(laterDevice, 0.6f));
+    auto laterRegistration = ge::audio::registerDevice(laterDevice);
+    CHECK(SDL_GetAudioDeviceGain(laterDevice) == 0.f);
+    laterRegistration = ge::audio::Registration{};
+    CHECK(SDL_GetAudioDeviceGain(laterDevice) == doctest::Approx(0.6f));
+    REQUIRE(ge::audio::setOutputMuted(false));
+    CHECK_FALSE(ge::audio::outputMuted());
+    CHECK(SDL_GetAudioDeviceGain(device) == doctest::Approx(0.4f));
+    CHECK_FALSE(SDL_AudioDevicePaused(device));
+}
 
 // ── FocusState ──────────────────────────────────────────────────────────────
 
