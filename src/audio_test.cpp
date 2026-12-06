@@ -24,7 +24,7 @@ struct Fixture {
 
 TEST_CASE("audio: test output mute silences real SDL devices without stopping playback") {
     Fixture f;
-    REQUIRE(SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy"));
+    REQUIRE(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
     REQUIRE(SDL_InitSubSystem(SDL_INIT_AUDIO));
     struct QuitAudio {
         ~QuitAudio() { SDL_QuitSubSystem(SDL_INIT_AUDIO); }

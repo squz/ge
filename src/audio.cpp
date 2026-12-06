@@ -34,7 +34,13 @@ struct State {
     std::vector<SDL_AudioDeviceID> devices;
     bool outputMuted = [] {
         const char* value = std::getenv("GE_AUDIO_MUTED");
-        return value && std::strcmp(value, "1") == 0;
+        if (value) return std::strcmp(value, "1") == 0;
+#if defined(GE_SERVER_BUILD)
+        return false;  // A stream server's mixer feeds the remote player.
+#else
+        const char* channel = std::getenv("SPYDER_APP_CHANNEL");
+        return channel && *channel;
+#endif
     }();
     std::unordered_map<SDL_AudioDeviceID, float> gainBeforeMute;
 
