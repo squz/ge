@@ -9,7 +9,7 @@
 // native via the static nativeOn* JNI methods at the bottom.
 //
 // Gradle dependency required in the consuming app:
-//   implementation 'com.android.billingclient:billing:7.x.x'
+//   implementation 'com.android.billingclient:billing:8.x.x'
 //
 // Verification status: this file has NOT been verified end-to-end on
 // a real Android device yet — that's part of 🎯T65.7's demonstration.
@@ -33,6 +33,7 @@ import com.android.billingclient.api.Purchase;
 import com.android.billingclient.api.PurchasesUpdatedListener;
 import com.android.billingclient.api.QueryProductDetailsParams;
 import com.android.billingclient.api.QueryPurchasesParams;
+import com.android.billingclient.api.UnfetchedProduct;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -90,7 +91,13 @@ public class IapBridge implements PurchasesUpdatedListener {
                 Log.w(TAG, "queryProductDetailsAsync failed: " + br.getDebugMessage());
                 return;
             }
-            for (ProductDetails pd : result) {
+            // Billing 8: products Play could not fetch (unknown SKU, no
+            // offer for this user) come back in getUnfetchedProductList().
+            for (UnfetchedProduct up : result.getUnfetchedProductList()) {
+                Log.w(TAG, "product not fetched: " + up.getProductId()
+                        + " status " + up.getStatusCode());
+            }
+            for (ProductDetails pd : result.getProductDetailsList()) {
                 productsBySku.put(pd.getProductId(), pd);
                 String price = "";
                 String currency = "";
