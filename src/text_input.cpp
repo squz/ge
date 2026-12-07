@@ -11,6 +11,19 @@
 #include <spdlog/spdlog.h>
 
 #include <cmath>
+#include <mutex>
+
+namespace ge::detail {
+namespace {
+std::mutex g_windowlessMu;
+WindowlessTextInput g_windowless;
+} // namespace
+
+WindowlessTextInput windowlessTextInput() {
+    std::lock_guard<std::mutex> lk(g_windowlessMu);
+    return g_windowless;
+}
+} // namespace ge::detail
 
 namespace ge::textinput {
 
@@ -18,7 +31,14 @@ void start(const Context& ctx, const Options& options) {
     (void)ctx;
     SDL_Window* w = detail::hostWindow();
     if (!w) {
-        SPDLOG_WARN("ge::textinput::start: no host window");
+        // 🎯T128.6 Headless server: keep the state for the stream host.
+        std::lock_guard<std::mutex> lk(detail::g_windowlessMu);
+        auto& t = detail::g_windowless;
+        t.active = true;
+        t.type = options.type;
+        t.capitalization = options.capitalization;
+        t.autocorrect = options.autocorrect;
+        t.multiline = options.multiline;
         return;
     }
     const SDL_PropertiesID winProps = SDL_GetWindowProperties(w);
@@ -42,18 +62,37 @@ void start(const Context& ctx, const Options& options) {
 
 void stop(const Context& ctx) {
     (void)ctx;
-    if (SDL_Window* w = detail::hostWindow()) SDL_StopTextInput(w);
+    if (SDL_Window* w = detail::hostWindow()) {
+        SDL_StopTextInput(w);
+        return;
+    }
+    std::lock_guard<std::mutex> lk(detail::g_windowlessMu);
+    detail::g_windowless.active = false;
 }
 
 bool active(const Context& ctx) {
     (void)ctx;
-    SDL_Window* w = detail::hostWindow();
-    return w && SDL_TextInputActive(w);
+    if (SDL_Window* w = detail::hostWindow()) return SDL_TextInputActive(w);
+    std::lock_guard<std::mutex> lk(detail::g_windowlessMu);
+    return detail::g_windowless.active;
 }
 
 void setArea(const Context& ctx, const Rect& areaPts, float cursorPts) {
     SDL_Window* w = detail::hostWindow();
-    if (!w) return;
+    if (!w) {
+        // 🎯T128.6 Headless server: the area relative to the full rect.
+        const Rect full = ctx.fullRectInPts();
+        if (full.w <= 0.f || full.h <= 0.f) return;
+        std::lock_guard<std::mutex> lk(detail::g_windowlessMu);
+        auto& t = detail::g_windowless;
+        t.hasArea = areaPts.w > 0.f && areaPts.h > 0.f;
+        t.areaX = (areaPts.x - full.x) / full.w;
+        t.areaY = (areaPts.y - full.y) / full.h;
+        t.areaW = areaPts.w / full.w;
+        t.areaH = areaPts.h / full.h;
+        t.cursor = cursorPts / full.w;
+        return;
+    }
     // Context points → SDL window coordinates. They coincide on a device;
     // a server build's hidden window may be sized differently from the
     // glass-shaped Context, so scale by the ratio of the two.

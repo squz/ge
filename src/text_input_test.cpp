@@ -12,6 +12,7 @@
 #include "text_input_props.h"
 
 #include <ge/WireSdlEvent.h>
+#include <ge/text_input.h>
 
 #include <SDL3/SDL.h>
 
@@ -194,6 +195,47 @@ TEST_CASE("ServerTextInput forwards the host window's text-input state as SP2J")
     CHECK_FALSE(ti.frame(true, c));  // inactive: a reseated glass needs nothing
 
     SDL_DestroyWindow(win);
+    SDL_Quit();
+}
+
+TEST_CASE("ServerTextInput forwards a windowless (headless) host's text input as SP2J") {
+    // 🎯T128.6 A headless stream server has no SDL window: ge::textinput
+    // records the state itself and the bridge reads it from there.
+    REQUIRE(SDL_Init(SDL_INIT_EVENTS));
+    REQUIRE(detail::hostWindow() == nullptr);
+    const Context ctx(400, 200, DeviceClass::Desktop, ":memory:", "");
+    const Rect full = ctx.fullRectInPts();
+    REQUIRE(full.w > 0.f);
+
+    ServerTextInput ti;
+    wire::TextInputControl c{};
+    CHECK_FALSE(ti.frame(false, c));
+    CHECK_FALSE(textinput::active(ctx));
+
+    textinput::Options opts;
+    opts.type = SDL_TEXTINPUT_TYPE_TEXT_EMAIL;
+    opts.autocorrect = false;
+    textinput::start(ctx, opts);
+    textinput::setArea(ctx, Rect{full.x + full.w * 0.25f, full.y + full.h * 0.1f,
+                                 full.w * 0.5f, full.h * 0.2f},
+                       full.w * 0.125f);
+    CHECK(textinput::active(ctx));
+    REQUIRE(ti.frame(false, c));
+    CHECK((c.flags & wire::kTextInputActive) != 0);
+    CHECK((c.flags & wire::kTextInputHasArea) != 0);
+    CHECK((c.flags & wire::kTextInputAutocorrect) == 0);
+    CHECK(c.inputType == SDL_TEXTINPUT_TYPE_TEXT_EMAIL);
+    CHECK(c.areaX == doctest::Approx(0.25f));
+    CHECK(c.areaY == doctest::Approx(0.1f));
+    CHECK(c.areaW == doctest::Approx(0.5f));
+    CHECK(c.areaH == doctest::Approx(0.2f));
+    CHECK(c.cursor == doctest::Approx(0.125f));
+    CHECK_FALSE(ti.frame(false, c));
+
+    textinput::stop(ctx);
+    CHECK_FALSE(textinput::active(ctx));
+    REQUIRE(ti.frame(false, c));
+    CHECK(c.flags == 0);
     SDL_Quit();
 }
 

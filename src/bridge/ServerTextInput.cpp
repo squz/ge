@@ -21,12 +21,34 @@ bool sameControl(const wire::TextInputControl& a, const wire::TextInputControl& 
            a.cursor == b.cursor;
 }
 
+// 🎯T128.6 A headless host has no window: read what ge::textinput recorded.
+wire::TextInputControl sampleWindowless() {
+    wire::TextInputControl c{};
+    const detail::WindowlessTextInput t = detail::windowlessTextInput();
+    if (!t.active) return c;  // inactive: flags == 0
+    c.flags |= wire::kTextInputActive;
+    c.inputType = static_cast<uint8_t>(t.type);
+    c.capitalization = static_cast<uint8_t>(t.capitalization);
+    if (t.autocorrect) c.flags |= wire::kTextInputAutocorrect;
+    if (t.multiline) c.flags |= wire::kTextInputMultiline;
+    if (t.hasArea) {
+        c.flags |= wire::kTextInputHasArea;
+        c.areaX = t.areaX;
+        c.areaY = t.areaY;
+        c.areaW = t.areaW;
+        c.areaH = t.areaH;
+        c.cursor = t.cursor;
+    }
+    return c;
+}
+
 } // namespace
 
 wire::TextInputControl ServerTextInput::sample() {
     wire::TextInputControl c{};
     SDL_Window* w = detail::hostWindow();
-    if (!w || !SDL_TextInputActive(w)) return c;  // inactive: flags == 0
+    if (!w) return sampleWindowless();
+    if (!SDL_TextInputActive(w)) return c;  // inactive: flags == 0
     c.flags |= wire::kTextInputActive;
 
     const SDL_PropertiesID props = SDL_GetWindowProperties(w);
