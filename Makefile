@@ -22,7 +22,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
         ledger-check ledger-land \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-        protocol-parity-test sokol-record-test parity-oracle-test \
+        protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
         prebuild-libge prebuild-libge-ios-arm64 prebuild-libge-ios-arm64-simulator \
         prebuild-libge-android-arm64 \
@@ -134,6 +134,24 @@ ledger-land:
 # `bullseye` so a reintroduced `$(ls …)` capture is caught at /cv time.
 ndk-discovery-test:
 	@tools/test-android-ndk.sh
+
+# 🎯T128.6: prove running stream-server processes are fully headless — no GPU
+# user client, no window, no GPU memory, no Metal frames in a sample. Run while
+# the servers stream to a glass:
+#   make headless-server-check PIDS="<pid> ..."            (explicit pids)
+#   make headless-server-check MATCH='bin/tiltbuggy-server' (pgrep -f pattern)
+# OUT names the evidence directory, SECS the sample length.
+HEADLESS_OUT ?= build/headless-check
+headless-server-check: build/window_owners
+	@pids="$(PIDS)"; \
+	  if [ -z "$$pids" ] && [ -n "$(MATCH)" ]; then pids=$$(pgrep -f '$(MATCH)'); fi; \
+	  if [ -z "$$pids" ]; then echo "headless-server-check: no pids (set PIDS or MATCH)"; exit 2; fi; \
+	  tools/headless-check/check.sh -w build/window_owners -o "$(or $(OUT),$(HEADLESS_OUT))" \
+	    -s "$(or $(SECS),5)" $$pids
+
+build/window_owners: tools/headless-check/window_owners.c
+	@mkdir -p $(@D)
+	clang -O2 -o $@ $< -framework CoreGraphics -framework CoreFoundation
 
 # 🎯T128.9.1: ge/include/ge/Protocol.h and spyder's Protocol.h must not drift.
 protocol-parity-test:
