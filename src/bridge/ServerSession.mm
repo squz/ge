@@ -155,6 +155,14 @@ struct ServerSession::Impl {
     // keep the player durable file current.
     std::shared_ptr<sqlpipe::Database> workingDb;
     std::mutex workingDbMu;
+    // 🎯T154 / 🎯T128.6: the player's SP2T seed, held until setWorkingDb
+    // applies it on the game thread before the factory runs. Guarded by
+    // workingDbMu. A seed replaces the main db (sqlite3_deserialize), which
+    // is only safe while the game holds no prepared statements: applying it
+    // under a running game crashed yourworld and multimaze (SIGSEGV in
+    // sqlite3_reset on a cached statement, 2026-12-07). A seed that arrives
+    // after the db is bound is therefore dropped.
+    std::vector<uint8_t> pendingSp2t;
     std::string schemaDdl;  // re-applied after player seed (sqlift-safe tables)
     std::chrono::steady_clock::time_point lastSp2tPush{};
     static constexpr auto kSp2tPushInterval =
@@ -181,6 +189,7 @@ struct ServerSession::Impl {
     // frame until its final SP2H arrives (or the handshake deadline).
     bool handshakeWantsInventory = false;
     bool handshakeInventory = false;
+    bool handshakeSeed = false;  // 🎯T154 SP2T seed received
     cmdstream::Cache cmdCache; // server-side "already sent" memo for SP2S
     // 🎯T204.9 durable player cache. Guarded by inputDispatchMu.
     //   peerInventory — hashes the primary glass said it holds (SP2H), minus
@@ -227,6 +236,7 @@ struct ServerSession::Impl {
     bool sendIapToPrimary(const std::vector<uint8_t>& payload);
     void iapGlassLost();
 
+    void applyPendingSp2tLocked();  // caller holds workingDbMu
     void sidebandLoop();
     void openWire(const std::string& sessionId);
     void closeWire();
@@ -868,24 +878,28 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
     } else if (magic == wire::kSqlpipeMsgMagic &&
                data.size() > sizeof(wire::MessageHeader)) {
         // 🎯T154 SP2T: player → server durable seed into :memory: working set.
+        // Queued, not applied: setWorkingDb applies it on the game thread
+        // before the game's factory runs (see pendingSp2t).
         const auto* payload = reinterpret_cast<const uint8_t*>(
             data.data() + sizeof(wire::MessageHeader));
         const size_t n = data.size() - sizeof(wire::MessageHeader);
-        std::lock_guard<std::mutex> lk(workingDbMu);
-        if (workingDb && n > 0 &&
-            loadSqliteMain(workingDb->handle(),
-                           std::span<const uint8_t>(payload, n))) {
-            // Player only seeds when it has user tables, so schema travels
-            // with the dump. schemaDdl was applied at Database open before
-            // this replace; notify watchers of the new contents.
-            workingDb->notify();
-            SPDLOG_INFO("ServerSession: SP2T snapshot applied ({} bytes, "
-                        "schemaDdl={}B retained for bind)",
-                        n, schemaDdl.size());
-        } else {
-            SPDLOG_WARN("ServerSession: SP2T snapshot apply failed "
-                        "(db={} n={})", workingDb ? 1 : 0, n);
+        {
+            std::lock_guard<std::mutex> lk(workingDbMu);
+            if (workingDb) {
+                SPDLOG_WARN("ServerSession: SP2T snapshot ({} bytes) arrived "
+                            "after the game started — dropped (replacing the "
+                            "db under a running game is unsafe)", n);
+            } else {
+                pendingSp2t.assign(payload, payload + n);
+                SPDLOG_INFO("ServerSession: SP2T snapshot received ({} bytes) — "
+                            "applied when the game's db is bound", n);
+            }
         }
+        {
+            std::lock_guard<std::mutex> hlk(handshakeMu);
+            handshakeSeed = true;
+        }
+        handshakeCv.notify_all();
     }
 }
 
@@ -1156,6 +1170,9 @@ namespace {
 // After DeviceInfo, how long to wait for a PlayerCapabilities record that a
 // legacy player may never send.
 constexpr int kPlayerCapsGraceMs = 250;
+// After the handshake, how long to wait for a glass's SP2T seed (🎯T154).
+// Observed arrival: ~40 ms after the inventory on a LAN path.
+constexpr int kSp2tSeedGraceMs = 300;
 } // namespace
 
 void ServerSession::waitForInitialHandshake(int timeoutMs) {
@@ -1186,11 +1203,24 @@ void ServerSession::waitForInitialHandshake(int timeoutMs) {
             return i_->handshakeClosed || i_->handshakeInventory;
         });
     }
+    // 🎯T154: a glass with saved state seeds it (SP2T) around the end of the
+    // handshake. It must land before the game's factory opens statements on
+    // the db, so give it a short grace; a glass with no saved state sends
+    // nothing and costs this wait once per session.
+    if (!i_->handshakeClosed && !i_->handshakeSeed && i_->handshakeDeviceInfo) {
+        const auto seedDeadline = std::min(
+            deadline,
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(kSp2tSeedGraceMs));
+        i_->handshakeCv.wait_until(lk, seedDeadline, [&] {
+            return i_->handshakeClosed || i_->handshakeSeed;
+        });
+    }
     const auto waitedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start).count();
     SPDLOG_INFO("ServerSession: initial handshake ready in {}ms "
-                "(deviceInfo={} playerCaps={} inventory={} transport={})",
+                "(deviceInfo={} playerCaps={} seed={} inventory={} transport={})",
                 waitedMs, i_->handshakeDeviceInfo, i_->handshakePlayerCaps,
+                i_->handshakeSeed,
                 i_->handshakeWantsInventory ? (i_->handshakeInventory ? "yes" : "timeout") : "n/a",
                 i_->transport.load() == wire::kTransportCommandStream ? "cmdstream" : "h264");
 }
@@ -1276,6 +1306,28 @@ void ServerSession::setWorkingDb(std::shared_ptr<sqlpipe::Database> db,
     i_->schemaDdl = std::move(schemaDdl);
     SPDLOG_INFO("ServerSession: SP2T working db bound ({}, schema={} bytes)",
                 i_->workingDb ? "ok" : "null", i_->schemaDdl.size());
+    // 🎯T154: the game thread, before the factory — nothing holds a prepared
+    // statement yet, so the player's seed can replace the db safely.
+    i_->applyPendingSp2tLocked();
+}
+
+void ServerSession::Impl::applyPendingSp2tLocked() {
+    if (pendingSp2t.empty() || !workingDb) return;
+    std::vector<uint8_t> seed;
+    seed.swap(pendingSp2t);
+    if (loadSqliteMain(workingDb->handle(),
+                       std::span<const uint8_t>(seed.data(), seed.size()))) {
+        // Player only seeds when it has user tables, so schema travels
+        // with the dump. schemaDdl was applied at Database open before
+        // this replace; notify watchers of the new contents.
+        workingDb->notify();
+        SPDLOG_INFO("ServerSession: SP2T snapshot applied ({} bytes, "
+                    "schemaDdl={}B retained for bind)",
+                    seed.size(), schemaDdl.size());
+    } else {
+        SPDLOG_WARN("ServerSession: SP2T snapshot apply failed ({} bytes)",
+                    seed.size());
+    }
 }
 
 void ServerSession::maybePushSp2t() {
