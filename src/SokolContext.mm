@@ -43,7 +43,9 @@ struct SokolContext::M {
     int             height = 0;
     int             virtualWidth  = 0;  // 🎯T204.4 server viewer-native override
     int             virtualHeight = 0;
-    bool            nullBackend   = false;  // 🎯T128.6 GE_CMDSTREAM_NULL_BACKEND=1
+    // 🎯T128.6 Headless server: no window / layer / device; sg_* recorded into
+    // sokol's dummy backend. Only ever true in a server build.
+    bool            nullBackend   = false;
     SDL_Window*     window = nullptr;
     SDL_MetalView   metalView = nullptr;
     CAMetalLayer*   layer = nil;
@@ -87,12 +89,49 @@ void sokolLog(const char* tag, uint32_t log_level, uint32_t log_item,
 // it in endFrame.
 } // namespace
 
+#ifdef GE_SERVER_BUILD
+// 🎯T128.6 Fully headless stream server: SDL's event queue only (no video
+// subsystem, so no NSApp / WindowServer connection), no window, no
+// CAMetalLayer, no MTLDevice. Every sg_* call goes through the command-stream
+// recorder into sokol's dummy backend (SokolBackendDummy.c), which mints the
+// handles and answers queries as the Mac's Metal backend would.
+void SokolContext::initNullBackend() {
+    m->nullBackend = true;
+    if (!SDL_Init(SDL_INIT_EVENTS)) {
+        SPDLOG_ERROR("SDL_Init(EVENTS) failed: {}", SDL_GetError());
+        return;
+    }
+    sg_desc desc{};
+    desc.environment.defaults.color_format = SG_PIXELFORMAT_BGRA8;
+    desc.environment.defaults.depth_format = SG_PIXELFORMAT_NONE;
+    desc.environment.defaults.sample_count = 1;
+    desc.logger.func = sokolLog;
+    desc.image_pool_size = 2048; // same pools as the Metal path below
+    desc.view_pool_size = 4096;
+    ge::cmdstream::sokol::bindBackend(ge_sokol_bind_dummy());
+    sg_setup(&desc);
+    if (!sg_isvalid()) {
+        SPDLOG_ERROR("sg_setup (null backend) failed");
+        return;
+    }
+    SPDLOG_INFO("SokolContext: {}x{} headless — null backend, no window, no GPU "
+                "device (🎯T128.6)", m->width, m->height);
+}
+#endif
+
 SokolContext::SokolContext(const SokolConfig& config)
     : m(std::make_unique<M>()) {
     m->width  = config.width;
     m->height = config.height;
 
     ge::installSignalHandlers();
+
+#ifdef GE_SERVER_BUILD
+    if (config.nullBackend) {
+        initNullBackend();
+        return;
+    }
+#endif
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_SENSOR)) {
         SPDLOG_ERROR("SDL_Init failed: {}", SDL_GetError());
@@ -183,17 +222,8 @@ SokolContext::SokolContext(const SokolConfig& config)
     desc.image_pool_size = 2048; // 🎯T168.2 room for a full tile pyramid (~300 tiles)
     desc.view_pool_size = 4096;
 #ifdef GE_SERVER_BUILD
-    {
-        const char* nb = std::getenv("GE_CMDSTREAM_NULL_BACKEND");
-        m->nullBackend = nb && (nb[0] == '1' || nb[0] == 'y' || nb[0] == 'Y');
-        if (m->nullBackend) {
-            ge::cmdstream::sokol::bindBackend(ge_sokol_bind_dummy());
-            SPDLOG_INFO("SokolContext: dispatch table bound → Dummy (null backend, 🎯T128.6)");
-        } else {
-            ge::cmdstream::sokol::bindBackend(ge_sokol_bind_metal());
-            SPDLOG_INFO("SokolContext: dispatch table bound → Metal + SokolRecord (🎯T128.2.2)");
-        }
-    }
+    ge::cmdstream::sokol::bindBackend(ge_sokol_bind_metal());
+    SPDLOG_INFO("SokolContext: dispatch table bound → Metal + SokolRecord (🎯T128.2.2)");
 #endif
     sg_setup(&desc);
     if (!sg_isvalid()) {
@@ -240,7 +270,7 @@ void SokolContext::beginFrame(const float clearColor[4]) {
         // Handle window resize each frame; CAMetalLayer drawableSize must
         // be kept in sync or nextDrawable returns stretched / black frames.
         int pxW = 0, pxH = 0;
-        if (SDL_GetWindowSizeInPixels(m->window, &pxW, &pxH)
+        if (m->window && SDL_GetWindowSizeInPixels(m->window, &pxW, &pxH)
             && pxW > 0 && pxH > 0
             && (pxW != m->width || pxH != m->height)) {
             m->width  = pxW;
@@ -290,6 +320,16 @@ void SokolContext::beginFrame(const float clearColor[4]) {
 }
 
 void SokolContext::captureNextFrame(FrameCaptureSink sink) {
+    if (m->nullBackend) {
+        // 🎯T128.6 Nothing is rendered, so there are no pixels to read back.
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            SPDLOG_WARN("SokolContext: frame capture requested on a headless "
+                        "(null-backend) server — no pixels exist; ignored");
+        }
+        return;
+    }
     m->captureSink = std::move(sink);
 }
 
@@ -300,10 +340,7 @@ void SokolContext::endFrame() {
     sg_end_pass();
     sg_commit();
 
-    if (m->nullBackend) {
-        m->captureSink = nullptr;
-        return;
-    }
+    if (m->nullBackend) return;
 
     // 🎯T92.6 Screenshot readback. sokol's sg_commit has committed the render
     // (and present) to its own command queue but not waited for it; we blit

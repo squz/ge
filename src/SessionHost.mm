@@ -184,9 +184,12 @@ void DirectLoop::step() {
             // 🎯T92.2.2 In server mode a remote player needs a continuous
             // frame stream, so bypass the render-on-demand gate entirely —
             // render every frame regardless of the app's on-demand opt-in.
-            const bool  wantFrame = (server && server->active) ||
-                                    ctx.continuousRendering() || redraw ||
-                                    ctx.anyRenderTriggerActive();
+            // With no player attached nobody sees a frame, so draw none
+            // (🎯T128.6: the mother process never streams at all).
+            const bool  wantFrame = (server && server->active)
+                ? server->active->load()
+                : (ctx.continuousRendering() || redraw ||
+                   ctx.anyRenderTriggerActive());
             if (!wantFrame) {
                 last = SDL_GetPerformanceCounter();
                 return;
@@ -270,7 +273,7 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
         playerForceOrientation(config.orientation);
     }
 
-    DirectRenderHost host(config);
+    DirectRenderHost host(config, server && server->nullBackend);
     applyImmersive(config.immersive);
 
     if (server && server->active) {

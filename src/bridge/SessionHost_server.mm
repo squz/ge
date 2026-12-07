@@ -9,9 +9,15 @@
 //
 // The server is a **console stream host** (stdio + relay), not a Mac game app.
 // Product story (🎯T154.1): distinct `make server` binary, no Dock/foreground
-// GUI identity (Accessory policy). Implementation still uses a hidden SDL
-// window as the Metal offscreen drawable for encode/cmdstream — that is host
-// machinery, not a user-facing window.
+// GUI identity (Accessory policy).
+//
+// 🎯T128.6 A process that serves only command-stream sessions is fully
+// headless: no SDL video, no AppKit, no window (hidden or otherwise), no
+// CAMetalLayer and no Metal device — sg_* is recorded into sokol's dummy
+// backend. That is the mother (it never streams) and every child whose glass
+// negotiated the command stream. Only a child serving an H.264 session brings
+// up a hidden window + Metal to render and encode, and it exits with its
+// session, so the GPU path lives exactly as long as that session.
 //
 // Kept in a separate TU so mobile distribution (GE_DIRECT_ONLY) omits wire.
 
@@ -70,7 +76,6 @@ void runServer(Factory factory, const SessionHostConfig& config) {
     // 🎯T218: before anything can initialise SDL audio — the host's own
     // speakers are never a sink in a server build.
     StreamAudio::prepareHostAudio();
-    adoptConsoleProcessIdentity();
     std::string name =
         config.appName && *config.appName ? config.appName : "server";
     // Optional catalogue override for multi-server proof / factory renames
@@ -114,6 +119,9 @@ void runServer(Factory factory, const SessionHostConfig& config) {
     // the glass's real dimensions and DeviceTier (ASTC/ETC2/mobile RAM) before
     // opening GPU textures or tile pyramids.
     server->waitForInitialHandshake(3000);
+    // 🎯T128.6 Headless unless this process must render pixels (H.264).
+    const bool headless = server->decideHeadless();
+    if (!headless) adoptConsoleProcessIdentity();
     SPDLOG_INFO("runServer: '{}' streaming to relay {}:{}", name, host, port);
 
     // 🎯T218: capture the game's audio for the player. Started before the
@@ -132,10 +140,12 @@ void runServer(Factory factory, const SessionHostConfig& config) {
     audio->start();
 
     // Offscreen drawable only — player is the glass. Not a user-facing window.
+    // A headless host has no drawable at all.
     SessionHostConfig cfg = config;
     cfg.hidden = true;
 
     ServerHook hook;
+    hook.nullBackend = headless;
     hook.active = server->activeFlag();
     hook.capturePixels = server->capturePixelsFlag();
     hook.viewerNativeSize = server->viewerNativeSizeFlag();

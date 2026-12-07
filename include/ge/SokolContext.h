@@ -4,7 +4,8 @@
 // T38 spike: sokol_gfx replacement for BgfxContext.
 // macOS Metal only. iOS / Android come later if the spike continues.
 //
-// Owns the SDL window, the CAMetalLayer, the MTLDevice, and sg_setup.
+// Owns the SDL window, the CAMetalLayer, the MTLDevice, and sg_setup (none of
+// the first three in a server build's null-backend mode, 🎯T128.6).
 // Per frame: caller acquires a drawable via beginFrame(), submits draws
 // between beginFrame() and endFrame(), and endFrame() commits + presents.
 #pragma once
@@ -24,6 +25,12 @@ struct SokolConfig {
     int         height = 1180;
     const char* title  = nullptr;
     bool        hidden = false;  // 🎯T124 create the SDL window unmapped (headless render)
+    // 🎯T128.6 Server builds only: no window, no CAMetalLayer, no GPU device.
+    // sg_* calls are recorded for the command stream and land in sokol's dummy
+    // backend, which mints handles and answers queries as the host's Metal
+    // backend would. Frames are never rendered, so captureNextFrame never
+    // delivers pixels. Ignored outside GE_SERVER_BUILD.
+    bool        nullBackend = false;
 };
 
 class SokolContext {
@@ -86,6 +93,8 @@ public:
     struct M;
 
 private:
+    void initNullBackend();  // 🎯T128.6 server builds only (SokolContext.mm)
+
     std::unique_ptr<M> m;
 };
 

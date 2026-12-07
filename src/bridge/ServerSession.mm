@@ -169,6 +169,8 @@ struct ServerSession::Impl {
     bool hasPlayerCaps = false;
     wire::PlayerCapabilities playerCaps{};
     bool forcedFallbackH264 = false; // 🎯T128.2.4 missing shader variant fallback
+    // 🎯T128.6 This process has no GPU: no H.264 encode is possible.
+    std::atomic<bool> headless{false};
     std::atomic<int64_t> firstDeviceInfoUs{0}; // grace window for SP2K after DeviceInfo
     std::mutex handshakeMu;
     std::condition_variable handshakeCv;
@@ -989,6 +991,20 @@ bool ServerSession::Impl::sendGlassEffect(const detail::GlassEffectRequest& r) {
 }
 
 void ServerSession::Impl::fallbackToH264(const std::string& reason) {
+    if (headless.load()) {
+        // 🎯T128.6 A headless child has no GPU to render or encode H.264
+        // with. decideHeadless() preflights every registered shader against
+        // the glass, so this means a shader no provider knows about. End the
+        // session cleanly rather than stream a black glass: closing the wire
+        // makes the child exit (wireInputLoop) and the player sees SessionEnd.
+        SPDLOG_ERROR("ServerSession: headless session cannot fall back to "
+                     "H.264 ({}) — ending session {}", reason, childSession);
+        std::lock_guard<std::mutex> slk(wireSendMu);
+        for (auto& w : wires) {
+            if (w) w->close();
+        }
+        return;
+    }
     std::lock_guard<std::mutex> lk(inputDispatchMu);
     if (forcedFallbackH264) return;
     forcedFallbackH264 = true;
@@ -1177,6 +1193,48 @@ void ServerSession::waitForInitialHandshake(int timeoutMs) {
                 waitedMs, i_->handshakeDeviceInfo, i_->handshakePlayerCaps,
                 i_->handshakeWantsInventory ? (i_->handshakeInventory ? "yes" : "timeout") : "n/a",
                 i_->transport.load() == wire::kTransportCommandStream ? "cmdstream" : "h264");
+}
+
+bool ServerSession::decideHeadless() {
+    const char* why = nullptr;
+    bool headless = false;
+    const char* env = std::getenv("GE_SERVER_HEADLESS");
+    const char* parity = std::getenv("GE_PARITY_OUT_DIR");
+    if (env && env[0] == '0') {
+        why = "GE_SERVER_HEADLESS=0";
+    } else if (parity && parity[0]) {
+        why = "parity oracle (GE_PARITY_OUT_DIR) needs real pixels";
+    } else if (i_->broadcastMode) {
+        why = "broadcast mode (one shared world, any transport)";
+    } else if (!i_->childMode) {
+        headless = true;
+        why = "mother process (each glass gets its own child)";
+    } else if (i_->transport.load() != wire::kTransportCommandStream) {
+        why = "session negotiated H.264";
+    } else {
+        wire::PlayerCapabilities caps{};
+        {
+            std::lock_guard<std::mutex> lk(i_->inputDispatchMu);
+            caps = i_->playerCaps;
+        }
+        const sg_backend target = cmdstream::sokol::sgBackendFromWire(caps.sokolBackend);
+        const size_t lacking = cmdstream::sokol::shaderProvidersLacking(target);
+        if (lacking != 0) {
+            SPDLOG_WARN("ServerSession: {} shader provider(s) have no {} variant — "
+                        "keeping the GPU for the H.264 fallback",
+                        lacking, sokolBackendName(caps.sokolBackend));
+            why = "a shader lacks the glass's backend";
+        } else {
+            headless = true;
+            why = "command-stream session";
+        }
+    }
+    i_->headless.store(headless);
+    SPDLOG_INFO("ServerSession: {} — {} (🎯T128.6)",
+                headless ? "headless: no window, no GPU device"
+                         : "GPU host: hidden window + Metal",
+                why);
+    return headless;
 }
 
 void ServerSession::stop() {

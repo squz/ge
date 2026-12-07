@@ -916,6 +916,15 @@ size_t registeredShaderProviderCount() {
     return shaderProviders().size();
 }
 
+size_t shaderProvidersLacking(sg_backend target) {
+    std::lock_guard<std::mutex> lk(providerMu());
+    size_t n = 0;
+    for (ShaderProviderFn fn : shaderProviders()) {
+        if (fn && !fn(target)) ++n;
+    }
+    return n;
+}
+
 uint64_t totalUnsupportedCalls() {
     return state().totalUnsupported.load(std::memory_order_relaxed);
 }

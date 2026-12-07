@@ -4,8 +4,9 @@
 // Internal bridge between the modality dispatcher (SessionHost.mm) and the
 // wire TU's runServer (src/bridge/SessionHost_server.mm) — 🎯T92.2.2.
 //
-// Server mode is a hidden-window variant of the direct run loop: one render
-// host (DirectRenderHost), one wire (ge's canonical H.264). runServer builds a
+// Server mode is a variant of the direct run loop: one render host
+// (DirectRenderHost) with no window and no GPU for command-stream-only
+// processes (🎯T128.6), or a hidden window + Metal for an H.264 session. runServer builds a
 // ServerSession, packs its frame sink + active flag into a ServerHook, and
 // hands it to runDirectHosted here so the whole loop stays in SessionHost.mm.
 // SessionHost.mm never names the ServerSession type (only the type-erased
@@ -65,6 +66,9 @@ struct ServerHook {
     // T175.1/8: after the host Context is built, tell the session its id so
     // wire-fed lifecycle + capture use session-exact forms.
     std::function<void(std::uint32_t)> bindSession;
+    // 🎯T128.6: no window, no GPU device — sg_* recorded into the dummy
+    // backend (SokolConfig::nullBackend). Command-stream-only processes.
+    bool nullBackend = false;
 };
 
 // The direct run loop, optionally driving server mode via `server` (null = the

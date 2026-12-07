@@ -22,7 +22,9 @@ class MotionStore;
 
 class DirectRenderHost : public RenderHost {
 public:
-    explicit DirectRenderHost(const SessionHostConfig&);
+    // nullBackend (🎯T128.6, server builds): host a headless stream session —
+    // no window, no GPU device; see SokolConfig::nullBackend.
+    explicit DirectRenderHost(const SessionHostConfig&, bool nullBackend = false);
     ~DirectRenderHost() override;
 
     DirectRenderHost(const DirectRenderHost&) = delete;

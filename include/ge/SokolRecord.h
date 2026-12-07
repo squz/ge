@@ -77,6 +77,11 @@ void registerTextureSource(uint32_t imageId, std::string pathOrStem, bool isCube
 
 // Diagnostics / unit-test introspection.
 size_t registeredShaderProviderCount();
+
+// 🎯T128.6 How many registered shader providers have no variant for `target`.
+// Non-zero means a command-stream session would hit the missing-shader
+// fallback to H.264, which a headless (GPU-less) server cannot serve.
+size_t shaderProvidersLacking(sg_backend target);
 uint64_t totalUnsupportedCalls();
 void resetRecorderForTest();
 

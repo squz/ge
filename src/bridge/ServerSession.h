@@ -57,6 +57,15 @@ public:
     // so factory(ctx) sees the player's real dimensions and DeviceTier before
     // opening GPU textures/tile pyramids. No-op in mother mode.
     void waitForInitialHandshake(int timeoutMs = 3000);
+    // 🎯T128.6 After the handshake: decide whether this process can run fully
+    // headless (no window, no GPU device). True for the mother process (it
+    // never streams; each glass gets its own child) and for a child whose
+    // session negotiated the command stream with every shader variant the
+    // glass needs. False for an H.264 session, legacy broadcast mode, the
+    // parity oracle (GE_PARITY_OUT_DIR, needs real pixels), or
+    // GE_SERVER_HEADLESS=0. Call once, before the render host exists; the
+    // answer is remembered so a later fallback knows there is no GPU.
+    bool decideHeadless();
     // Tear down: stop capture, close sockets, join threads.
     void stop();
 

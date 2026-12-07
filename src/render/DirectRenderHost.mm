@@ -432,7 +432,7 @@ struct DirectRenderHost::Impl {
     int      pendingH = 0;
 };
 
-DirectRenderHost::DirectRenderHost(const SessionHostConfig& config)
+DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBackend)
     : i_(std::make_unique<Impl>()) {
     i_->width  = config.width  > 0 ? config.width  : 1280;
     i_->height = config.height > 0 ? config.height : 800;
@@ -441,12 +441,13 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config)
                 config.disableScreenSaver ? "0" : "1");
 
     i_->sokolCtx = std::make_unique<SokolContext>(
-        SokolConfig{i_->width, i_->height, config.appName, config.hidden});
+        SokolConfig{i_->width, i_->height, config.appName, config.hidden, nullBackend});
 
 #if defined(GE_SERVER_BUILD) && defined(__APPLE__) && TARGET_OS_OSX
     // 🎯T154.1 Server binary is a console stream host, not a Dock game.
     // SDL_Init creates NSApp; reassert Accessory after window creation.
-    if (config.hidden) {
+    // A headless (null-backend) host never brings AppKit up at all.
+    if (config.hidden && !nullBackend) {
         @autoreleasepool {
             if (NSApp == nil) [NSApplication sharedApplication];
             [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -1065,7 +1066,8 @@ void DirectRenderHost::pumpEvents() {
             e.type == SDL_EVENT_WINDOW_RESIZED ||
             e.type == SDL_EVENT_WINDOW_METAL_VIEW_RESIZED) {
             int newW = 0, newH = 0;
-            SDL_GetWindowSizeInPixels(i_->sokolCtx->window(), &newW, &newH);
+            if (SDL_Window* w = i_->sokolCtx->window())
+                SDL_GetWindowSizeInPixels(w, &newW, &newH);
             if (newW > 0 && newH > 0 &&
                 (newW != i_->width || newH != i_->height)) {
                 i_->pendingResize = true;
@@ -1355,7 +1357,9 @@ void DirectRenderHost::refreshFrame(float dt) {
             const bool nativeGlass =
                 i_->serverViewerNativeSize && i_->serverViewerNativeSize->load();
 
-            if (v.w >= 2 && v.h >= 2 && win) {
+            // A headless host (🎯T128.6) has no window; its surface is the
+            // virtual size alone, which only the viewer-native rung uses.
+            if (v.w >= 2 && v.h >= 2 && (win || nativeGlass)) {
                 int nw = i_->width;
                 int nh = i_->height;
                 if (nativeGlass) {
@@ -1402,7 +1406,7 @@ void DirectRenderHost::refreshFrame(float dt) {
                         // portrait phones (e.g. 1170×2532) and tablets
                         // (2560×1600) render at exact viewer pixels.
                         i_->sokolCtx->setVirtualSize(nw, nh);
-                    } else {
+                    } else if (win) {
                         i_->sokolCtx->setVirtualSize(nw, nh);
                         float dens = SDL_GetWindowPixelDensity(win);
                         if (dens <= 0.f) dens = 1.f;

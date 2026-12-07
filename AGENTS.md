@@ -51,10 +51,24 @@ policy into contracts or code comments as if it were intended.
 **Direct:** `ge::run` → windowed `DirectRenderHost`. App-channel when `SPYDER_APP_CHANNEL` is set.
 
 **Stream:** server binary dials spyder’s relay; player attaches. Server is a
-console stream host (stdio/logs + relay; macOS `NSApplicationActivationPolicyAccessory`
-so it is not a Dock game app). It still uses a hidden SDL/Metal window as the
-offscreen drawable for encode/cmdstream — that is an implementation detail of
-the host, not a user-facing GUI product.
+console stream host (stdio/logs + relay), not a Dock game app.
+
+**Headless by default (🎯T128.6).** A server process that serves only
+command-stream sessions has no window (hidden or otherwise), no AppKit, no
+CAMetalLayer and no Metal device: `sg_*` is recorded for the wire and lands in
+sokol's dummy backend (`src/render/SokolBackendDummy.c`), which answers queries
+as the Mac's Metal backend would. That covers the mother process (it never
+streams — each glass gets its own child, 🎯T163) and every child whose glass
+negotiated the command stream; `ServerSession::decideHeadless` logs the choice.
+Only a child serving an **H.264** session brings up a hidden window + Metal to
+render and encode, and it exits with its session. Also GPU-backed: legacy
+`GE_BROADCAST=1`, the parity oracle (`GE_PARITY_OUT_DIR`), and
+`GE_SERVER_HEADLESS=0` (debug override). A headless child cannot fall back to
+H.264 mid-session, so it checks every registered shader against the glass's
+backend before choosing headless. App-channel screenshots return nothing from
+a headless server (there are no pixels). Proof while streaming:
+`make headless-server-check MATCH='bin/<app>-server'` (no GPU user client, no
+window, no GPU memory, no Metal in a `sample`).
 
 **Do not start `ged`.** Use spyder for control-plane work.
 
