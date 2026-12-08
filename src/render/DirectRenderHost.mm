@@ -762,6 +762,13 @@ SafeAreaInsets DirectRenderHost::uiSafeInsetsInPts() const {
 #if defined(__ANDROID__)
     const float ppt = (SDL_GetWindowDisplayScale(win) > 0.0f)
                       ? SDL_GetWindowDisplayScale(win) : 1.0f;
+    // Prefer the activity's insets, which leave out the optional
+    // left/right back-swipe zones of gesture navigation: taps there are
+    // fine, and counting them made uiSafe ~30 dp narrower a side on
+    // gesture-nav phones than on 3-button ones. SDL's union is the
+    // fallback (pre-API 30, or before the first insets pass).
+    SafeAreaInsets jni{};
+    if (queryUiSafeInsets(jni)) out = jni;
     out = {out.y0 / ppt, out.y1 / ppt, out.x0 / ppt, out.x1 / ppt};
 #endif
 

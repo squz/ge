@@ -24,4 +24,12 @@ namespace ge {
 // platforms where the cutout query isn't available.
 SafeAreaInsets queryDisplayCutoutInsets();
 
+// Android only: UI-safe insets in pixels from the activity's
+// `getUiSafeInsets()` — system bars, cutout, tappable elements and
+// mandatory gestures, but not the optional left/right back-swipe zones.
+// Returns false (leaving `out` untouched) when unavailable (pre-API 30,
+// before the first insets pass, other platforms); callers then fall
+// back to SDL's safe area.
+bool queryUiSafeInsets(SafeAreaInsets& out);
+
 } // namespace ge

@@ -54,4 +54,36 @@ SafeAreaInsets queryDisplayCutoutInsets() {
     return out;
 }
 
+bool queryUiSafeInsets(SafeAreaInsets& out) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    if (!env) return false;
+    jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!activity) return false;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID m = env->GetMethodID(cls, "getUiSafeInsets", "()[I");
+    bool ok = false;
+    if (!m) {
+        env->ExceptionClear();
+    } else {
+        jintArray arr = static_cast<jintArray>(env->CallObjectMethod(activity, m));
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+        } else if (arr && env->GetArrayLength(arr) == 4) {
+            jint vals[4] = {0, 0, 0, 0};
+            env->GetIntArrayRegion(arr, 0, 4, vals);
+            // left/right/top/bottom → x0/x1/y0/y1 (y-down), as above.
+            out.x0 = float(vals[0]);
+            out.x1 = float(vals[1]);
+            out.y0 = float(vals[2]);
+            out.y1 = float(vals[3]);
+            ok = true;
+        }
+        if (arr) env->DeleteLocalRef(arr);
+    }
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return ok;
+}
+
 } // namespace ge

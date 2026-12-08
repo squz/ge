@@ -61,6 +61,16 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // native reads on the game thread.
     private volatile int[] cutoutInsets = new int[]{0, 0, 0, 0};
 
+    // UI-safe insets (left, right, top, bottom in pixels): system bars,
+    // display cutout, tappable elements and mandatory system gestures.
+    // Deliberately excludes the optional systemGestures zones — the
+    // left/right back-swipe strips of gesture navigation — which only
+    // conflict with swipes, not taps. SDL's safe area unions those in,
+    // shrinking uiSafeRect ~30 dp a side on gesture-nav phones only.
+    // null until the first insets pass (API 30+); native then falls
+    // back to SDL's safe area.
+    private volatile int[] uiSafeInsets = null;
+
     // Latest sensor-fused attitude as a unit quaternion (x, y, z, w),
     // updated by the SensorEventListener and read from native via
     // getAttitude() for the parallax pipeline. Identity until the
@@ -86,6 +96,13 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
         getWindow().getDecorView().setOnApplyWindowInsetsListener((v, ins) -> {
             Insets c = ins.getInsets(WindowInsets.Type.displayCutout());
             cutoutInsets = new int[]{c.left, c.right, c.top, c.bottom};
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Insets u = ins.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout()
+                        | WindowInsets.Type.tappableElement()
+                        | WindowInsets.Type.mandatorySystemGestures());
+                uiSafeInsets = new int[]{u.left, u.right, u.top, u.bottom};
+            }
             return ins;
         });
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
@@ -179,6 +196,10 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // Called from native (CutoutInsets_android.cpp) each frame to
     // populate Context::drawSafeRect on Android.
     public int[] getDisplayCutoutInsets() { return cutoutInsets; }
+
+    // Called from native (CutoutInsets_android.cpp) to populate
+    // Context::uiSafeRect on Android. null = not yet known.
+    public int[] getUiSafeInsets() { return uiSafeInsets; }
 
     // Called from native (Attitude_android.cpp) each frame to populate
     // Context::parallax(). Returns the current quaternion as a four-
