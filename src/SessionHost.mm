@@ -30,6 +30,7 @@
 #include <ge/png.h>
 #include <spdlog/spdlog.h>
 
+#include "render/LayoutState.h"
 #include "render/ScreenshotBridge.h"
 
 #include <atomic>
@@ -97,6 +98,7 @@ struct DirectLoop {
     uint64_t freq = SDL_GetPerformanceFrequency();
     uint64_t last = SDL_GetPerformanceCounter();
     float lastReportedFps = 0.0f;  // 🎯T111 onMetrics deviation gate state
+    uint8_t appliedLock = config.orientation;  // 🎯T227 largeScreenOrientation
 
     // 🎯T92.2.2 Server pacing. A hidden window gets no vsync back-pressure
     // from present, so the loop spins as fast as encode allows (observed
@@ -219,6 +221,35 @@ void DirectLoop::step() {
         // longer brackets the frame.
         host.refreshFrame(dt);
 
+        // 🎯T227 Layout pass: the refresh above has written this frame's
+        // size / insets / class / density / orientation / fold into the
+        // Context; fire onLayoutChange once with whatever differed, before
+        // onRender draws with it. Taken unconditionally so
+        // layoutGeneration() advances even without a handler.
+        if (const LayoutChange lc = host.context().takeLayoutChanges(); lc.any()) {
+            // 🎯T227 SessionHostConfig.largeScreenOrientation == Free: drop
+            // the lock on tablet-sized screens, restore it on phone-sized
+            // ones. Before the game's handler, so a handler that sets its
+            // own lock has the last word.
+            if (!server && config.orientation != 0 &&
+                config.largeScreenOrientation ==
+                    SessionHostConfig::LargeScreenOrientation::Free &&
+                lc.has(LayoutChange::Initial | LayoutChange::DeviceClass)) {
+                const uint8_t want =
+                    host.context().deviceClass() == DeviceClass::Tablet
+                        ? 0 : config.orientation;
+                if (want != appliedLock) {
+                    host.context().requestOrientation(want);
+                    appliedLock = want;
+                }
+            }
+            if (rc.onLayoutChange) {
+                ge::guardCallback("onLayoutChange", [&] {  // 🎯T136
+                    rc.onLayoutChange(host.context(), lc);
+                });
+            }
+        }
+
         // 🎯T111 Emit a perf-metrics report when smoothed fps has moved
         // enough since the last report (or every frame at threshold 0).
         // Opt-in: nothing happens unless the game set rc.onMetrics. ge
@@ -261,15 +292,8 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
     // tools/player_orientation_ios.mm). DirectRenderHost::send re-applies
     // after the window/scene exist.
     if (config.orientation != 0) {
-        const char* hint = nullptr;
-        switch (config.orientation) {
-        case wire::kOrientationLandscape:        hint = "LandscapeLeft"; break;
-        case wire::kOrientationLandscapeFlipped: hint = "LandscapeRight"; break;
-        case wire::kOrientationPortrait:         hint = "Portrait"; break;
-        case wire::kOrientationPortraitFlipped:  hint = "PortraitUpsideDown"; break;
-        case wire::kOrientationAnyLandscape:     hint = "LandscapeLeft LandscapeRight"; break;
-        }
-        if (hint) SDL_SetHint(SDL_HINT_ORIENTATIONS, hint);
+        if (const char* hint = detail::orientationHint(config.orientation))
+            SDL_SetHint(SDL_HINT_ORIENTATIONS, hint);
         playerForceOrientation(config.orientation);
     }
 
@@ -396,6 +420,11 @@ int renderBatch(Factory factory, SessionHostConfig config,
             const bool captured = ge::detail::captureFrameRGBASync(
                 [&] {
                     host.refreshFrame(0.0f);
+                    // 🎯T227 Same layout pass as the live loop, so a game that
+                    // lays out in onLayoutChange renders laid out here too.
+                    if (const LayoutChange lc = host.context().takeLayoutChanges();
+                        lc.any() && rc.onLayoutChange)
+                        rc.onLayoutChange(host.context(), lc);
                     if (rc.onRender) rc.onRender(host.context());
                 },
                 rgba, w, h);

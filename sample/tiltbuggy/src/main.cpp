@@ -115,6 +115,11 @@ struct State {
     uint64_t gyroEvents = 0;
     uint64_t motionFrames = 0;
     float arenaAspect = 0.f;            // rebuild scene when content aspect changes
+    // 🎯T227 layout passes seen (RunConfig::onLayoutChange) and the last one's
+    // change bits, for the "layout" state slice a fold check reads.
+    uint64_t layoutPasses = 0;
+    uint32_t lastLayoutBits = 0;
+    nlohmann::json layoutJson = nlohmann::json::object();
     float poseWriteAccum = 0.f;         // 🎯T154 durable pose write cadence
     std::shared_ptr<sqlpipe::Database> db;  // Context::db() for pose persistence
     // T109: title heading as hit target — tap resets buggy to origin.
@@ -345,6 +350,12 @@ int main(int argc, char* argv[]) {
             {"gyro", {state.gyro[0], state.gyro[1], state.gyro[2]}},
             {"gyroEvents", state.gyroEvents},
         };
+    });
+    // 🎯T227 "layout" slice — what the game was last told about its surface,
+    // so a fold check (tools/fold-check.star) can compare it with the
+    // device's real display after each posture change.
+    ge::appchannel::registerStateSlice("layout", [&state] {
+        return state.layoutJson;
     });
     ge::appchannel::registerStateSlice("iap", [&state] {
         nlohmann::json j{{"pro", ge::iap::owned("pro")}};
@@ -678,28 +689,6 @@ int main(int argc, char* argv[]) {
                 }
             },
             .onRender = [&](const ge::Context& c) {
-                // Rebuild walls when drawSafe aspect changes (content retarget
-                // under stream, chrome settle, …). Same source as the camera.
-                {
-                    const auto play = c.drawSafeRectInPts();
-                    const auto full = c.fullRectInPts();
-                    const ge::Rect src = (play.h > 0.f) ? play : full;
-                    if (src.h > 0.f) {
-                        const float a = src.w / src.h;
-                        if (std::fabs(a - state.arenaAspect) >= 0.005f) {
-                            const auto pose = state.scene->buggyPose();
-                            state.arenaAspect = a;
-                            state.scene = std::make_unique<tiltbuggy::Scene>(
-                                kWorldHalfExtent, state.arenaAspect,
-                                state.renderOnDemand);
-                            state.scene->applyPose(pose);
-                            if (state.renderOnDemand)
-                                ge::box2d::renderWhileAwake(c, state.scene->worldId());
-                            SPDLOG_INFO("tiltbuggy: arena aspect → {:.3f} "
-                                        "(drawSafe {}x{})", a, src.w, src.h);
-                        }
-                    }
-                }
                 if (!state.rendererInited) {
                     state.renderer->init(ge::resource(ge::shaderDir()).c_str());
                     state.rendererInited = true;
@@ -823,6 +812,67 @@ int main(int argc, char* argv[]) {
                 state.renderer.reset();
                 SPDLOG_INFO("TiltBuggy shutdown");
             },
+            // 🎯T227 Layout pass: everything that depends on the surface's
+            // shape is recomputed here, once per change, so onRender only
+            // draws. Fires with Initial before the first frame.
+            .onLayoutChange = [&](const ge::Context& c, ge::LayoutChange change) {
+                ++state.layoutPasses;
+                state.lastLayoutBits = change.bits;
+                const auto full = c.fullRectInPts();
+                const auto f = c.fold();
+                SPDLOG_INFO("tiltbuggy: layout #{} bits=0x{:x} full={}x{}pt ppt={:.3f} "
+                            "class={} orientation={} fold={} vertical={} "
+                            "crease=[{:.0f},{:.0f} {:.0f}x{:.0f}]",
+                            state.layoutPasses, change.bits, full.w, full.h,
+                            c.pixelsPerPt(), int(c.deviceClass()), int(c.orientation()),
+                            int(f.state), f.vertical, f.boundsInPts.x, f.boundsInPts.y,
+                            f.boundsInPts.w, f.boundsInPts.h);
+                const auto rectJson = [](const ge::Rect& r) {
+                    return nlohmann::json::array({r.x, r.y, r.w, r.h});
+                };
+                state.layoutJson = {
+                    {"passes", state.layoutPasses},
+                    {"generation", c.layoutGeneration()},
+                    {"bits", change.bits},
+                    {"fullPts", rectJson(full)},
+                    {"drawSafePts", rectJson(c.drawSafeRectInPts())},
+                    {"uiSafePts", rectJson(c.uiSafeRectInPts())},
+                    {"pixelsPerPt", c.pixelsPerPt()},
+                    {"displayPts", {c.displaySizeInPts().x, c.displaySizeInPts().y}},
+                    {"surfacePx", {std::lround(full.w * c.pixelsPerPt()),
+                                   std::lround(full.h * c.pixelsPerPt())}},
+                    {"deviceClass", int(c.deviceClass())},
+                    {"orientation", int(c.orientation())},
+                    {"fold", {{"state", int(f.state)},
+                              {"vertical", f.vertical},
+                              {"separating", f.separating},
+                              {"angleDeg", f.angleDeg},
+                              {"boundsPts", rectJson(f.boundsInPts)}}},
+                };
+                // Rebuild walls when the drawSafe aspect changes (fold /
+                // unfold, rotation, content retarget under stream, chrome
+                // settle, …). Same source as the camera.
+                {
+                    const auto play = c.drawSafeRectInPts();
+                    const auto full = c.fullRectInPts();
+                    const ge::Rect src = (play.h > 0.f) ? play : full;
+                    if (src.h > 0.f) {
+                        const float a = src.w / src.h;
+                        if (std::fabs(a - state.arenaAspect) >= 0.005f) {
+                            const auto pose = state.scene->buggyPose();
+                            state.arenaAspect = a;
+                            state.scene = std::make_unique<tiltbuggy::Scene>(
+                                kWorldHalfExtent, state.arenaAspect,
+                                state.renderOnDemand);
+                            state.scene->applyPose(pose);
+                            if (state.renderOnDemand)
+                                ge::box2d::renderWhileAwake(c, state.scene->worldId());
+                            SPDLOG_INFO("tiltbuggy: arena aspect → {:.3f} "
+                                        "(drawSafe {}x{})", a, src.w, src.h);
+                        }
+                    }
+                }
+            },
         };
     };
 
@@ -907,6 +957,9 @@ int main(int argc, char* argv[]) {
     const uint8_t sensors = static_cast<uint8_t>(
         wire::kSensorAccelerometer | (state.wantGyro ? wire::kSensorGyroscope : 0));
 
+    const char* lso = std::getenv("TILTBUGGY_LARGE_SCREEN");
+    const bool largeScreenFree = lso && std::strcmp(lso, "free") == 0;
+
     // 🎯T92.2.2 Mode-agnostic: the app calls ge::run() identically in every
     // build. A server build (GE_SERVER_BUILD) makes ge::run a hidden-window
     // streaming host that dials spyder's relay (address from the GE_SERVER env);
@@ -920,6 +973,11 @@ int main(int argc, char* argv[]) {
         .schemaDdl = kPoseSchemaDdl,
         .sensors = sensors,
         .orientation = wire::kOrientationAnyLandscape,
+        // 🎯T227 TILTBUGGY_LARGE_SCREEN=free: landscape on phones, either way
+        // on tablets and unfolded foldables.
+        .largeScreenOrientation = largeScreenFree
+            ? ge::SessionHostConfig::LargeScreenOrientation::Free
+            : ge::SessionHostConfig::LargeScreenOrientation::Lock,
         .disableScreenSaver = true,
         .parallaxFactor = state.parallaxFactor,
         .immersive = true,

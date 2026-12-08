@@ -21,6 +21,10 @@
 //   * Sensor-fused attitude — registers TYPE_GAME_ROTATION_VECTOR
 //     while resumed, exposes the latest quaternion via getAttitude()
 //     for the parallax pipeline.
+//   * Foldables (🎯T227) — runtime orientation locks
+//     (requestOrientationLock, from Context::requestOrientation) and the
+//     hinge, via ge.GeWindowLayout when the app builds it (see
+//     android-shared/src/window/java and AGENTS.md "Foldables").
 //
 // Apps that genuinely need to customise Activity behaviour subclass
 // GeActivity; the supported default is zero-customisation.
@@ -28,6 +32,7 @@ package ge;
 
 import android.content.ComponentCallbacks2;
 import android.content.Context;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Insets;
 import android.hardware.Sensor;
@@ -46,6 +51,8 @@ import android.view.WindowInsetsController;
 import android.window.OnBackInvokedDispatcher;
 
 import org.libsdl.app.SDLActivity;
+
+import java.lang.reflect.Method;
 
 public class GeActivity extends SDLActivity implements SensorEventListener {
     @Override
@@ -79,6 +86,13 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     private SensorManager sensorManager;
     private Sensor gameRotationVector;
 
+    // 🎯T227: ge.GeWindowLayout (Jetpack WindowManager) lives in a separate
+    // source set that needs the androidx.window dependency; apps made from
+    // ge's template build it. Looked up by reflection so an app without it
+    // still compiles and simply reports no hinge.
+    private Object windowLayout;
+    private Method windowLayoutStop;
+
     // 🎯T43: Android audio focus. Requested in onResume, abandoned in onPause.
     // Changes are forwarded to native via nativeOnAudioFocusChange.
     private AudioManager audioManager;
@@ -93,6 +107,7 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
         // after super.onCreate (native libs loaded → nativeSetenv resolvable)
         // and before SDL starts the native thread.
         passLaunchEnv();
+        reportDisplaySize();  // 🎯T227
         getWindow().getDecorView().setOnApplyWindowInsetsListener((v, ins) -> {
             Insets c = ins.getInsets(WindowInsets.Type.displayCutout());
             cutoutInsets = new int[]{c.left, c.right, c.top, c.bottom};
@@ -134,6 +149,84 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 () -> nativeOnBackPressed());
         }
+    }
+
+    // 🎯T227: hinge tracking runs while the activity is visible, as Jetpack
+    // WindowManager recommends (onStart / onStop).
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (windowLayout != null) return;
+        try {
+            Class<?> c = Class.forName("ge.GeWindowLayout");
+            windowLayout = c.getMethod("start", GeActivity.class).invoke(null, this);
+            windowLayoutStop = c.getMethod("stop");
+        } catch (ClassNotFoundException e) {
+            android.util.Log.i("ge", "GeWindowLayout not built (no androidx.window): "
+                + "Context::fold() stays None");
+        } catch (Exception e) {
+            android.util.Log.w("ge", "GeWindowLayout failed to start", e);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        if (windowLayout != null && windowLayoutStop != null) {
+            try {
+                windowLayoutStop.invoke(windowLayout);
+            } catch (Exception e) {
+                android.util.Log.w("ge", "GeWindowLayout failed to stop", e);
+            }
+        }
+        windowLayout = null;
+        windowLayoutStop = null;
+        super.onStop();
+    }
+
+    // 🎯T227: a fold, rotation or move to another screen arrives here (the
+    // manifest's configChanges keep the activity alive); tell native how big
+    // the current screen is so deviceClass follows the screen, not the
+    // app's (possibly letterboxed) window.
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        reportDisplaySize();
+    }
+
+    private void reportDisplaySize() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Rect b =
+                    getWindowManager().getMaximumWindowMetrics().getBounds();
+                nativeOnDisplaySize(b.width(), b.height());
+            } else {
+                android.graphics.Point p = new android.graphics.Point();
+                //noinspection deprecation
+                getWindowManager().getDefaultDisplay().getRealSize(p);
+                nativeOnDisplaySize(p.x, p.y);
+            }
+        } catch (UnsatisfiedLinkError e) {
+            // Native library not loaded yet (SDL failed early); nothing to tell.
+        }
+    }
+
+    // 🎯T227: Context::requestOrientation. `wire` is a wire::kOrientation*
+    // value (SDL_DisplayOrientation numbering; 0xFE any landscape; 0 no
+    // lock), mapped the way SDL maps its orientation hint so a runtime lock
+    // matches the launch one. On a screen at least 600dp wide Android 16+
+    // ignores this for apps that are not games (android:appCategory="game"
+    // is in ge's manifest template).
+    public void requestOrientationLock(final int wire) {
+        final int req;
+        switch (wire) {
+            case 1:    req = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE; break;
+            case 2:    req = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE; break;
+            case 3:    req = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; break;
+            case 4:    req = ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT; break;
+            case 0xFE: req = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE; break;
+            default:   req = ActivityInfo.SCREEN_ORIENTATION_FULL_USER; break;
+        }
+        runOnUiThread(() -> setRequestedOrientation(req));
     }
 
     @Override
@@ -252,6 +345,12 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // 🎯T43: audio focus change forwarded from OnAudioFocusChangeListener.
     // focusChange mirrors AudioManager.AUDIOFOCUS_* constants.
     private static native void nativeOnAudioFocusChange(int focusChange);
+    // 🎯T227: hinge report from GeWindowLayout. state: 0 none, 1 flat,
+    // 2 half-opened; bounds in window pixels. Package-private for it.
+    private static native void nativeOnDisplaySize(int width, int height);
+    static native void nativeOnFoldChanged(int state, boolean vertical,
+                                           boolean separating, int left,
+                                           int top, int right, int bottom);
 
     // 🎯T63: High-refresh-rate during press.
     // Called from native (RefreshRateBoost_android.cpp) when a pointer

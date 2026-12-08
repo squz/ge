@@ -362,6 +362,18 @@ static void geTryFreezeIfMatched(UIInterfaceOrientationMask requested) {
                 (unsigned)requested);
 }
 
+void playerReleaseOrientation(void) {
+    if (g_supportedOrientation == 0 && !g_freezeOrientation) return;
+    g_supportedOrientation = 0;
+    g_freezeOrientation = false;
+    SPDLOG_INFO("playerReleaseOrientation: lock released");
+    if ([NSThread isMainThread]) {
+        geRefreshViewControllers();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{ geRefreshViewControllers(); });
+    }
+}
+
 void playerForceOrientation(uint8_t orientation) {
     if (orientation == 0) return;
 

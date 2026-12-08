@@ -322,6 +322,101 @@ struct SafeAreaInsets {
     float y1 = 0;
     float x0 = 0;
     float x1 = 0;
+
+    friend constexpr bool operator==(const SafeAreaInsets&, const SafeAreaInsets&) = default;
+};
+
+// 🎯T227 The orientation the UI is currently drawn in, relative to the
+// device's natural orientation. Portrait / Landscape describe the surface
+// the game draws into, so on a foldable they can change without the device
+// rotating: unfolding a book-style phone turns a tall cover screen into a
+// wide inner one.
+enum class ScreenOrientation : uint8_t {
+    Unknown          = 0,
+    Portrait         = 1,
+    PortraitFlipped  = 2,
+    Landscape        = 3,
+    LandscapeFlipped = 4,
+};
+
+inline bool isPortrait(ScreenOrientation o) {
+    return o == ScreenOrientation::Portrait || o == ScreenOrientation::PortraitFlipped;
+}
+inline bool isLandscape(ScreenOrientation o) {
+    return o == ScreenOrientation::Landscape || o == ScreenOrientation::LandscapeFlipped;
+}
+
+// 🎯T227 State of a hinge that crosses the game's surface.
+//
+//   None        No hinge crosses the surface, or the platform reports none:
+//               a non-foldable device, a foldable showing the app on its
+//               cover screen (Android reports no fold there), a stream
+//               session, desktop.
+//   Flat        Fully open. The crease is visible but the surface is flat.
+//   HalfOpened  Partly open: tabletop (crease horizontal) or book (crease
+//               vertical). The two halves face different directions, so
+//               content that straddles the crease is hard to read.
+//   Closed      Folded shut, reported only where the platform says so
+//               (iOS UIHinge). On Android a closed foldable is simply a
+//               device whose surface no hinge crosses (None).
+enum class FoldState : uint8_t {
+    None       = 0,
+    Flat       = 1,
+    HalfOpened = 2,
+    Closed     = 3,
+};
+
+// 🎯T227 The hinge, as the platform reports it. Android: Jetpack
+// WindowManager's FoldingFeature (state, orientation, isSeparating, bounds).
+// iOS 27.1+: UIHingeInteraction (status, angle) and the view's division
+// reserved region (the crease). Fields a platform does not report keep their
+// defaults.
+struct Fold {
+    FoldState state = FoldState::None;
+    // True when the crease runs top to bottom of the surface (a book), false
+    // when it runs side to side (tabletop / a flip phone).
+    bool vertical = false;
+    // True when the platform says the crease splits the surface into two
+    // logical areas: always when HalfOpened, and on a Flat device whose
+    // hinge physically separates two screens.
+    bool separating = false;
+    // Hinge angle in degrees (180 = flat), or a negative value when the
+    // platform does not report one (Android without a hinge sensor reading).
+    float angleDeg = -1.0f;
+    // The crease in surface points (the same space as fullRectInPts). Zero
+    // width or height for a seamless fold; empty ({0,0,0,0}) when the
+    // platform reports no bounds. Keep text and touch targets off it while
+    // HalfOpened.
+    Rect boundsInPts{};
+
+    friend bool operator==(const Fold& a, const Fold& b) {
+        return a.state == b.state && a.vertical == b.vertical &&
+               a.separating == b.separating && a.angleDeg == b.angleDeg &&
+               a.boundsInPts == b.boundsInPts;
+    }
+    // Same fold for layout purposes: everything but the angle, which moves
+    // continuously while the user opens the device.
+    bool sameLayout(const Fold& o) const {
+        return state == o.state && vertical == o.vertical &&
+               separating == o.separating && boundsInPts == o.boundsInPts;
+    }
+};
+
+// 🎯T227 What changed in a layout pass (RunConfig::onLayoutChange). A bit
+// set; test with `change.has(LayoutChange::Size)`.
+struct LayoutChange {
+    enum Bit : uint32_t {
+        Initial     = 1u << 0,  // the first layout pass of the session
+        Size        = 1u << 1,  // surface or display size (pixels or points)
+        SafeArea    = 1u << 2,  // draw- or UI-safe insets
+        DeviceClass = 1u << 3,  // Phone <-> Tablet (e.g. fold / unfold)
+        Density     = 1u << 4,  // pixelsPerPt
+        Orientation = 1u << 5,  // ScreenOrientation
+        Fold        = 1u << 6,  // fold state, crease direction or bounds (not the angle alone)
+    };
+    uint32_t bits = 0;
+    bool has(uint32_t mask) const { return (bits & mask) != 0; }
+    bool any() const { return bits != 0; }
 };
 
 // Platform context provided to the game by ge::run() — once at session
@@ -378,6 +473,46 @@ public:
     SafeAreaInsets uiSafeInsetsInPts()   const;
 
     DeviceClass deviceClass() const;
+
+    // 🎯T227 Size of the screen the app is on, in points: the largest window
+    // the platform could give this app there (Android's maximum window
+    // metrics, the iOS scene's screen). Equal to fullRectInPts().size() for a
+    // full-screen app. Larger means the platform has boxed the app in:
+    // multi-window, or letterboxing — Android 16+ letterboxes an
+    // orientation-locked game on an unfolded foldable instead of rotating the
+    // screen. deviceClass() is judged on this size, not the surface's.
+    la::float2 displaySizeInPts() const;
+
+    // 🎯T227 The orientation the surface is drawn in right now. On a device
+    // that ignores the game's orientation lock (an unfolded foldable's inner
+    // screen: Android 16+ for non-games, iPhone Duo), this can disagree with
+    // SessionHostConfig.orientation — lay out for what this says, not for the
+    // lock you asked for.
+    ScreenOrientation orientation() const;
+
+    // 🎯T227 The hinge crossing the surface, if any (see Fold). FoldState::None
+    // on non-foldables, on a foldable's cover screen, and in stream sessions.
+    Fold fold() const;
+
+    // 🎯T227 Increments whenever a layout pass reports a change (the same
+    // moments RunConfig::onLayoutChange fires). Poll it, or feed it to
+    // renderWhenStateChanges alongside your own state, when a callback does
+    // not suit.
+    uint64_t layoutGeneration() const;
+
+    // 🎯T227 Change the orientation lock at run time (a wire::kOrientation*
+    // value; 0 releases the lock). Use it from onLayoutChange to decide per
+    // screen: "portrait on the cover screen, either way when unfolded".
+    // Direct builds only; a stream server's glass keeps the session's lock.
+    //
+    // Where the OS honours locks it rotates the UI and a new layout pass
+    // follows. Where it does not — the inner screen of an unfolded foldable
+    // on Android 16+ for apps that are not games (ge's Android template
+    // declares android:appCategory="game", which keeps locks honoured), and
+    // the iPhone Duo's inner screen — the request is ignored and
+    // orientation() keeps reporting the truth. Returns false when the
+    // platform has no way to apply a lock (desktop, stream).
+    bool requestOrientation(uint8_t wireOrientation) const;
 
     // Pixels per OS-style point. iPhone @3x ≈ 3.0, iPad @2x ≈ 2.0,
     // desktop @1x = 1.0. Use for fixed-physical sizing — touch
@@ -528,6 +663,17 @@ public:
     void setDrawSafeInsets(SafeAreaInsets inPt);
     void setUiSafeInsets(SafeAreaInsets inPt);
     void setDeviceClass(DeviceClass);
+    // 🎯T227 Engine-internal: orientation / fold, and the host's hook for
+    // requestOrientation (returns whether the platform can apply a lock).
+    void setOrientation(ScreenOrientation);
+    void setDisplaySizeInPts(la::float2);
+    void setFold(const Fold&);
+    void setOrientationRequestFn(std::function<bool(uint8_t)>);
+    // 🎯T227 Engine-internal: the layout-relevant changes since the last call
+    // (bits from LayoutChange), cleared on read. The run loop calls it after
+    // each per-frame refresh and fires RunConfig::onLayoutChange when any bit
+    // is set; a non-empty result also bumps layoutGeneration().
+    LayoutChange takeLayoutChanges() const;
     void setPixelsPerPt(float);
     void setDeviceUiScale(float);
     void setParallax(la::float2);
@@ -661,6 +807,21 @@ struct RunConfig {
     // Unset (the default) => no callback; the engine still maintains the EMA
     // behind Context::fps() / frameTime() and the debug overlay.
     std::function<void(const Metrics&)> onMetrics;
+
+    // 🎯T227 Layout pass. Fires on the game thread, after the per-frame
+    // refresh and before onRender, whenever something a layout depends on
+    // changed: surface size, safe insets, deviceClass, pixelsPerPt,
+    // orientation, or the fold (state, crease direction or bounds). Also
+    // fires once on the first rendered frame with LayoutChange::Initial, so
+    // one handler covers "lay out" and "lay out again". The Context already
+    // holds the new values. Fold / unfold, rotation, multi-window resizes and
+    // a glass's resize under stream all arrive here.
+    //
+    // Recompute layout here (button rects, font sizes, which panel sits where)
+    // and keep onRender a pure draw. Under render-on-demand a layout change
+    // always renders a frame. Unset => no callback; the Context still updates
+    // every frame and layoutGeneration() still advances.
+    std::function<void(const Context&, LayoutChange)> onLayoutChange;
 };
 
 // Configuration for the session host.
@@ -704,6 +865,25 @@ struct SessionHostConfig {
     // SDL_SENSOR_GYRO), wire::kSensorAttitude (parallaxFactor > 0 implies it).
     uint8_t sensors = 0;
     uint8_t orientation = 0;  // wire::kOrientation* value, 0 = no lock
+
+    // 🎯T227 What `orientation` means on a large screen — a tablet, or the
+    // inner screen of an unfolded foldable (deviceClass() == Tablet).
+    //
+    //   Lock  (default) Keep the lock on every screen: when the user unfolds
+    //         a foldable, the UI rotates to the lock where the platform lets
+    //         an app lock a large screen (Android: games, which ge's template
+    //         declares; iOS: iPad via ge's lock swizzle). Where it does not
+    //         (the iPhone Duo's inner screen) the surface takes whatever
+    //         shape the device is held in; orientation() says which.
+    //   Free  Lock on phone-sized screens only. On a large screen ge drops
+    //         the lock, so the game follows the device and lays out for
+    //         either shape; folding back restores the lock.
+    //
+    // Games wanting another rule call Context::requestOrientation from
+    // RunConfig::onLayoutChange instead. No effect when `orientation` is 0
+    // or under stream.
+    enum class LargeScreenOrientation : uint8_t { Lock, Free };
+    LargeScreenOrientation largeScreenOrientation = LargeScreenOrientation::Lock;
 
     // Initial screen-saver policy. Default: false (let the device sleep
     // normally, per OS convention). Set true for games where the primary

@@ -51,6 +51,8 @@ android {
         main {
             java.srcDirs = [
                 "${rootDir}/__GE_REL__/android-shared/src/main/java",
+                // 🎯T227 hinge reporting (ge.GeWindowLayout); needs androidx.window below.
+                "${rootDir}/__GE_REL__/android-shared/src/window/java",
                 "${rootDir}/__GE_REL__/vendor/github.com/libsdl-org/SDL/android-project/app/src/main/java"
             ]
         }
@@ -76,6 +78,10 @@ tasks.register('syncAssets', Sync) {
 preBuild.dependsOn('syncAssets')
 
 dependencies {
+    // 🎯T227 Jetpack WindowManager: the hinge of a foldable (FoldingFeature)
+    // for ge.GeWindowLayout → Context::fold().
+    implementation 'androidx.window:window:1.5.1'
+    implementation 'androidx.window:window-java:1.5.1'
     // Play Billing 7+ — required by ge::iap's AndroidStore via JNI to
     // ge.IapBridge (android-shared/src/main/java/ge/IapBridge.java).
     implementation 'com.android.billingclient:billing:8.3.0'

@@ -950,6 +950,47 @@ games put their own "meat on the bones" or take the default hand.
   device-pose track (tilt-the-phone hints) joins the same timeline/tag
   machinery without an API break.
 
+### Foldables (🎯T227)
+
+ge reports, the game decides. Full platform findings (what Android and iOS
+allow, what was observed on the Pixel Fold AVD and the iPhone Duo simulator,
+what is untested): [`docs/foldables.md`](docs/foldables.md).
+
+- **`RunConfig::onLayoutChange(const Context&, LayoutChange)`** — the layout
+  pass. Fires on the game thread before `onRender` whenever surface size,
+  display size, safe insets, `deviceClass`, `pixelsPerPt`, orientation or the
+  fold changed, and once at start (`LayoutChange::Initial`); the bits say
+  what. Recompute layout here and keep `onRender` a pure draw. Fold / unfold,
+  rotation, multi-window and a glass resize under stream all arrive here.
+  `Context::layoutGeneration()` advances with each pass.
+- **`Context::orientation()`** (`ScreenOrientation`), **`Context::fold()`**
+  (`Fold{state, vertical, separating, angleDeg, boundsInPts}` — the crease in
+  surface points; `FoldState::None` on non-foldables, cover screens and
+  stream), **`Context::displaySizeInPts()`** (the screen; larger than the
+  surface means multi-window or letterboxing).
+- **`deviceClass()` follows the screen:** Tablet when the platform says so or
+  the screen's short side is ≥ 600 pt, so a foldable's inner screen is a
+  Tablet and its cover screen a Phone, letterboxed or not.
+- **`Context::requestOrientation(wire::kOrientation*)`** changes the lock at
+  run time (0 releases). **`SessionHostConfig.largeScreenOrientation`** is
+  the declarative default: `Lock` (keep the lock everywhere) or `Free` (lock
+  on phone-sized screens only).
+- **Android:** the hinge comes from Jetpack WindowManager via
+  `ge.GeWindowLayout` (source set `android-shared/src/window/java` plus
+  `androidx.window` 1.5.1, both in the template's `build.gradle`; without
+  them the app builds and reports no hinge). The manifest template declares
+  `android:appCategory="game"` (Android 16+ ignores locks on large screens
+  for everything else) and `density` in `configChanges`. Consumers with an
+  existing `android/` tree add these three by hand.
+- **iOS 27.1+:** `UIHingeInteraction` on SDL's root view and the view's
+  division reserved region (the crease). The Duo's inner screen does not
+  honour orientation locks; there is no game exemption.
+- **Checks:** `src/LayoutState_test.cpp`; matrix cells
+  `cell.android-emu-fold-dist` and `cell.ios-sim-duo-dist`
+  (`tools/fold-cell.sh` → `tools/fold-check.star`, which reads the app's
+  `layout` state slice after each posture change; `sample/tiltbuggy`
+  publishes one).
+
 ### Debug overlay (🎯T97)
 
 `<ge/debug.h>` — an opt-in, flag-toggleable debug-render layer. Accumulate

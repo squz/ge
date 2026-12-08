@@ -358,6 +358,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/CmdStream_test.cpp \
 	$(ge)/src/CmdStreamSg_test.cpp \
 	$(ge)/src/AccelScreen_test.cpp \
+	$(ge)/src/LayoutState_test.cpp \
 	$(ge)/src/AccelSynth_test.cpp \
 	$(ge)/src/SeatPolicy_test.cpp \
 	$(ge)/src/PlayerCaps_test.cpp \
@@ -1146,7 +1147,7 @@ GE_ANDROID_TABLET_DEVICE ?=
 # use the dedicated `make cell.long-soak` target.
 SOAK_TIMEOUT ?= 10
 
-# Canonical 24-cell list. Cells are grouped for readability.
+# Canonical 26-cell list. Cells are grouped for readability.
 ge/CELLS := \
     desktop-dist desktop-player \
     ios-sim-phone-dist ios-sim-phone-player \
@@ -1159,7 +1160,8 @@ ge/CELLS := \
     android-device-tablet-dist android-device-tablet-player \
     desktop-debug-dist desktop-debug-player \
     ios-debug-dist ios-debug-player \
-    android-debug-dist android-debug-player
+    android-debug-dist android-debug-player \
+    android-emu-fold-dist ios-sim-duo-dist
 
 # Translate shell-style globs in CHECK_EXCLUDE to make's `%` syntax and
 # filter them out of the cell list. Accepts space-separated patterns.
@@ -1202,6 +1204,16 @@ cell.ios-debug-dist:             ; GE_IOS_SIM_PHONE_DEVICE=$(GE_IOS_SIM_PHONE_DE
 cell.ios-debug-player:           ; GE_IOS_SIM_PHONE_DEVICE=$(GE_IOS_SIM_PHONE_DEVICE) $(ge)/tools/matrix-cell.sh ios-debug-player --soak-timeout $(SOAK_TIMEOUT)
 cell.android-debug-dist:         ; GE_ANDROID_EMU_TABLET_DEVICE=$(GE_ANDROID_EMU_TABLET_DEVICE) $(ge)/tools/matrix-cell.sh android-debug-dist --soak-timeout $(SOAK_TIMEOUT)
 cell.android-debug-player:       ; GE_ANDROID_EMU_TABLET_DEVICE=$(GE_ANDROID_EMU_TABLET_DEVICE) $(ge)/tools/matrix-cell.sh android-debug-player --soak-timeout $(SOAK_TIMEOUT)
+
+# 🎯T227 Foldable cells (tools/fold-cell.sh → tools/fold-check.star): fold,
+# unfold, half-open and rotate the Pixel Fold AVD (spyder_fold) and check the
+# app's "layout" slice after each change; check the iPhone Duo simulator in
+# the posture it boots in. Pin devices with GE_ANDROID_EMU_FOLD_DEVICE /
+# GE_IOS_SIM_DUO_DEVICE.
+GE_ANDROID_EMU_FOLD_DEVICE ?=
+GE_IOS_SIM_DUO_DEVICE ?=
+cell.android-emu-fold-dist:      ; GE_ANDROID_EMU_FOLD_DEVICE=$(GE_ANDROID_EMU_FOLD_DEVICE) $(ge)/tools/fold-cell.sh android
+cell.ios-sim-duo-dist:           ; GE_IOS_SIM_DUO_DEVICE=$(GE_IOS_SIM_DUO_DEVICE) $(ge)/tools/fold-cell.sh ios
 
 # Long-soak cell: runs the desktop-dist cell with a 60s soak.
 # This is the dedicated reliability sweep preserved so the standard 10s cells

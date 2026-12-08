@@ -19,6 +19,7 @@
 #include "../Attitude.h"
 #include "ParallaxFilter.h"
 #include "../CutoutInsets.h"
+#include "LayoutState.h"
 
 #include <ge/AccelScreen.h>
 #include <ge/audio.h>
@@ -287,6 +288,93 @@ bool captureFrameRGBASync(const std::function<void()>& renderOneFrame,
 }
 } // namespace detail
 
+// 🎯T227 The hinge, as the platform last reported it. Android writes it from
+// the UI thread (Jetpack WindowManager → GeActivity.nativeOnFoldChanged); iOS
+// from the UIHingeInteraction handler on the main thread. The game thread
+// reads it in refreshFrame. g_layoutWake asks the next pumpEvents to render a
+// frame, so a fold change reaches onLayoutChange under render-on-demand too.
+static std::mutex g_foldMu;
+static detail::PlatformFold g_platformFold;
+static std::atomic<bool> g_layoutWake{false};
+
+static void storePlatformFold(const detail::PlatformFold& f) {
+    {
+        std::lock_guard<std::mutex> lk(g_foldMu);
+        g_platformFold = f;
+    }
+    g_layoutWake.store(true);
+    // Wake an idle (render-on-demand) loop blocked in SDL_WaitEventTimeout.
+    // pumpEvents drops this sentinel; g_layoutWake carries the request.
+    SDL_Event ev{};
+    ev.type = SDL_EVENT_USER;
+    ev.user.code = Context::kRedrawEventCode;
+    SDL_PushEvent(&ev);
+}
+
+// 🎯T227 Android: the largest window the app could have on its current
+// screen, in pixels (WindowManager.getMaximumWindowMetrics), pushed by
+// GeActivity on create and on every configuration change. 0 = not known.
+static std::atomic<int> g_displayPxW{0};
+static std::atomic<int> g_displayPxH{0};
+
+static detail::PlatformFold loadPlatformFold() {
+    std::lock_guard<std::mutex> lk(g_foldMu);
+    return g_platformFold;
+}
+
+#if defined(__ANDROID__)
+// 🎯T227 Ask the activity for an orientation lock (ge.GeActivity
+// .requestOrientationLock, wire::kOrientation* values). Runs on the game
+// thread; the activity hops to its UI thread.
+static bool androidRequestOrientation(uint8_t wireOrientation) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    if (!env) return false;
+    jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!activity) return false;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID m = env->GetMethodID(cls, "requestOrientationLock", "(I)V");
+    bool ok = false;
+    if (!m) {
+        env->ExceptionClear();
+        SPDLOG_WARN("requestOrientation: activity has no requestOrientationLock "
+                    "(not a ge.GeActivity?)");
+    } else {
+        env->CallVoidMethod(activity, m, jint(wireOrientation));
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+        } else {
+            ok = true;
+        }
+    }
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return ok;
+}
+#endif
+
+// 🎯T227 Context::requestOrientation for a direct host. Keeps SDL's
+// orientation hint in step so SDL does not re-apply the launch lock when it
+// next sizes the window.
+static bool applyOrientationRequest(uint8_t wireOrientation) {
+#if defined(GE_SERVER_BUILD)
+    (void)wireOrientation;
+    return false;  // the glass owns orientation; its lock is the session's
+#else
+    const char* hint = detail::orientationHint(wireOrientation);
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, hint ? hint : "");
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    if (wireOrientation == 0) playerReleaseOrientation();
+    else playerForceOrientation(wireOrientation);
+    return true;
+#elif defined(__ANDROID__)
+    return androidRequestOrientation(wireOrientation);
+#else
+    return false;
+#endif
+#endif
+}
+
 #if defined(__ANDROID__)
 // Native methods called from ge.GeActivity — see android-shared/.../GeActivity.java.
 //
@@ -318,6 +406,30 @@ JNIEXPORT void JNICALL
 Java_ge_GeActivity_nativeOnAudioFocusChange(JNIEnv*, jclass, jint focusChange) {
     // Positive → gained, negative → lost.
     g_pendingAudioFocusChange.store(focusChange > 0 ? 1 : -1);
+}
+
+// 🎯T227 Hinge report from ge.GeWindowLayout (Jetpack WindowManager's
+// FoldingFeature for this activity's window). state: 0 none, 1 flat,
+// 2 half-opened. Bounds are window pixels.
+JNIEXPORT void JNICALL
+Java_ge_GeActivity_nativeOnFoldChanged(JNIEnv*, jclass, jint state,
+                                       jboolean vertical, jboolean separating,
+                                       jint left, jint top, jint right, jint bottom) {
+    detail::PlatformFold f;
+    f.state = state == 1 ? FoldState::Flat
+            : state == 2 ? FoldState::HalfOpened
+                         : FoldState::None;
+    f.vertical = vertical == JNI_TRUE;
+    f.separating = separating == JNI_TRUE;
+    f.left = left; f.top = top; f.right = right; f.bottom = bottom;
+    storePlatformFold(f);
+}
+
+// 🎯T227 Maximum window bounds for the activity's current screen.
+JNIEXPORT void JNICALL
+Java_ge_GeActivity_nativeOnDisplaySize(JNIEnv*, jclass, jint w, jint h) {
+    const bool changed = g_displayPxW.exchange(w) != w;
+    if ((g_displayPxH.exchange(h) != h || changed)) g_layoutWake.store(true);
 }
 
 // 🎯T119 note: ge.GeActivity.passLaunchEnv bridges launch-Intent extras into the
@@ -416,7 +528,61 @@ struct DirectRenderHost::Impl {
 
 #if defined(__APPLE__) && TARGET_OS_IOS
     id memoryWarningObserver = nil;
+    // 🎯T227 iOS 27.1+: the view carrying the UIHingeInteraction; also the
+    // view whose division reserved region is the crease.
+    UIView* hingeView = nil;
+    id hingeInteraction = nil;
 #endif
+
+    // 🎯T227 The screen the app is on, in pixels: the largest window the
+    // platform would give it there. Falls back to the surface.
+    void displaySizePx(float ppt, int& w, int& h) const {
+        w = width;
+        h = height;
+#if defined(__ANDROID__)
+        const int dw = g_displayPxW.load(), dh = g_displayPxH.load();
+        if (dw > 0 && dh > 0) { w = dw; h = dh; }
+#elif defined(__APPLE__) && TARGET_OS_IOS
+        SDL_Window* win = sokolCtx ? sokolCtx->window() : nullptr;
+        UIWindow* uiw = win ? (__bridge UIWindow*)SDL_GetPointerProperty(
+                                  SDL_GetWindowProperties(win),
+                                  SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr)
+                            : nil;
+        UIScreen* screen = uiw.windowScene.screen;
+        if (screen && ppt > 0.0f) {
+            const CGRect b = screen.bounds;
+            w = int(std::lround(b.size.width * ppt));
+            h = int(std::lround(b.size.height * ppt));
+        }
+#else
+        (void)ppt;
+#endif
+    }
+
+    // 🎯T227 The hinge for this frame, in surface points: the platform's last
+    // report, with the crease bounds taken from the view on iOS.
+    Fold currentFold(float ppt) const {
+        detail::PlatformFold f = loadPlatformFold();
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(__IPHONE_27_1) && \
+    __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_27_1
+        if (@available(iOS 27.1, *)) {
+            if (hingeView && f.state != FoldState::None) {
+                NSArray<UIViewReservedRegion*>* regions =
+                    [hingeView reservedRegionsOfKind:[UIViewReservedRegionKind divisionRegionKind]
+                                             options:UIViewReservedRegionQueryOptionsIncludeInactive];
+                if (regions.count > 0) {
+                    const CGRect r = regions.firstObject.frame;
+                    f.vertical = r.size.height > r.size.width;
+                    f.left   = int(std::lround(r.origin.x * ppt));
+                    f.top    = int(std::lround(r.origin.y * ppt));
+                    f.right  = int(std::lround((r.origin.x + r.size.width) * ppt));
+                    f.bottom = int(std::lround((r.origin.y + r.size.height) * ppt));
+                }
+            }
+        }
+#endif
+        return detail::toFold(f, ppt);
+    }
 
     // Background clear color for the swap-chain pass. Opaque black; can
     // be made configurable later if a game needs a different letterbox.
@@ -607,6 +773,43 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
     SPDLOG_INFO("DirectRenderHost: drawSafe insets applied");
     i_->ctx->setUiSafeInsets(uiSafeInsetsInPts());
     SPDLOG_INFO("DirectRenderHost: uiSafe insets applied");
+    // 🎯T227 Runtime orientation requests (Context::requestOrientation).
+    i_->ctx->setOrientationRequestFn(
+        [](uint8_t o) { return applyOrientationRequest(o); });
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(__IPHONE_27_1) && \
+    __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_27_1
+    // 🎯T227 iOS 27.1+: observe the hinge (iPhone Duo). The handler runs on
+    // the main thread — ge's game thread on iOS — with the initial state and
+    // on every change; a nil hinge means this view's hierarchy has none.
+    if (@available(iOS 27.1, *)) {
+        SDL_Window* win = i_->sokolCtx ? i_->sokolCtx->window() : nullptr;
+        UIWindow* uiw = win ? (__bridge UIWindow*)SDL_GetPointerProperty(
+                                  SDL_GetWindowProperties(win),
+                                  SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr)
+                            : nil;
+        UIView* view = uiw.rootViewController.view;
+        if (view) {
+            UIHingeInteraction* hinge = [[UIHingeInteraction alloc]
+                initWithUpdateHandler:^(UIHingeInteraction*, UIHingeInteractionUpdate* u) {
+                    detail::PlatformFold f;
+                    if (UIHinge* h = u.hinge) {
+                        switch (h.status) {
+                        case UIHingeStatusClosed:        f.state = FoldState::Closed; break;
+                        case UIHingeStatusPartiallyOpen: f.state = FoldState::HalfOpened; break;
+                        case UIHingeStatusFullyOpen:     f.state = FoldState::Flat; break;
+                        default:                         f.state = FoldState::None; break;
+                        }
+                        f.angleDeg = float(h.angle * 180.0 / M_PI);
+                    }
+                    storePlatformFold(f);
+                }];
+            [view addInteraction:hinge];
+            i_->hingeView = view;
+            i_->hingeInteraction = hinge;
+            SPDLOG_INFO("DirectRenderHost: UIHingeInteraction attached");
+        }
+    }
+#endif
     // 🎯T101 Install the swapchain-pass factory. The game opens it once at the
     // top of onRender via ctx.swapchainPass(); the ctor opens the sokol swap-
     // chain pass and the returned ge::Pass's teardown arms any pending
@@ -691,10 +894,17 @@ DirectRenderHost::~DirectRenderHost() {
 int DirectRenderHost::width() const  { return i_->width; }
 int DirectRenderHost::height() const { return i_->height; }
 DeviceClass DirectRenderHost::deviceClass() const {
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-    return SDL_IsTablet() ? DeviceClass::Tablet : DeviceClass::Phone;
-#elif defined(__ANDROID__)
-    return SDL_IsTablet() ? DeviceClass::Tablet : DeviceClass::Phone;
+#if (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(__ANDROID__)
+    // 🎯T227 The surface's size counts as well as the device: a foldable's
+    // inner screen is a tablet-sized surface on a phone (iPhone Duo is the
+    // phone idiom unfolded too).
+    // Judged on the screen, not the surface: a letterboxed or split-screen
+    // app on a tablet is still on a tablet.
+    SDL_Window* win = i_->sokolCtx ? i_->sokolCtx->window() : nullptr;
+    const float ppt = win ? SDL_GetWindowDisplayScale(win) : 0.0f;
+    int dw = 0, dh = 0;
+    i_->displaySizePx(ppt, dw, dh);
+    return detail::mobileDeviceClass(SDL_IsTablet(), dw, dh, ppt);
 #else
     return DeviceClass::Desktop;
 #endif
@@ -1205,6 +1415,10 @@ void DirectRenderHost::pumpEvents() {
     // redraw so the run loop's on-demand skip renders the next frame. No-op in
     // continuous mode (the loop never consumes the flag there).
     if (sawRealEvent && i_->ctx) i_->ctx->markRedraw();
+    // 🎯T227 A hinge report arrived (it can come with no SDL event: a
+    // half-open fold does not resize the window). Render so the layout pass
+    // runs and onLayoutChange sees it.
+    if (g_layoutWake.exchange(false) && i_->ctx) i_->ctx->markRedraw();
 }
 
 void DirectRenderHost::refreshFrame(float dt) {
@@ -1433,6 +1647,15 @@ void DirectRenderHost::refreshFrame(float dt) {
             i_->ctx->setDrawSafeInsets(dual.draw);
             i_->ctx->setUiSafeInsets(dual.ui);
             i_->ctx->setDeviceClass(v.deviceClass);
+            // 🎯T227 The glass sends no orientation or hinge (stream wire has
+            // no field for either), so orientation follows the glass's
+            // aspect and the fold stays None.
+            i_->ctx->setOrientation(v.w > v.h ? ScreenOrientation::Landscape
+                                    : v.h > v.w ? ScreenOrientation::Portrait
+                                                : ScreenOrientation::Unknown);
+            i_->ctx->setFold(Fold{});
+            i_->ctx->setDisplaySizeInPts(la::float2{float(v.w) / viewerPpt,
+                                                    float(v.h) / viewerPpt});
             i_->ctx->setPixelsPerPt(effectivePpt);
             i_->ctx->setDeviceUiScale(
                 computeDeviceUiScale(v.deviceClass, v.w, v.h, viewerPpt));
@@ -1444,6 +1667,15 @@ void DirectRenderHost::refreshFrame(float dt) {
             i_->ctx->setDrawSafeInsets(drawSafeInsetsInPts());
             i_->ctx->setUiSafeInsets(uiSafeInsetsInPts());
             i_->ctx->setDeviceClass(deviceClass());
+            i_->ctx->setOrientation(detail::toScreenOrientation(
+                win ? screenOrientation(win) : SDL_ORIENTATION_UNKNOWN,
+                i_->width, i_->height));
+            i_->ctx->setFold(i_->currentFold(ppt));
+            {
+                int dw = 0, dh = 0;
+                i_->displaySizePx(ppt, dw, dh);
+                i_->ctx->setDisplaySizeInPts(la::float2{float(dw) / ppt, float(dh) / ppt});
+            }
             i_->ctx->setPixelsPerPt(ppt);
             i_->ctx->setDeviceUiScale(
                 computeDeviceUiScale(deviceClass(), i_->width, i_->height, ppt));

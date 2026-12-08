@@ -37,6 +37,16 @@ struct Context::M {
     la::float2 parallax{0.0f, 0.0f};
     la::float2 presentationTilt{0.0f, 0.0f};
     float frameTime = 0.0f;  // 🎯T111 EMA of run-loop dt, seconds
+    // 🎯T227 Layout state beyond size / insets / class / density, and the
+    // changes accumulated since the run loop last asked. Game-thread only
+    // (the host's per-frame refresh writes, the loop reads). Starts with
+    // Initial so the first layout pass always fires.
+    ScreenOrientation orientation = ScreenOrientation::Unknown;
+    la::float2 displaySizePt{0.0f, 0.0f};
+    Fold fold{};
+    uint32_t layoutChanges = LayoutChange::Initial;
+    uint64_t layoutGeneration = 0;
+    std::function<bool(uint8_t)> orientationRequestFn;
     std::shared_ptr<sqlpipe::Database> db;
     std::function<Pass()> swapchainPassFn;  // 🎯T101 installed by the host
     // 🎯T132 render-on-demand. `continuous` is touched only on the game thread
@@ -155,16 +165,63 @@ float Context::frameTime() const { return m->frameTime; }
 float Context::fps() const { return m->frameTime > 0.0f ? 1.0f / m->frameTime : 0.0f; }
 std::shared_ptr<sqlpipe::Database> Context::db() const { return m->db; }
 
+ScreenOrientation Context::orientation() const { return m->orientation; }
+la::float2 Context::displaySizeInPts() const { return m->displaySizePt; }
+Fold Context::fold() const { return m->fold; }
+uint64_t Context::layoutGeneration() const { return m->layoutGeneration; }
+bool Context::requestOrientation(uint8_t wireOrientation) const {
+    return m->orientationRequestFn ? m->orientationRequestFn(wireOrientation) : false;
+}
+
+// 🎯T227 Every layout setter records what actually changed, so the run loop
+// can fire onLayoutChange once per pass with the reasons. Hosts call the
+// setters every frame with mostly unchanged values; only differences count.
 void Context::setSurfaceDimensions(int surfacePxW, int surfacePxH) {
+    if (surfacePxW != m->surfacePxW || surfacePxH != m->surfacePxH)
+        m->layoutChanges |= LayoutChange::Size;
     m->surfacePxW = surfacePxW;
     m->surfacePxH = surfacePxH;
 }
 // Insets are accepted in pt — render hosts must convert pixel insets to pt
 // (divide by pixelsPerPt) before calling these setters.
-void Context::setDrawSafeInsets(SafeAreaInsets saPt) { m->drawInsetsPt = saPt; }
-void Context::setUiSafeInsets(SafeAreaInsets saPt)   { m->uiInsetsPt   = saPt; }
-void Context::setDeviceClass(DeviceClass dc)         { m->deviceClass = dc; }
-void Context::setPixelsPerPt(float v)                { m->pixelsPerPt = v; }
+void Context::setDrawSafeInsets(SafeAreaInsets saPt) {
+    if (!(saPt == m->drawInsetsPt)) m->layoutChanges |= LayoutChange::SafeArea;
+    m->drawInsetsPt = saPt;
+}
+void Context::setUiSafeInsets(SafeAreaInsets saPt) {
+    if (!(saPt == m->uiInsetsPt)) m->layoutChanges |= LayoutChange::SafeArea;
+    m->uiInsetsPt = saPt;
+}
+void Context::setDeviceClass(DeviceClass dc) {
+    if (dc != m->deviceClass) m->layoutChanges |= LayoutChange::DeviceClass;
+    m->deviceClass = dc;
+}
+void Context::setOrientation(ScreenOrientation o) {
+    if (o != m->orientation) m->layoutChanges |= LayoutChange::Orientation;
+    m->orientation = o;
+}
+void Context::setDisplaySizeInPts(la::float2 sz) {
+    if (sz.x != m->displaySizePt.x || sz.y != m->displaySizePt.y)
+        m->layoutChanges |= LayoutChange::Size;
+    m->displaySizePt = sz;
+}
+void Context::setFold(const Fold& f) {
+    if (!f.sameLayout(m->fold)) m->layoutChanges |= LayoutChange::Fold;
+    m->fold = f;
+}
+void Context::setOrientationRequestFn(std::function<bool(uint8_t)> fn) {
+    m->orientationRequestFn = std::move(fn);
+}
+LayoutChange Context::takeLayoutChanges() const {
+    LayoutChange c{m->layoutChanges};
+    m->layoutChanges = 0;
+    if (c.any()) ++m->layoutGeneration;
+    return c;
+}
+void Context::setPixelsPerPt(float v) {
+    if (v != m->pixelsPerPt) m->layoutChanges |= LayoutChange::Density;
+    m->pixelsPerPt = v;
+}
 void Context::setDeviceUiScale(float v)              { m->deviceUiScale = v; }
 void Context::setParallax(la::float2 p)              { m->parallax = p; }
 void Context::setPresentationTilt(la::float2 t)      { m->presentationTilt = t; }
