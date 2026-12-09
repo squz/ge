@@ -99,6 +99,14 @@ struct DirectLoop {
     uint64_t last = SDL_GetPerformanceCounter();
     float lastReportedFps = 0.0f;  // 🎯T111 onMetrics deviation gate state
     uint8_t appliedLock = config.orientation;  // 🎯T227 largeScreenOrientation
+    // 🎯T231 Frames still to draw after a layout change that resized or
+    // turned the frame, even when the game renders on demand. Android swaps
+    // a resized window's surface in over several frames; a game that drew
+    // exactly one frame after a fold, a resize or a rotation left the
+    // compositor showing pieces of the old surface (seen with MultiMaze on
+    // the spyder_fold AVD).
+    int settleFrames = 0;
+    static constexpr int kSettleFrames = 3;
 
     // 🎯T92.2.2 Server pacing. A hidden window gets no vsync back-pressure
     // from present, so the loop spins as fast as encode allows (observed
@@ -182,7 +190,13 @@ void DirectLoop::step() {
         // `last` so the next rendered frame doesn't see a multi-tick dt.
         {
             const auto& ctx      = host.context();
-            const bool  redraw   = ctx.takeRedraw();
+            bool        redraw   = ctx.takeRedraw();
+            if (settleFrames > 0) {
+                --settleFrames;
+                redraw = true;
+                // Keep pumpEvents from idling until the last one is drawn.
+                if (settleFrames > 0) ctx.requestRedraw();
+            }
             // 🎯T92.2.2 In server mode a remote player needs a continuous
             // frame stream, so bypass the render-on-demand gate entirely —
             // render every frame regardless of the app's on-demand opt-in.
@@ -227,6 +241,10 @@ void DirectLoop::step() {
         // onRender draws with it. Taken unconditionally so
         // layoutGeneration() advances even without a handler.
         if (const LayoutChange lc = host.context().takeLayoutChanges(); lc.any()) {
+            if (lc.has(LayoutChange::Size | LayoutChange::Presentation)) {
+                settleFrames = kSettleFrames;
+                host.context().requestRedraw();
+            }
             // 🎯T227 SessionHostConfig.largeScreenOrientation == Free: drop
             // the lock on tablet-sized screens, restore it on phone-sized
             // ones. Before the game's handler, so a handler that sets its
