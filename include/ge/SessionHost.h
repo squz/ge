@@ -402,6 +402,18 @@ struct Fold {
     }
 };
 
+// 🎯T231 How ge presents the app's frame on the screen. None: the frame is
+// the surface. The two rotated values mean the surface came out against the
+// app's aspect (LargeScreenOrientation::Rotate), so ge renders the frame at
+// the rotated size and turns it a quarter on the way to the screen; the name
+// says which surface edge the frame's bottom lies on. A player who turns the
+// device until that edge points down sees the frame upright.
+enum class PresentRotation : uint8_t {
+    None = 0,
+    BottomRight,  // the frame's bottom on the surface's right edge (turn the device clockwise)
+    BottomLeft,   // the frame's bottom on the surface's left edge (turn it anticlockwise)
+};
+
 // 🎯T227 What changed in a layout pass (RunConfig::onLayoutChange). A bit
 // set; test with `change.has(LayoutChange::Size)`.
 struct LayoutChange {
@@ -413,6 +425,7 @@ struct LayoutChange {
         Density     = 1u << 4,  // pixelsPerPt
         Orientation = 1u << 5,  // ScreenOrientation
         Fold        = 1u << 6,  // fold state, crease direction or bounds (not the angle alone)
+        Presentation = 1u << 7, // 🎯T231 presentRotation() started, stopped or changed side
     };
     uint32_t bits = 0;
     bool has(uint32_t mask) const { return (bits & mask) != 0; }
@@ -489,6 +502,13 @@ public:
     // SessionHostConfig.orientation — lay out for what this says, not for the
     // lock you asked for.
     ScreenOrientation orientation() const;
+
+    // 🎯T231 How the frame is presented (see PresentRotation). While it is
+    // not None every accessor here, every pointer and sensor event, and
+    // parallax() already describe the rotated frame; nothing needs undoing.
+    // It is for games that want to know: to say "turn your device", or to
+    // place something against a physical edge.
+    PresentRotation presentRotation() const;
 
     // 🎯T227 The hinge crossing the surface, if any (see Fold). FoldState::None
     // on non-foldables, on a foldable's cover screen, and in stream sessions.
@@ -668,6 +688,7 @@ public:
     void setOrientation(ScreenOrientation);
     void setDisplaySizeInPts(la::float2);
     void setFold(const Fold&);
+    void setPresentRotation(PresentRotation);  // 🎯T231
     void setOrientationRequestFn(std::function<bool(uint8_t)>);
     // 🎯T227 Engine-internal: the layout-relevant changes since the last call
     // (bits from LayoutChange), cleared on read. The run loop calls it after
@@ -878,12 +899,31 @@ struct SessionHostConfig {
     //   Free  Lock on phone-sized screens only. On a large screen ge drops
     //         the lock, so the game follows the device and lays out for
     //         either shape; folding back restores the lock.
+    //   Rotate (🎯T231) Never show the game in the other aspect. Whenever
+    //         the surface comes out against the lock's aspect by more than
+    //         rotateMinAspect (the iPhone Duo's inner screen, which ignores
+    //         locks; an Android tablet-sized screen, where ge holds the
+    //         screen in the shape it has so the game fills it instead of a
+    //         letterbox), ge
+    //         renders the frame rotated a quarter turn and the game sees a
+    //         frame in its own aspect: Context, touches, sensors and
+    //         parallax are all in that frame. The side follows gravity, so
+    //         the frame is upright once the player turns the device.
+    //         Needs a portrait or landscape lock in `orientation`.
     //
     // Games wanting another rule call Context::requestOrientation from
     // RunConfig::onLayoutChange instead. No effect when `orientation` is 0
     // or under stream.
-    enum class LargeScreenOrientation : uint8_t { Lock, Free };
+    enum class LargeScreenOrientation : uint8_t { Lock, Free, Rotate };
     LargeScreenOrientation largeScreenOrientation = LargeScreenOrientation::Lock;
+
+    // 🎯T231 Under Rotate: how far against the lock the surface must be
+    // (long side / short side) before ge rotates. A near-square screen fits
+    // the game unrotated with little lost: the Pixel Fold's inner screen is
+    // 1.2 and stays unrotated at the default; the Galaxy Z TriFold (1.36)
+    // and the iPhone Duo (1.42) rotate. 1.0 rotates on any surface against
+    // the lock.
+    float rotateMinAspect = 1.25f;
 
     // Initial screen-saver policy. Default: false (let the device sleep
     // normally, per OS convention). Set true for games where the primary

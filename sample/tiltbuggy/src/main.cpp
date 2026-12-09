@@ -146,6 +146,11 @@ struct State {
     bool                    hintDrive = false;
     ge::hint::InputDriver   hintDriver;
     ge::Sprite              ringSprite;
+    // 🎯T231 TILTBUGGY_EDGE_MARKER=1: red bar on the frame's bottom edge,
+    // blue on its top, so a screenshot shows which physical edge is which.
+    bool                    edgeMarker = false;
+    ge::Sprite              markerBottom;
+    ge::Sprite              markerTop;
     ge::SpriteBatch         ringBatch;
     std::unique_ptr<tiltbuggy::AvPulse> avPulse;  // 🎯T218 AV_PULSE probe
     // 🎯T219.2/.5 wall-hit haptics + GLASS_FX_DEMO tap-driven effects.
@@ -225,6 +230,20 @@ void applyState(State& state, const nlohmann::json& j) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    const char* lso = std::getenv("TILTBUGGY_LARGE_SCREEN");
+    const auto largeScreen =
+        lso && std::strcmp(lso, "free") == 0   ? ge::SessionHostConfig::LargeScreenOrientation::Free
+        : lso && std::strcmp(lso, "rotate") == 0 ? ge::SessionHostConfig::LargeScreenOrientation::Rotate
+                                                 : ge::SessionHostConfig::LargeScreenOrientation::Lock;
+    // 🎯T231 TILTBUGGY_ORIENTATION=portrait: a portrait-locked tiltbuggy, the
+    // stand-in for a portrait game (MultiMaze) in the fold and rotation
+    // checks. TILTBUGGY_ROTATE_MIN_ASPECT overrides rotateMinAspect.
+    const char* orient = std::getenv("TILTBUGGY_ORIENTATION");
+    const uint8_t lock = orient && std::strcmp(orient, "portrait") == 0
+                             ? wire::kOrientationPortrait
+                             : wire::kOrientationAnyLandscape;
+    float rotateMinAspect = 1.25f;
+    if (const char* a = std::getenv("TILTBUGGY_ROTATE_MIN_ASPECT")) rotateMinAspect = std::strtof(a, nullptr);
     // spdlog logs flow to platform-native channels via ge::log::install,
     // which ge::run calls automatically below. No per-app sink wiring
     // needed (🎯T66).
@@ -309,6 +328,7 @@ int main(int argc, char* argv[]) {
 #endif // !__ANDROID__
 
     State state;
+    state.edgeMarker = std::getenv("TILTBUGGY_EDGE_MARKER") != nullptr;
 
     // Register the IAP catalogue and pre-populate the entitlement cache.
     // The `pro` SKU must also be registered in App Store Connect as
@@ -505,6 +525,28 @@ int main(int argc, char* argv[]) {
             state.renderer->overlay = [&state, inner](const ge::Context& c) {
                 if (inner) inner(c);
                 state.avPulse->drawFlash(c);
+            };
+        }
+
+        // 🎯T231 Edge marker, drawn over everything in the frame's own
+        // points: whatever ge does to present the frame, the red bar is the
+        // bottom the game drew.
+        if (state.edgeMarker) {
+            auto inner = state.renderer->overlay;
+            state.renderer->overlay = [&state, inner](const ge::Context& c) {
+                if (inner) inner(c);
+                if (state.markerBottom.isNull()) {
+                    const uint8_t red[4] = {255, 0, 0, 255};
+                    const uint8_t blue[4] = {0, 0, 255, 255};
+                    state.markerBottom = ge::spriteFromRgba(1, 1, red, "tiltbuggy.marker.bottom");
+                    state.markerTop = ge::spriteFromRgba(1, 1, blue, "tiltbuggy.marker.top");
+                }
+                const ge::Rect full = c.fullRectInPts();
+                const auto mvp = ge::ortho::pixelOrtho(full.w, full.h);
+                constexpr float kBarPt = 24.f;
+                state.markerBottom.draw(ge::la::mul(
+                    mvp, ge::frame(ge::Rect{0.f, full.h - kBarPt, full.w, kBarPt})));
+                state.markerTop.draw(ge::la::mul(mvp, ge::frame(ge::Rect{0.f, 0.f, full.w, kBarPt})));
             };
         }
 
@@ -843,6 +885,7 @@ int main(int argc, char* argv[]) {
                                    std::lround(full.h * c.pixelsPerPt())}},
                     {"deviceClass", int(c.deviceClass())},
                     {"orientation", int(c.orientation())},
+                    {"presentRotation", int(c.presentRotation())},
                     {"fold", {{"state", int(f.state)},
                               {"vertical", f.vertical},
                               {"separating", f.separating},
@@ -923,7 +966,7 @@ int main(int argc, char* argv[]) {
                 }, of});
             }
             const int ok = ge::renderBatch(factory,
-                {.width = renderW, .height = renderH, .appName = "tiltbuggy"}, items);
+                {.width = renderW, .height = renderH, .appName = "tiltbuggy", .orientation = lock, .largeScreenOrientation = largeScreen, .rotateMinAspect = rotateMinAspect}, items);
             SPDLOG_INFO("batch: {}/{} rendered", ok, static_cast<int>(items.size()));
             return ok == static_cast<int>(items.size()) ? 0 : 1;
         }
@@ -941,7 +984,7 @@ int main(int argc, char* argv[]) {
         auto prepare = [&] {            if (!stateJson.is_null()) applyState(state, stateJson);
         };
         const bool ok = ge::renderToPng(factory,
-            {.width = renderW, .height = renderH, .appName = "tiltbuggy"},
+            {.width = renderW, .height = renderH, .appName = "tiltbuggy", .orientation = lock, .largeScreenOrientation = largeScreen, .rotateMinAspect = rotateMinAspect},
             prepare, outFile);
         return ok ? 0 : 1;
     }
@@ -957,8 +1000,6 @@ int main(int argc, char* argv[]) {
     const uint8_t sensors = static_cast<uint8_t>(
         wire::kSensorAccelerometer | (state.wantGyro ? wire::kSensorGyroscope : 0));
 
-    const char* lso = std::getenv("TILTBUGGY_LARGE_SCREEN");
-    const bool largeScreenFree = lso && std::strcmp(lso, "free") == 0;
 
     // 🎯T92.2.2 Mode-agnostic: the app calls ge::run() identically in every
     // build. A server build (GE_SERVER_BUILD) makes ge::run a hidden-window
@@ -972,12 +1013,12 @@ int main(int argc, char* argv[]) {
         .appName = "tiltbuggy",
         .schemaDdl = kPoseSchemaDdl,
         .sensors = sensors,
-        .orientation = wire::kOrientationAnyLandscape,
+        .orientation = lock,
         // 🎯T227 TILTBUGGY_LARGE_SCREEN=free: landscape on phones, either way
-        // on tablets and unfolded foldables.
-        .largeScreenOrientation = largeScreenFree
-            ? ge::SessionHostConfig::LargeScreenOrientation::Free
-            : ge::SessionHostConfig::LargeScreenOrientation::Lock,
+        // on tablets and unfolded foldables. 🎯T231 =rotate: never the other
+        // aspect; ge presents the frame rotated where the screen insists.
+        .largeScreenOrientation = largeScreen,
+        .rotateMinAspect = rotateMinAspect,
         .disableScreenSaver = true,
         .parallaxFactor = state.parallaxFactor,
         .immersive = true,

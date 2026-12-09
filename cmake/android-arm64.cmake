@@ -163,6 +163,13 @@ add_subdirectory(
     "${CMAKE_BINARY_DIR}/SDL3_ttf"
 )
 
+# 🎯T231 Game C++ sees SDL's geometry calls in the frame ge presents (see
+# include/ge/present_sdl_redirect.h). After the SDL subdirectories, so SDL
+# itself never sees it; the targets the consumer creates after this
+# include() (libmain) do. libge is prebuilt with GE_BUILDING_ENGINE and does
+# not.
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${GE_ROOT}/include/ge/present_sdl_redirect.h>")
+
 # ── ge link / include surface ──────────────────────────────────────
 
 # Include directories — match the iOS xcodeproj-gem path

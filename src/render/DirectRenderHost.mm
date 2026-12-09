@@ -20,6 +20,8 @@
 #include "ParallaxFilter.h"
 #include "../CutoutInsets.h"
 #include "LayoutState.h"
+#include "PresentRotation.h"
+#include "PresentRotator.h"
 
 #include <ge/AccelScreen.h>
 #include <ge/audio.h>
@@ -94,6 +96,56 @@ static SDL_DisplayOrientation screenOrientation(SDL_Window* window) {
         sdl = SDL_GetCurrentDisplayOrientation(disp);
     }
     return pickScreenOrientation(playerGetInterfaceOrientation(), sdl);
+}
+
+#if defined(__ANDROID__)
+// The display's rotation from its natural orientation (Surface.ROTATION_*
+// as 0..3), straight from the activity; -1 when it cannot say.
+static int androidDisplayRotation() {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    if (!env) return -1;
+    jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!activity) return -1;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID m = env->GetMethodID(cls, "getDisplayRotation", "()I");
+    int r = -1;
+    if (!m) {
+        env->ExceptionClear();
+    } else {
+        r = env->CallIntMethod(activity, m);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            r = -1;
+        }
+    }
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return r;
+}
+#endif
+
+// The orientation to frame device sensor data by (accelerometer, gyro,
+// attitude). Android reports sensors relative to the display's natural
+// orientation, so only the display's rotation from it matters — SDL's
+// orientation folds in the natural orientation too (a landscape-natural
+// screen at rotation 0 reads LANDSCAPE), and SDL reads the natural
+// orientation once at startup, which a foldable changes by unfolding. The
+// rotation as a quarter count maps onto the portrait-natural names
+// rotateAccelToScreen expects. Elsewhere it is the screen's orientation.
+// `androidRotation` is androidDisplayRotation(), cached per frame.
+static SDL_DisplayOrientation sensorOrientation(SDL_Window* window, int androidRotation) {
+#if defined(__ANDROID__)
+    switch (androidRotation) {
+    case 0: return SDL_ORIENTATION_PORTRAIT;
+    case 1: return SDL_ORIENTATION_LANDSCAPE;
+    case 2: return SDL_ORIENTATION_PORTRAIT_FLIPPED;
+    case 3: return SDL_ORIENTATION_LANDSCAPE_FLIPPED;
+    default: break;
+    }
+#else
+    (void)androidRotation;
+#endif
+    return screenOrientation(window);
 }
 
 // Reference short-side mm for deviceUiScale: iPhone Pro Max class.
@@ -584,6 +636,41 @@ struct DirectRenderHost::Impl {
         return detail::toFold(f, ppt);
     }
 
+    // 🎯T231 Rotated presentation (LargeScreenOrientation::Rotate). When
+    // rotateAllowed, a surface against the lock's aspect is presented
+    // rotated: presentRot is this frame's rotation (refreshFrame decides it),
+    // frameW × frameH the frame the app draws, rotator the offscreen target.
+    // gravitySensor is an accelerometer opened only to pick the side when the
+    // app did not ask for one (its samples never reach the app).
+    // 🎯T231 Android display rotation (0..3, -1 unknown) for sensorOrientation,
+    // read once per frame.
+    int androidRotation = -1;
+    bool rotateAllowed = false;
+    bool rotateWantPortrait = true;
+    float rotateMinAspect = 1.25f;
+    PresentRotation presentRot = PresentRotation::None;
+    int frameW = 0, frameH = 0;
+    detail::GravitySide gravity;
+    std::unique_ptr<PresentRotator> rotator;
+    SDL_Sensor* gravitySensor = nullptr;
+
+    // The physical window in points (SDL's mouse units).
+    la::float2 windowPts() const {
+        int w = 0, h = 0;
+        if (SDL_Window* win = sokolCtx ? sokolCtx->window() : nullptr)
+            SDL_GetWindowSize(win, &w, &h);
+        return {float(w), float(h)};
+    }
+
+    // The latest accelerometer reading in the surface's screen frame (y up),
+    // for the gravity side picker. False with no sensor to read.
+    bool surfaceGravity(float g[3]) const {
+        SDL_Sensor* s = accelSensor ? accelSensor : gravitySensor;
+        if (!s || !SDL_GetSensorData(s, g, 3)) return false;
+        rotateAccelToScreen(sensorOrientation(sokolCtx->window(), androidRotation), g);
+        return true;
+    }
+
     // Background clear color for the swap-chain pass. Opaque black; can
     // be made configurable later if a game needs a different letterbox.
     float clearColor[4] = {0.f, 0.f, 0.f, 1.f};
@@ -679,6 +766,54 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
         }
         SPDLOG_INFO("DirectRenderHost: gyroscope {}",
                     i_->gyroSensor ? "opened" : "requested but not present");
+    }
+
+    // 🎯T231 Rotated presentation: a direct mobile host whose app keeps one
+    // aspect. GE_PRESENT_ROTATE=1 allows it on desktop too, where a window
+    // resized against the lock exercises the same path.
+    {
+        const bool lockPortrait = config.orientation == wire::kOrientationPortrait ||
+                                  config.orientation == wire::kOrientationPortraitFlipped;
+        const bool lockLandscape = config.orientation == wire::kOrientationLandscape ||
+                                   config.orientation == wire::kOrientationLandscapeFlipped ||
+                                   config.orientation == wire::kOrientationAnyLandscape;
+#if defined(GE_SERVER_BUILD)
+        const bool platformOk = false;
+#elif (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(__ANDROID__)
+        const bool platformOk = true;
+#else
+        const char* env = std::getenv("GE_PRESENT_ROTATE");
+        const bool platformOk = env && *env == '1';
+#endif
+        i_->rotateAllowed = platformOk && !nullBackend &&
+            config.largeScreenOrientation == SessionHostConfig::LargeScreenOrientation::Rotate &&
+            (lockPortrait || lockLandscape);
+        i_->rotateWantPortrait = lockPortrait;
+        i_->rotateMinAspect = config.rotateMinAspect;
+        if (config.largeScreenOrientation == SessionHostConfig::LargeScreenOrientation::Rotate &&
+            !(lockPortrait || lockLandscape)) {
+            SPDLOG_WARN("DirectRenderHost: largeScreenOrientation Rotate needs a portrait or "
+                        "landscape lock in SessionHostConfig.orientation; not rotating");
+        }
+        if (i_->rotateAllowed) {
+            i_->rotator = std::make_unique<PresentRotator>();
+            detail::publishPresentWindow(i_->sokolCtx->window());
+            if (!i_->accelSensor) {
+                int count = 0;
+                if (SDL_SensorID* sensors = SDL_GetSensors(&count)) {
+                    for (int k = 0; k < count && !i_->gravitySensor; k++) {
+                        if (SDL_GetSensorTypeForID(sensors[k]) == SDL_SENSOR_ACCEL)
+                            i_->gravitySensor = SDL_OpenSensor(sensors[k]);
+                    }
+                    SDL_free(sensors);
+                }
+            }
+            SPDLOG_INFO("DirectRenderHost: rotated presentation enabled ({} lock, min aspect "
+                        "{:.2f}, gravity from {})",
+                        lockPortrait ? "portrait" : "landscape", i_->rotateMinAspect,
+                        i_->accelSensor ? "the app's accelerometer"
+                        : i_->gravitySensor ? "a private accelerometer" : "nothing (fixed side)");
+        }
     }
 
     if (const char* sp = std::getenv("GE_INPUT_SCRIPT")) {
@@ -816,12 +951,33 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
     // screenshot and commits + presents — the body that used to live in the
     // loop-driven beginFrame / endFrame bracket.
     i_->ctx->setSwapchainPassFn([this]() -> Pass {
-        i_->sokolCtx->beginFrame(i_->clearColor);
-        return makePass([this]() {
+        // 🎯T231 Rotated: the app's pass is the offscreen frame; the real
+        // swapchain pass opens at the end of the frame to draw it turned.
+        const PresentRotation rot = i_->presentRot;
+        if (rot != PresentRotation::None && i_->rotator) {
+            i_->rotator->begin(i_->frameW, i_->frameH, i_->clearColor);
+        } else {
+            i_->sokolCtx->beginFrame(i_->clearColor);
+        }
+        return makePass([this, rot]() {
+            if (rot != PresentRotation::None && i_->rotator) {
+                i_->rotator->end();
+                i_->sokolCtx->beginFrame(i_->clearColor);
+                i_->rotator->blit(rot);
+            }
             if (ge::detail::screenshotArmed()) {
+                // 🎯T231 App-channel screenshots are the app's frame: a
+                // rotated capture is turned back before delivery.
                 i_->sokolCtx->captureNextFrame(
-                    [](const std::uint8_t* rgba, int w, int h) {
-                        ge::detail::deliverScreenshot(rgba, w, h);
+                    [rot](const std::uint8_t* rgba, int w, int h) {
+                        if (rot == PresentRotation::None || !rgba) {
+                            ge::detail::deliverScreenshot(rgba, w, h);
+                            return;
+                        }
+                        int fw = 0, fh = 0;
+                        const auto frame =
+                            detail::surfaceToFramePixels(rot, rgba, w, h, fw, fh);
+                        ge::detail::deliverScreenshot(frame.data(), fw, fh);
                     });
             } else if (i_->serverActive && i_->serverActive->load()) {
                 // 🎯T92.2.2 server mode: GPU readback for H.264 / Present.
@@ -873,6 +1029,11 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
 }
 
 DirectRenderHost::~DirectRenderHost() {
+    if (i_->gravitySensor) {
+        SDL_CloseSensor(i_->gravitySensor);
+        i_->gravitySensor = nullptr;
+    }
+    detail::publishPresentRotation(PresentRotation::None);
     if (i_->accelSensor) {
         SDL_CloseSensor(i_->accelSensor);
         i_->accelSensor = nullptr;
@@ -1054,6 +1215,23 @@ void DirectRenderHost::setEventHandler(std::function<void(const SDL_Event&)> h) 
                 impl->sensorTrace.flush();
             }
             inner(e);
+        };
+    }
+    // 🎯T231 Outermost: pointer and sensor events reach the app (and the
+    // sensor trace) in the frame it draws. Every path to the app — SDL
+    // events, AccelSynth's emits, scripted input, re-asserted samples — goes
+    // through here.
+    if (i_->rotateAllowed) {
+        auto* impl = i_.get();
+        h = [impl, inner = std::move(h)](const SDL_Event& e) {
+            if (impl->presentRot == PresentRotation::None) {
+                inner(e);
+                return;
+            }
+            SDL_Event c = e;
+            const la::float2 win = impl->windowPts();
+            detail::surfaceToFrameEvent(impl->presentRot, c, win.x, win.y);
+            inner(c);
         };
     }
     i_->eventHandler = h;
@@ -1314,6 +1492,11 @@ void DirectRenderHost::pumpEvents() {
                 break;
             }
         }
+        // 🎯T231 The private gravity accelerometer is the host's, not the app's.
+        if (e.type == SDL_EVENT_SENSOR_UPDATE && i_->gravitySensor &&
+            e.sensor.which == SDL_GetSensorID(i_->gravitySensor)) {
+            continue;
+        }
         if (i_->synth && i_->synth->handle(e)) continue;
         // 🎯T219.1 Gyroscope samples are not the accelerometer: the accel
         // authority below (sensor_control, synth ownership) does not apply.
@@ -1321,7 +1504,7 @@ void DirectRenderHost::pumpEvents() {
         // ServerSession already framed them by the glass's orientation.
         if (sensorEventType(e) == SDL_SENSOR_GYRO) {
             if (!(i_->serverActive && i_->serverActive->load())) {
-                ge::rotateAccelToScreen(screenOrientation(i_->sokolCtx->window()),
+                ge::rotateAccelToScreen(sensorOrientation(i_->sokolCtx->window(), i_->androidRotation),
                                         e.sensor.data);
             }
         } else if (e.type == SDL_EVENT_SENSOR_UPDATE) {
@@ -1344,7 +1527,7 @@ void DirectRenderHost::pumpEvents() {
             // events are not SENSOR_UPDATE. Server mode: player already
             // screen-framed wire samples — do not re-rotate with host display.
             if (!(i_->serverActive && i_->serverActive->load())) {
-                ge::rotateAccelToScreen(screenOrientation(i_->sokolCtx->window()),
+                ge::rotateAccelToScreen(sensorOrientation(i_->sokolCtx->window(), i_->androidRotation),
                                         e.sensor.data);
             }
         }
@@ -1398,7 +1581,7 @@ void DirectRenderHost::pumpEvents() {
         }
         if (emit) {
             if (!(i_->serverActive && i_->serverActive->load())) {
-                ge::rotateAccelToScreen(screenOrientation(i_->sokolCtx->window()), data);
+                ge::rotateAccelToScreen(sensorOrientation(i_->sokolCtx->window(), i_->androidRotation), data);
             }
             SDL_Event se{};
             se.type = SDL_EVENT_SENSOR_UPDATE;
@@ -1428,6 +1611,10 @@ void DirectRenderHost::refreshFrame(float dt) {
     // during background, so this path is mostly a no-op until the OS
     // resumes us.
     if (paused()) return;
+
+#if defined(__ANDROID__)
+    i_->androidRotation = androidDisplayRotation();
+#endif
 
     // Adopt any staged resize at the frame boundary so the Context dims
     // line up with what the next pass renders into. SokolContext itself
@@ -1663,23 +1850,53 @@ void DirectRenderHost::refreshFrame(float dt) {
             // the host's; {0,0} until the glass sends one.
             i_->ctx->setParallax(updateParallax(/*stream=*/true));
         } else {
-            i_->ctx->setSurfaceDimensions(i_->width, i_->height);
-            i_->ctx->setDrawSafeInsets(drawSafeInsetsInPts());
-            i_->ctx->setUiSafeInsets(uiSafeInsetsInPts());
+            // 🎯T231 Decide this frame's presentation: rotated when the
+            // surface is against the app's aspect, on the side gravity says.
+            PresentRotation rot = PresentRotation::None;
+            if (i_->rotateAllowed &&
+                detail::shouldRotate(i_->rotateWantPortrait, i_->width, i_->height,
+                                     i_->rotateMinAspect)) {
+                float g[3] = {0, 0, 0};
+                if (i_->surfaceGravity(g)) i_->gravity.update(g[0], g[1]);
+                rot = i_->gravity.side;
+            }
+            if (rot != i_->presentRot) {
+                SPDLOG_INFO("DirectRenderHost: presentation {} (surface {}x{})",
+                            rot == PresentRotation::None        ? "unrotated"
+                            : rot == PresentRotation::BottomRight ? "rotated, bottom on the right edge"
+                                                                  : "rotated, bottom on the left edge",
+                            i_->width, i_->height);
+                if (rot == PresentRotation::None && i_->rotator) i_->rotator->release();
+                i_->presentRot = rot;
+                detail::publishPresentRotation(rot);
+            }
+            detail::frameSize(rot, i_->width, i_->height, i_->frameW, i_->frameH);
+            const la::float2 surfPt{float(i_->width) / ppt, float(i_->height) / ppt};
+
+            i_->ctx->setSurfaceDimensions(i_->frameW, i_->frameH);
+            i_->ctx->setDrawSafeInsets(detail::surfaceToFrameInsets(rot, drawSafeInsetsInPts()));
+            i_->ctx->setUiSafeInsets(detail::surfaceToFrameInsets(rot, uiSafeInsetsInPts()));
             i_->ctx->setDeviceClass(deviceClass());
             i_->ctx->setOrientation(detail::toScreenOrientation(
-                win ? screenOrientation(win) : SDL_ORIENTATION_UNKNOWN,
-                i_->width, i_->height));
-            i_->ctx->setFold(i_->currentFold(ppt));
+                detail::composeOrientation(
+                    win ? screenOrientation(win) : SDL_ORIENTATION_UNKNOWN, rot),
+                i_->frameW, i_->frameH));
+            i_->ctx->setFold(detail::surfaceToFrameFold(rot, i_->currentFold(ppt),
+                                                        surfPt.x, surfPt.y));
             {
                 int dw = 0, dh = 0;
                 i_->displaySizePx(ppt, dw, dh);
-                i_->ctx->setDisplaySizeInPts(la::float2{float(dw) / ppt, float(dh) / ppt});
+                int fdw = 0, fdh = 0;
+                detail::frameSize(rot, dw, dh, fdw, fdh);
+                i_->ctx->setDisplaySizeInPts(la::float2{float(fdw) / ppt, float(fdh) / ppt});
             }
             i_->ctx->setPixelsPerPt(ppt);
             i_->ctx->setDeviceUiScale(
                 computeDeviceUiScale(deviceClass(), i_->width, i_->height, ppt));
-            i_->ctx->setParallax(updateParallax(/*stream=*/false));
+            i_->ctx->setParallax(
+                detail::surfaceToFrameSensor(rot, updateParallax(/*stream=*/false)));
+            presentationTilt = detail::surfaceToFrameSensor(rot, presentationTilt);
+            i_->ctx->setPresentRotation(rot);
         }
         i_->ctx->setPresentationTilt(presentationTilt);
         i_->ctx->recordFrameTime(dt);  // 🎯T111 frame-time EMA → fps()/onMetrics
@@ -1713,7 +1930,8 @@ la::float2 DirectRenderHost::updateParallax(bool stream) {
     // CMAttitude / Android GAME_ROTATION_VECTOR are device-hardware framed;
     // without this remap, landscape swaps pitch/yaw relative to the pixels.
     const SDL_DisplayOrientation orient =
-        i_->sokolCtx ? screenOrientation(i_->sokolCtx->window()) : SDL_ORIENTATION_UNKNOWN;
+        i_->sokolCtx ? sensorOrientation(i_->sokolCtx->window(), i_->androidRotation)
+                     : SDL_ORIENTATION_UNKNOWN;
     return i_->parallax.update(i_->attitude->quaternion(), orient, i_->parallaxFactor);
 }
 

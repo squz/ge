@@ -246,6 +246,11 @@ module GE
 
           # Languages
           'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20',
+          # 🎯T231 Game C++ / Objective-C++ sees SDL's geometry calls in the
+          # frame ge presents (see the header). ge's own sources compiled
+          # here (source mode) carry -DGE_BUILDING_ENGINE, which leaves it
+          # inert.
+          'OTHER_CPLUSPLUSFLAGS' => "$(OTHER_CFLAGS) -include \"$(SRCROOT)/#{File.join(relative_to_ios(@ge_root), 'include/ge/present_sdl_redirect.h')}\"",
           'CLANG_CXX_LIBRARY' => 'libc++',
           'GCC_C_LANGUAGE_STANDARD' => 'c11',
           'SWIFT_VERSION' => '5.0',
@@ -391,11 +396,13 @@ module GE
         build_file.settings = { 'COMPILER_FLAGS' => flags } unless flags.empty?
       end
 
-      def compiler_flags_for(_path, vendor:)
+      def compiler_flags_for(path, vendor:)
         # Silence vendor-code warnings — they're not ours to fix. Today
         # only sqlpipe.cpp (vendor/src/sqlpipe.cpp) passes vendor: true;
         # other vendor C/C++ libs are linked from ge/prebuilt/ios-arm64/.
         return '-Wno-everything' if vendor
+        # 🎯T231 ge's own sources call the real SDL (present_sdl_redirect.h).
+        return '-DGE_BUILDING_ENGINE' if File.expand_path(path).start_with?(File.expand_path(@ge_root) + '/')
         ''
       end
 

@@ -23,6 +23,12 @@ enum class SensorStreamMode : std::uint8_t {
 // Real open sensors never use this id, so pumpEvents can tell them apart.
 inline constexpr std::uint32_t kSyntheticAccelWhich = 0x53504F56u; // 'SPOV'
 
+// SDL_TouchFingerEvent.touchID for fingers injected over the app channel
+// (input_inject). Their coordinates are in the app's frame — the space its
+// hit targets and app-channel screenshots are in — so a rotated
+// presentation (🎯T231) passes them through unturned.
+inline constexpr std::uint64_t kAppChannelTouchId = 0x1ABC;
+
 // T175.7 Session-scoped: the sid forms address one session's sensor
 // authority; the sid-less forms mean the sole live session (else the
 // process-default store 0 — tests / pre-session).

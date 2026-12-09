@@ -17,7 +17,8 @@ covers the common case.
 | `Context::deviceClass()` | Judged on the screen, not the surface: Tablet when the platform says so or the screen's short side is at least 600 pt (sw600dp). A foldable's inner screen is a Tablet, its cover screen a Phone. |
 | `Context::layoutGeneration()` | Advances with each layout pass, for polling or `renderWhenStateChanges`. |
 | `Context::requestOrientation(wire::kOrientation*)` | Change the lock at run time (0 releases it). Returns false where no lock can be applied (desktop, stream). |
-| `SessionHostConfig.largeScreenOrientation` | `Lock` (default): keep the lock on every screen. `Free`: lock on phone-sized screens, drop it on tablet-sized ones so the game follows the device. |
+| `SessionHostConfig.largeScreenOrientation` | `Lock` (default): keep the lock on every screen. `Free`: lock on phone-sized screens, drop it on tablet-sized ones so the game follows the device. `Rotate` (🎯T231): never show the game in the other aspect; see "Rotated presentation" below. |
+| `Context::presentRotation()` | 🎯T231 `None`, or which surface edge the frame's bottom is on while ge presents it rotated. Everything else on the Context is already in the frame. |
 
 `sample/tiltbuggy` is the reference: its layout work (rebuilding the arena to
 the playfield's aspect) lives in `onLayoutChange`, it publishes everything the
@@ -116,6 +117,120 @@ reporting `Closed`, angle 0. The unfold path on iOS — the resize, the Tablet
 switch, the hinge going to `FullyOpen`, the crease region — is the same code
 as Android's resize path plus the UIKit hinge glue, and has not been seen
 running.
+
+## Rotated presentation (🎯T231)
+
+Some games keep one aspect whatever the screen: MultiMaze is a portrait
+game. On a screen that ignores the lock (the iPhone Duo's inner screen) or
+letterboxes it (an Android large screen), `LargeScreenOrientation::Rotate`
+keeps the game in its aspect by turning the frame instead of the screen.
+
+**When.** The surface is against the lock's aspect by at least
+`SessionHostConfig.rotateMinAspect` (long side over short side, default
+1.25). Near-square screens fit the game either way and stay unrotated:
+
+| Screen | Aspect | At 1.25 |
+|---|---|---|
+| Pixel Fold inner | 1.20 | unrotated (the game gets a near-square landscape frame) |
+| Galaxy Z TriFold unfolded | 1.36 | rotated |
+| iPhone Duo inner | 1.42 | rotated |
+
+**How.** The game's swapchain pass is an offscreen target at the frame's
+size, with the swapchain's own formats and sample count, so every pipeline
+the game made is valid in it. At the end of the frame ge draws it onto the
+real swapchain turned a quarter (one full-screen textured quad; the target
+is allocated on the first rotated frame and freed when the rotation stops).
+No restart either way.
+
+**What the game sees.** The frame, everywhere ge speaks to it: the Context
+(size, the three rects, insets, orientation, display size, the crease),
+pointer and sensor events (including AccelSynth's and scripted input),
+`parallax()`, the presentation tilt. `onLayoutChange` fires with
+`LayoutChange::Presentation` when the rotation starts, stops or changes
+side, alongside `Size` when the frame's shape changed. Raw SDL calls in game
+code are covered too: ge's build force-includes
+`ge/present_sdl_redirect.h`, which routes `SDL_GetWindowSize`,
+`SDL_GetWindowSizeInPixels`, `SDL_GetWindowSafeArea`,
+`SDL_GetCurrentDisplayOrientation`, the display bounds and modes, mouse and
+touch-finger state, the text-input area and mouse warping through the
+frame. `SDL_GetSensorData` passes through in the device's frame; framed by
+the (wrapped) display orientation it comes out in the frame's axes.
+
+**Dev tools speak the frame too.** App-channel screenshots are turned back
+into the frame, and fingers injected over the app channel (`input_inject`)
+or by the hint input driver are taken as frame coordinates, so an agent's
+hit targets, screenshots and taps agree. Injected accelerometer samples are
+device-frame, like real ones. Device screenshots (spyder `screenshot`, the
+OS) are the physical screen.
+
+**What it does not cover.** System UI is laid out by the OS on the physical
+window, so the keyboard, alerts, the share and purchase sheets and the
+review prompt appear sideways to a rotated game. Screenshots (spyder, the
+app channel, the OS) show the physical screen. Code that must deal with the
+OS in its own frame calls the real SDL by putting the name in parentheses
+— `(SDL_GetWindowSize)(win, &w, &h)` — and converts with
+`ge/presentation.h` (`frameToSurface`, `surfaceToFrame`,
+`surfaceSizeInPts`, `rotation`).
+
+**Which way.** The frame's bottom goes on the edge gravity points to, so the
+frame is upright once the player turns the device. The side changes only
+when the accelerometer's in-plane reading is within 30° of the surface's
+long axis and at least half a g; an upright landscape grip, a device lying
+flat or one being swung keeps the current side. Before any such reading the
+bottom is on the right edge: the side a clockwise turn makes upright. ge
+reads the app's accelerometer, or opens one privately when the app asked for
+none (its samples never reach the app).
+
+**Per platform.**
+
+- *Android large screens:* a large screen letterboxes a locked game instead
+  of turning (see above), so under Rotate ge asks, on tablet-sized screens,
+  for the shape the screen already has (`USER_LANDSCAPE` or `USER_PORTRAIT`,
+  read from the maximum window metrics): the screen fills, may flip 180°,
+  and never turns a quarter while the player turns the device, so ge turns
+  the frame by gravity. `SCREEN_ORIENTATION_LOCKED` does not do this: it
+  means the app's current orientation, which for a game launched letterboxed
+  is the letterbox. When a frame still comes out letterboxed (Android can
+  re-apply the launch lock after ge's request) ge asks again. Phone-sized
+  screens (the cover screen) keep the game's lock; folding back restores it.
+  Observed on the `spyder_fold` AVD: a portrait game *launched* on the
+  unfolded screen gets the display turned portrait for it (the game
+  exemption), so nothing rotates; *unfolding* with the game running leaves
+  the inner screen in the shape the device is held, which is where the
+  rotation does its work.
+- *iOS:* the lock stays (it holds on iPad). The iPhone Duo's inner screen
+  ignores it, so there the surface follows the device and ge rotates
+  whenever it comes out landscape. Untested on the Duo itself (the
+  simulator cannot unfold, 🎯T229).
+- *Desktop:* off. `GE_PRESENT_ROTATE=1` turns it on for a window resized
+  against the lock, which exercises the same render path.
+- *Stream:* off; the glass presents.
+
+**Android sensor axes (fixed with this work).** Android reports the
+accelerometer relative to the display's natural orientation, and SDL's
+display orientation already folds the natural orientation in (a
+landscape-natural screen at rotation 0 reads `LANDSCAPE`), reading it once
+at startup. ge used SDL's value, so on landscape-natural screens — tablets,
+a book foldable's inner screen — tilt came out a quarter turn wrong, and a
+foldable that unfolded after launch kept the stale natural orientation. ge
+now frames sensor data by the display's raw rotation
+(`GeActivity.getDisplayRotation`). On the Pixel Fold AVD the sensor's axes
+follow the inner screen in both postures, so on the cover screen tilt is
+still off there; whether real hardware does the same is untested
+(🎯T232). The rotate cell judges gravity on rotated frames only.
+
+**Checks.** `src/PresentRotation_test.cpp` (every conversion, the blit
+matrix on both texture origins, the side picker's hysteresis, frame-space
+fingers, capture un-rotation); `tools/fold-cell.sh rotate` runs
+`tools/rotate-cell.py` on the `spyder_fold` AVD, which drives
+`tools/rotate-check.star` and `tools/edge-marker-probe.py` through three
+cases: the Pixel Fold as it is (unrotated at 1.2); unfolding with the game
+running at `rotateMinAspect` 1.1 with the emulator's gravity set to turn the
+device clockwise and anticlockwise; and the inner screen resized with the
+game running to the TriFold's aspect, turned both ways. tiltbuggy
+`TILTBUGGY_ORIENTATION=portrait TILTBUGGY_LARGE_SCREEN=rotate
+TILTBUGGY_EDGE_MARKER=1` is the subject: its frame bottom is red and top
+blue, and its `scene` slice reports gravity in its frame.
 
 ## Stream sessions
 

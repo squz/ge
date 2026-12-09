@@ -62,6 +62,8 @@ GE_SRC_COMMON := \
 	src/SessionHost.mm \
 	src/render/DirectRenderHost.mm \
 	src/render/SensorControl.cpp \
+	src/render/PresentRotator.cpp \
+	src/present_sdl.cpp \
 	vendor/src/sqlpipe.cpp
 
 # ── per-platform glue ──────────────────────────────────────────────

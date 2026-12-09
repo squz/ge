@@ -722,7 +722,9 @@ void registerBuiltins() {
     // engine's own transforms (sensor → screen-frame rotation, refresh-rate
     // press tracking). Touch coords are normalized 0–1 exactly as SDL
     // delivers real touches, so ge::input::fromSdl denormalizes them against
-    // the surface size like any real finger.
+    // the surface size like any real finger. 🎯T231: finger coordinates are
+    // in the app's frame (its hit targets and app-channel screenshots), so a
+    // rotated presentation leaves them unturned; accel is device frame.
     reg("input_inject", [kAck](const nlohmann::json& p) {
         if (!p.is_object() || !p.contains("type"))
             throw Error{-32602, "input_inject: missing 'type'"};
@@ -732,7 +734,7 @@ void registerBuiltins() {
             e.type = (type == "finger_down")  ? SDL_EVENT_FINGER_DOWN
                    : (type == "finger_up")    ? SDL_EVENT_FINGER_UP
                                               : SDL_EVENT_FINGER_MOTION;
-            e.tfinger.touchID  = static_cast<SDL_TouchID>(0x1ABC);  // synthetic, non-zero
+            e.tfinger.touchID  = static_cast<SDL_TouchID>(ge::detail::kAppChannelTouchId);  // synthetic; frame coordinates (🎯T231)
             e.tfinger.fingerID = static_cast<SDL_FingerID>(jnum(p, "id", 1.0f));
             e.tfinger.x        = jnum(p, "x", 0.0f);
             e.tfinger.y        = jnum(p, "y", 0.0f);

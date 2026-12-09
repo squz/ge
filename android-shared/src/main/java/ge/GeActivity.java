@@ -210,12 +210,50 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
         }
     }
 
+    // 🎯T231: the display's rotation from its natural orientation
+    // (Surface.ROTATION_0..270 as 0..3), which is what sensor axes are
+    // relative to. ge frames the accelerometer by it, not by SDL's
+    // orientation (which folds in the natural orientation, read once at
+    // startup — stale after a foldable unfolds). -1 when unknown.
+    public int getDisplayRotation() {
+        try {
+            android.view.Display d = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? getDisplay()
+                : getWindowManager().getDefaultDisplay();
+            return d != null ? d.getRotation() : -1;
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
     // 🎯T227: Context::requestOrientation. `wire` is a wire::kOrientation*
     // value (SDL_DisplayOrientation numbering; 0xFE any landscape; 0 no
     // lock), mapped the way SDL maps its orientation hint so a runtime lock
     // matches the launch one. On a screen at least 600dp wide Android 16+
     // ignores this for apps that are not games (android:appCategory="game"
     // is in ge's manifest template).
+    private int screenShapeOrientation() {
+        int w = 0, h = 0;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Rect b = getWindowManager().getMaximumWindowMetrics().getBounds();
+                w = b.width();
+                h = b.height();
+            } else {
+                android.graphics.Point p = new android.graphics.Point();
+                //noinspection deprecation
+                getWindowManager().getDefaultDisplay().getRealSize(p);
+                w = p.x;
+                h = p.y;
+            }
+        } catch (RuntimeException e) {
+            return ActivityInfo.SCREEN_ORIENTATION_LOCKED;
+        }
+        if (w > h) return ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE;
+        if (h > w) return ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT;
+        return ActivityInfo.SCREEN_ORIENTATION_LOCKED;
+    }
+
     public void requestOrientationLock(final int wire) {
         final int req;
         switch (wire) {
@@ -224,6 +262,14 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
             case 3:    req = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; break;
             case 4:    req = ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT; break;
             case 0xFE: req = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE; break;
+            // 🎯T231 ge::detail::kOrientationLockCurrent
+            // (LargeScreenOrientation::Rotate on a large screen): keep the
+            // screen the shape it is. SCREEN_ORIENTATION_LOCKED would mean
+            // the app's current orientation, which for a game launched
+            // letterboxed is the letterbox; ask for the screen's own shape
+            // instead. USER_* still lets it flip 180°, never a quarter, so
+            // the player can turn the device and ge turns the frame.
+            case 0xFD: req = screenShapeOrientation(); break;
             default:   req = ActivityInfo.SCREEN_ORIENTATION_FULL_USER; break;
         }
         runOnUiThread(() -> setRequestedOrientation(req));

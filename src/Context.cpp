@@ -44,6 +44,7 @@ struct Context::M {
     ScreenOrientation orientation = ScreenOrientation::Unknown;
     la::float2 displaySizePt{0.0f, 0.0f};
     Fold fold{};
+    PresentRotation presentRotation = PresentRotation::None;  // 🎯T231
     uint32_t layoutChanges = LayoutChange::Initial;
     uint64_t layoutGeneration = 0;
     std::function<bool(uint8_t)> orientationRequestFn;
@@ -168,6 +169,7 @@ std::shared_ptr<sqlpipe::Database> Context::db() const { return m->db; }
 ScreenOrientation Context::orientation() const { return m->orientation; }
 la::float2 Context::displaySizeInPts() const { return m->displaySizePt; }
 Fold Context::fold() const { return m->fold; }
+PresentRotation Context::presentRotation() const { return m->presentRotation; }
 uint64_t Context::layoutGeneration() const { return m->layoutGeneration; }
 bool Context::requestOrientation(uint8_t wireOrientation) const {
     return m->orientationRequestFn ? m->orientationRequestFn(wireOrientation) : false;
@@ -208,6 +210,10 @@ void Context::setDisplaySizeInPts(la::float2 sz) {
 void Context::setFold(const Fold& f) {
     if (!f.sameLayout(m->fold)) m->layoutChanges |= LayoutChange::Fold;
     m->fold = f;
+}
+void Context::setPresentRotation(PresentRotation r) {
+    if (r != m->presentRotation) m->layoutChanges |= LayoutChange::Presentation;
+    m->presentRotation = r;
 }
 void Context::setOrientationRequestFn(std::function<bool(uint8_t)> fn) {
     m->orientationRequestFn = std::move(fn);

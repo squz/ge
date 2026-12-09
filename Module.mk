@@ -359,6 +359,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/CmdStreamSg_test.cpp \
 	$(ge)/src/AccelScreen_test.cpp \
 	$(ge)/src/LayoutState_test.cpp \
+	$(ge)/src/PresentRotation_test.cpp \
 	$(ge)/src/AccelSynth_test.cpp \
 	$(ge)/src/SeatPolicy_test.cpp \
 	$(ge)/src/PlayerCaps_test.cpp \
@@ -382,7 +383,11 @@ COMPILE_DB_DEPS = $(ge/SRC) $(ge/TEST_SRC) $(ge)/Module.mk $(APP_SRC) Makefile
 # Server builds also force-include ge/server_sdl_redirect.h (🎯T219.5) so raw
 # SDL_OpenURL / clipboard calls in engine and app code act on the glass, never
 # on the server host's browser or clipboard.
-ge/CXXFLAGS_BASE = -std=c++20 -O2 -g $(ge/INCLUDES) -I$(BUILD_DIR)/ge/shaders -I$(BUILD_DIR)/$(ge/SHADER_DIR) $(if $(GE_SERVER),-DGE_SERVER_BUILD -include $(ge)/include/ge/server_sdl_redirect.h)
+# Every build force-includes ge/present_sdl_redirect.h (🎯T231): while ge
+# presents a game rotated, raw SDL geometry calls in game code describe the
+# frame the game draws. Engine objects compile with -DGE_BUILDING_ENGINE,
+# which leaves the header inert, and so does GE_SERVER_BUILD.
+ge/CXXFLAGS_BASE = -std=c++20 -O2 -g $(ge/INCLUDES) -I$(BUILD_DIR)/ge/shaders -I$(BUILD_DIR)/$(ge/SHADER_DIR) -include $(ge)/include/ge/present_sdl_redirect.h $(if $(GE_SERVER),-DGE_SERVER_BUILD -include $(ge)/include/ge/server_sdl_redirect.h)
 
 CXXFLAGS   ?= $(ge/CXXFLAGS_BASE) -Isrc
 SDL_CFLAGS ?= -I$(ge)/vendor/sdl3/include
@@ -459,12 +464,12 @@ run: $(APP)
 # Engine + render + bridge objects (.cpp)
 $(BUILD_DIR)/ge/src/%.o: $(ge)/src/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # Engine + render + bridge objects (.mm)
 $(BUILD_DIR)/ge/src/%.o: $(ge)/src/%.mm
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # Engine C objects (.c) — e.g. SokolBackendDummy.c
 $(BUILD_DIR)/ge/src/%.o: $(ge)/src/%.c
@@ -485,12 +490,12 @@ $(ge/OBJ): | $(ge/RENDER_SHADERS)
 # without consuming desktop apps having to add the stub object themselves).
 $(BUILD_DIR)/ge/tools/%.o: $(ge)/tools/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # Tools ObjC++ objects (.mm) — e.g. player_capture_apple.mm
 $(BUILD_DIR)/ge/tools/%.o: $(ge)/tools/%.mm
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # Tools C objects (.c) — T107/T128.2.2 sokol dispatch + record table
 $(BUILD_DIR)/ge/tools/%.o: $(ge)/tools/%.c

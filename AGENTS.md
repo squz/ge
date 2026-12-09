@@ -973,8 +973,25 @@ what is untested): [`docs/foldables.md`](docs/foldables.md).
   Tablet and its cover screen a Phone, letterboxed or not.
 - **`Context::requestOrientation(wire::kOrientation*)`** changes the lock at
   run time (0 releases). **`SessionHostConfig.largeScreenOrientation`** is
-  the declarative default: `Lock` (keep the lock everywhere) or `Free` (lock
-  on phone-sized screens only).
+  the declarative default: `Lock` (keep the lock everywhere), `Free` (lock
+  on phone-sized screens only) or `Rotate` (below).
+- **Rotated presentation (🎯T231, `LargeScreenOrientation::Rotate`):** a game
+  that keeps one aspect is never shown in the other. When the surface comes
+  out against the lock by `rotateMinAspect` (default 1.25; the Pixel Fold's
+  1.2 stays unrotated, the TriFold and iPhone Duo rotate), ge renders the
+  frame offscreen and draws it turned a quarter, bottom on the edge gravity
+  points to. The game sees the frame everywhere: Context, events, sensors,
+  parallax, and raw SDL geometry calls (`ge/present_sdl_redirect.h`, force-
+  included into game code; ge's own sources build with
+  `-DGE_BUILDING_ENGINE`). `Context::presentRotation()` and
+  `LayoutChange::Presentation` report it; `ge/presentation.h` and
+  `(SDL_Name)(…)` reach the physical window. App-channel screenshots and
+  injected fingers are in the frame. Android holds a large screen in the
+  shape it has (`USER_LANDSCAPE` / `USER_PORTRAIT`, re-asked if a frame comes
+  out letterboxed) so the player can turn the device; iOS keeps the lock.
+  System UI and device screenshots stay physical. Android sensor data is
+  framed by the display's raw rotation (landscape-natural screens were a
+  quarter off before).
 - **Android:** the hinge comes from Jetpack WindowManager via
   `ge.GeWindowLayout` (source set `android-shared/src/window/java` plus
   `androidx.window` 1.5.1, both in the template's `build.gradle`; without
@@ -985,7 +1002,8 @@ what is untested): [`docs/foldables.md`](docs/foldables.md).
 - **iOS 27.1+:** `UIHingeInteraction` on SDL's root view and the view's
   division reserved region (the crease). The Duo's inner screen does not
   honour orientation locks; there is no game exemption.
-- **Checks:** `src/LayoutState_test.cpp`; matrix cells
+- **Checks:** `src/LayoutState_test.cpp`, `src/PresentRotation_test.cpp`;
+  `tools/fold-cell.sh rotate` → `tools/rotate-cell.py` (🎯T231); matrix cells
   `cell.android-emu-fold-dist` and `cell.ios-sim-duo-dist`
   (`tools/fold-cell.sh` → `tools/fold-check.star`, which reads the app's
   `layout` state slice after each posture change; `sample/tiltbuggy`

@@ -231,14 +231,49 @@ void DirectLoop::step() {
             // the lock on tablet-sized screens, restore it on phone-sized
             // ones. Before the game's handler, so a handler that sets its
             // own lock has the last word.
-            if (!server && config.orientation != 0 &&
+            // 🎯T231 Rotate replaces it too on Android, where a large screen
+            // letterboxes a locked game rather than turning: ge holds the
+            // screen where it is, fills it, and presents the frame rotated
+            // instead. iOS keeps the lock (it holds on iPad) and rotates
+            // only where the lock is ignored (the iPhone Duo's inner screen).
+#if defined(__ANDROID__)
+            constexpr bool kRotateReleasesLock = true;
+#else
+            constexpr bool kRotateReleasesLock = false;
+#endif
+            const bool releasesOnLarge =
                 config.largeScreenOrientation ==
-                    SessionHostConfig::LargeScreenOrientation::Free &&
-                lc.has(LayoutChange::Initial | LayoutChange::DeviceClass)) {
+                    SessionHostConfig::LargeScreenOrientation::Free ||
+                (kRotateReleasesLock &&
+                 config.largeScreenOrientation ==
+                     SessionHostConfig::LargeScreenOrientation::Rotate);
+            // 🎯T231 Under Rotate a large screen must never letterbox: if the
+            // frame comes out smaller than the screen (Android can re-apply
+            // the launch lock after ge's request, or letterbox a game it
+            // launched portrait), ask again for the screen's shape.
+            const auto& lctx = host.context();
+            const ge::la::float2 disp = lctx.displaySizeInPts();
+            const ge::Rect full = lctx.fullRectInPts();
+            const bool rotateLetterboxed =
+                config.largeScreenOrientation ==
+                    SessionHostConfig::LargeScreenOrientation::Rotate &&
+                lctx.deviceClass() == DeviceClass::Tablet && disp.x > 0 &&
+                (disp.x > full.w + 1.0f || disp.y > full.h + 1.0f);
+            if (!server && config.orientation != 0 && releasesOnLarge &&
+                (lc.has(LayoutChange::Initial | LayoutChange::DeviceClass) ||
+                 (rotateLetterboxed && lc.has(LayoutChange::Size)))) {
+                // Free releases the lock on a large screen. Rotate (Android)
+                // holds the screen at its current rotation instead, so the
+                // player can turn the device and ge turns the frame.
+                const uint8_t onLarge =
+                    config.largeScreenOrientation ==
+                            SessionHostConfig::LargeScreenOrientation::Rotate
+                        ? detail::kOrientationLockCurrent
+                        : uint8_t(0);
                 const uint8_t want =
                     host.context().deviceClass() == DeviceClass::Tablet
-                        ? 0 : config.orientation;
-                if (want != appliedLock) {
+                        ? onLarge : config.orientation;
+                if (want != appliedLock || rotateLetterboxed) {
                     host.context().requestOrientation(want);
                     appliedLock = want;
                 }

@@ -7,6 +7,11 @@
 #                          the first running emulator, else boots the
 #                          spyder_fold AVD). Folds, unfolds, half-opens and
 #                          rotates; checks the app's "layout" slice after each.
+#   fold-cell.sh rotate    🎯T231 on the same AVD: tiltbuggy portrait-only
+#                          under LargeScreenOrientation::Rotate, driven by
+#                          tools/rotate-cell.py (the Pixel Fold as it is;
+#                          unfolding while running; a TriFold-aspect inner
+#                          screen; the device turned both ways).
 #   fold-cell.sh ios       iPhone Duo simulator (GE_IOS_SIM_DUO_DEVICE, else
 #                          the first "iPhone Duo"). Simulator cannot fold it,
 #                          so the cell checks the posture it boots in (the
@@ -19,12 +24,9 @@ set -euo pipefail
 
 ge="$(cd "$(dirname "$0")/.." && pwd)"
 owner="ge-fold-cell-$$"
-platform="${1:?usage: fold-cell.sh android|ios}"
+platform="${1:?usage: fold-cell.sh android|rotate|ios}"
 
-case "$platform" in
-android)
-    make ge/android
-    apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
+android_fold_emulator() {
     dev="${GE_ANDROID_EMU_FOLD_DEVICE:-}"
     if [[ -z "$dev" ]]; then
         dev="$(adb devices | awk '/^emulator-/{print $1; exit}')"
@@ -34,6 +36,22 @@ android)
         dev="$(adb devices | awk '/^emulator-/{print $1; exit}')"
     fi
     until adb -s "$dev" shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done
+}
+
+case "$platform" in
+rotate)
+    make ge/android
+    apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
+    android_fold_emulator
+    spyder reserve "$dev" --as "$owner" --ttl 1800 --note "ge rotate cell" >/dev/null
+    trap 'spyder release "$dev" --as "$owner" >/dev/null 2>&1 || true' EXIT
+    "$ge/tools/rotate-cell.py" "$dev" "$apk" "$owner" "${GE_FOLD_CELL_OUT:-build/fold-cell}"
+    exit $?
+    ;;
+android)
+    make ge/android
+    apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
+    android_fold_emulator
     params="{\"device\":\"$dev\",\"path\":\"$apk\",\"owner\":\"$owner\",\"expect_large\":\"lock\",\"postures\":\"folded,unfolded,rotate=portrait,half_open,unfolded,rotate=landscape-left,rotate=portrait\"}"
     ;;
 ios)
@@ -50,7 +68,7 @@ ios)
     params="{\"device\":\"$dev\",\"path\":\"$app\",\"owner\":\"$owner\",\"postures\":\"\",\"expect_fold\":\"3\"}"
     ;;
 *)
-    echo "usage: fold-cell.sh android|ios" >&2
+    echo "usage: fold-cell.sh android|rotate|ios" >&2
     exit 2
     ;;
 esac

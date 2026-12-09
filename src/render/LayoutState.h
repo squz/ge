@@ -94,6 +94,13 @@ inline Fold toFold(const PlatformFold& p, float pixelsPerPt) {
 // SDL_HINT_ORIENTATIONS value for a wire::kOrientation* lock (nullptr for
 // 0 / unknown: no lock). SDL reads the hint when it sizes the window, so the
 // hint has to agree with any lock applied directly or SDL re-applies its own.
+// 🎯T231 Engine-internal lock request: keep the screen at whatever rotation
+// it has now (Android SCREEN_ORIENTATION_LOCKED). Under
+// LargeScreenOrientation::Rotate on an Android large screen: the screen fills
+// (no letterbox) and stays put while the player turns the device, and ge
+// turns the frame by gravity instead. Not a wire value; SDL gets no hint.
+constexpr uint8_t kOrientationLockCurrent = 0xFD;
+
 inline const char* orientationHint(uint8_t wireOrientation) {
     switch (wireOrientation) {
     case wire::kOrientationLandscape:        return "LandscapeLeft";
