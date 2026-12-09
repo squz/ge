@@ -156,6 +156,14 @@ touch-finger state, the text-input area and mouse warping through the
 frame. `SDL_GetSensorData` passes through in the device's frame; framed by
 the (wrapped) display orientation it comes out in the frame's axes.
 
+**Render-on-demand games.** While rotated, ge checks the side on every
+event pump and asks for a frame when it should change, so an idle game
+still turns with the device. After any layout pass that resizes or turns
+the frame, the run loop draws three settling frames before idling again:
+on Android a resized window's surface is swapped in over several frames,
+and a game that drew only one left the compositor showing pieces of the old
+surface (MultiMaze on the AVD).
+
 **Dev tools speak the frame too.** App-channel screenshots are turned back
 into the frame, and fingers injected over the app channel (`input_inject`)
 or by the hint input driver are taken as frame coordinates, so an agent's
