@@ -1602,6 +1602,17 @@ void DirectRenderHost::pumpEvents() {
     // half-open fold does not resize the window). Render so the layout pass
     // runs and onLayoutChange sees it.
     if (g_layoutWake.exchange(false) && i_->ctx) i_->ctx->markRedraw();
+    // 🎯T231 While rotated, the player turning the device must turn the
+    // frame even when the game renders on demand: sensor samples alone do not
+    // ask for a frame, so check the side here (every pump, cheap) and ask for
+    // one when gravity says it should change. refreshFrame applies it.
+    if (i_->rotateAllowed && i_->presentRot != PresentRotation::None && i_->ctx) {
+        float g[3] = {0, 0, 0};
+        if (i_->surfaceGravity(g)) {
+            detail::GravitySide probe = i_->gravity;
+            if (probe.update(g[0], g[1]) != i_->presentRot) i_->ctx->markRedraw();
+        }
+    }
 }
 
 void DirectRenderHost::refreshFrame(float dt) {
