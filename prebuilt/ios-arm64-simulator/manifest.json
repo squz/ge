@@ -244,7 +244,7 @@
     "src/present_sdl.cpp": "d42b2e354f5e8395dca8485ad2b34d536d6b049f5bf327f7c453ef4ac347ced6",
     "src/render/AccelSynth.h": "ea055be1fc188820340703a7fb8147c304b989bc1e2bd465521973ca028deb65",
     "src/render/DirectRenderHost.h": "de800d830159fda140536626c3d44a70bc60fbde0fee5abe871ea84ddc93d28b",
-    "src/render/DirectRenderHost.mm": "9d94b06017a5e913c4e148aa3ed8d2066f38c2daf3ba54b4bb19693bbfd0e918",
+    "src/render/DirectRenderHost.mm": "7a48a762cff1eba249c62c893773be6fa66c6569844523a593d48e3943a003c6",
     "src/render/LayoutState.h": "1e3349bf57e53a7feab8317eba139e061733eba4df3d45bb30de3c5607cf70c4",
     "src/render/LifecycleInject.h": "dc90810d004331183bd416fbb26d77302585f354ffa201d2ccd479e29ede51f0",
     "src/render/ParallaxFilter.h": "cb4d835f4f36211e74363bd1a0c90b234c6d5fb56eb7671bd06935e21ba59e96",

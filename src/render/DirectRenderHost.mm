@@ -659,11 +659,15 @@ struct DirectRenderHost::Impl {
 
     // The physical window in points (SDL's mouse units).
     la::float2 windowPts() const {
+        // 🎯T204.5 A streamed glass's surface, in its points: the space its
+        // input arrives in on a host with no window of its own.
+        if (streamSurfacePts.x > 0.f && streamSurfacePts.y > 0.f) return streamSurfacePts;
         int w = 0, h = 0;
         if (SDL_Window* win = sokolCtx ? sokolCtx->window() : nullptr)
             SDL_GetWindowSize(win, &w, &h);
         return {float(w), float(h)};
     }
+    la::float2 streamSurfacePts{0.f, 0.f};
 
     // The latest accelerometer reading in the surface's screen frame (y up),
     // for the gravity side picker. False with no sensor to read.
@@ -788,7 +792,10 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
         const char* env = std::getenv("GE_PRESENT_ROTATE");
         const bool platformOk = env && *env == '1';
 #endif
-        i_->rotateAllowed = platformOk && !nullBackend &&
+        // 🎯T204.5 A headless stream server (nullBackend) rotates too: the
+        // offscreen frame and the turned blit are sokol calls the command
+        // stream records, so the glass replays the rotated presentation.
+        i_->rotateAllowed = (platformOk || nullBackend) &&
             config.largeScreenOrientation == SessionHostConfig::LargeScreenOrientation::Rotate &&
             (lockPortrait || lockLandscape);
         i_->rotateWantPortrait = lockPortrait;
@@ -1857,29 +1864,59 @@ void DirectRenderHost::refreshFrame(float dt) {
             }
 
             const float effectivePpt = nativeGlass ? viewerPpt : ppt;
-            i_->ctx->setSurfaceDimensions(i_->width, i_->height);
+            // 🎯T204.5 A glass that does not honour the game's lock (Android
+            // 16+ large screens, the iPhone Duo's inner screen) gets the same
+            // rotated presentation as a direct host (🎯T231): the game draws
+            // its own aspect and the server turns the frame onto the glass.
+            // The glass sends no gravity, so the frame's bottom goes on the
+            // right edge. Command-stream rung only (viewer-native surface).
+            PresentRotation rot = PresentRotation::None;
+            if (nativeGlass && i_->rotateAllowed &&
+                detail::shouldRotate(i_->rotateWantPortrait, i_->width, i_->height,
+                                     i_->rotateMinAspect)) {
+                rot = PresentRotation::BottomRight;
+            }
+            if (rot != i_->presentRot) {
+                SPDLOG_INFO("DirectRenderHost: stream presentation {} (glass {}x{})",
+                            rot == PresentRotation::None ? "unrotated"
+                                                         : "rotated, bottom on the right edge",
+                            i_->width, i_->height);
+                if (rot == PresentRotation::None && i_->rotator) i_->rotator->release();
+                i_->presentRot = rot;
+                detail::publishPresentRotation(rot);
+            }
+            detail::frameSize(rot, i_->width, i_->height, i_->frameW, i_->frameH);
+            i_->streamSurfacePts = la::float2{float(i_->width) / effectivePpt,
+                                              float(i_->height) / effectivePpt};
+            i_->ctx->setSurfaceDimensions(i_->frameW, i_->frameH);
             // Map viewer chrome into content space. Dual draw/ui when the
             // player sends distinct rects (v8); else equal.
             const DualSafeInsets dual =
                 mapViewerDualSafeInsets(v, i_->width, i_->height, effectivePpt);
-            i_->ctx->setDrawSafeInsets(dual.draw);
-            i_->ctx->setUiSafeInsets(dual.ui);
+            i_->ctx->setDrawSafeInsets(detail::surfaceToFrameInsets(rot, dual.draw));
+            i_->ctx->setUiSafeInsets(detail::surfaceToFrameInsets(rot, dual.ui));
             i_->ctx->setDeviceClass(v.deviceClass);
             // 🎯T227 The glass sends no orientation or hinge (stream wire has
-            // no field for either), so orientation follows the glass's
+            // no field for either), so orientation follows the frame's
             // aspect and the fold stays None.
-            i_->ctx->setOrientation(v.w > v.h ? ScreenOrientation::Landscape
-                                    : v.h > v.w ? ScreenOrientation::Portrait
-                                                : ScreenOrientation::Unknown);
+            i_->ctx->setOrientation(i_->frameW > i_->frameH   ? ScreenOrientation::Landscape
+                                    : i_->frameH > i_->frameW ? ScreenOrientation::Portrait
+                                                              : ScreenOrientation::Unknown);
             i_->ctx->setFold(Fold{});
-            i_->ctx->setDisplaySizeInPts(la::float2{float(v.w) / viewerPpt,
-                                                    float(v.h) / viewerPpt});
+            {
+                int fdw = 0, fdh = 0;
+                detail::frameSize(rot, v.w, v.h, fdw, fdh);
+                i_->ctx->setDisplaySizeInPts(la::float2{float(fdw) / viewerPpt,
+                                                        float(fdh) / viewerPpt});
+            }
+            i_->ctx->setPresentRotation(rot);
             i_->ctx->setPixelsPerPt(effectivePpt);
             i_->ctx->setDeviceUiScale(
                 computeDeviceUiScale(v.deviceClass, v.w, v.h, viewerPpt));
             // 🎯T219.1 Parallax follows the glass's attitude (SP2Q), never
             // the host's; {0,0} until the glass sends one.
-            i_->ctx->setParallax(updateParallax(/*stream=*/true));
+            i_->ctx->setParallax(
+                detail::surfaceToFrameSensor(rot, updateParallax(/*stream=*/true)));
         } else {
             // 🎯T231 Decide this frame's presentation: rotated when the
             // surface is against the app's aspect, on the side gravity says.
