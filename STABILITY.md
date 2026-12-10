@@ -58,7 +58,7 @@ All public API lives under `include/ge/*.h`.
 - `wire::` — C-style POD structs and constants for the H.264 streaming wire protocol.
 - `tweak::` — runtime parameter tweak system (spyder / app-channel live editing).
 - `imgdiff::` — image comparison utilities (testing).
-- Top-level (no namespace) — `DampedRotation`, `DampedValue`, `DeltaTimer`, `SdlContext`, `EventWatchHandle`, `FrameLog<Entry>`.
+- Top-level (no namespace) — `DampedRotation`, `DampedValue`, `DeltaTimer`, `SdlContext`, `EventWatchHandle`, `FrameLog<Entry>` (FrameLog: unused, slated for removal, not a keep).
 
 ### Session host / entry point
 
@@ -106,7 +106,7 @@ All public API lives under `include/ge/*.h`.
 - sokol_gfx is the only live backend (bgfx removed — 🎯T38/T98). Consumers call `sg_*` after opening `Context::swapchainPass()`.
 - `ge::Pass` — move-only RAII pass (swapchain / offscreen). **Stable**.
 - `ge::Sprite` — move-only owning textured quad (🎯T135). **Stable**.
-- `ge::drawSolid` — unlit solid-color indexed mesh fill (`<ge/solid.h>`). MVP × position + flat colour. **Stable** (new).
+- `ge::drawSolid` — unlit solid-color indexed mesh fill (`<ge/solid.h>`). MVP × position + flat colour. **Needs review**. One caller (yourworld2 carousel silhouettes). The pipeline is fixed at `MeshVertex`'s 20-byte stride; the stride argument is ignored (`src/solid.cpp`). Not the mesh-material contract — [`docs/api-audit-2026-12.md`](docs/api-audit-2026-12.md).
 - `ge::sprite` / `svg` / `png` / `text` / `debug` factories — **Stable** / **Needs review** collectively.
 - `ge::hint` — gesture-hint timelines (`Player`, `makeClip`, tags) + `drawHand` SDF renderer (`<ge/hint.h>`, `<ge/hint_hand.h>`, 🎯T170). New in v0.87.0. **Fluid** (device-pose track for 🎯T170.1 will extend the clip payload).
 - `ge::spriteFromRgba` — public RGBA8 pixels→Sprite upload (game-thread-only; 🎯T176). New in v0.90.0. **Stable**.
@@ -129,7 +129,7 @@ All public API lives under `include/ge/*.h`.
 - `ge::ModelDef<Meta = nlohmann::json>` — `{meshes, meta}` with `to_json`/`from_json`. **Needs review** (template default leaks nlohmann::json into consumers).
 - `ge::ManifestDoc<Meta = nlohmann::json>` — `{version, mesh_file, textures, models}`. **Needs review** (same).
 - `ge::MeshVertex` — `{x, y, z, u, v}` 20-byte static-asserted binary layout. **Stable**. Data-breaking to change.
-- `ge::Model` — `Mesh + const Texture*` pairing with `isValid()`, `mesh()`, `texture()`, `name()`. **Needs review**. Non-owning `Texture*` lifetime contract is fragile.
+- `ge::Model` (`Model.h`) — includes removed `Mesh.h`, is not in `ge/SRC`, and does not compile. **Not a supported surface.** Removal is 🎯T182.6. There is no `Texture*` lifetime decision left to make. See [`docs/api-audit-2026-12.md`](docs/api-audit-2026-12.md).
 
 ### Animation
 
@@ -137,7 +137,7 @@ All public API lives under `include/ge/*.h`.
 - `DampedRotation` (top-level, not `ge::`) — quaternion orientation + angular velocity with exponential decay. `matrix()`, `rotate()`, `applyDrag()`, `update(dt)`, `isMoving()`. **Needs review** (should be in `ge::` namespace).
 - `DampedValue` (top-level) — scalar with inertial velocity + friction. **Needs review** (namespace).
 - `DeltaTimer` (top-level) — `tick()` returns dt in seconds. **Stable**.
-- `FrameLog<Entry>` (top-level) — double-buffered frame timing logger, 2 s analysis interval. **Needs review** (namespace + hardcoded interval).
+- `FrameLog<Entry>` (top-level) — unused double-buffered logger with a hard-coded 2 s thread. **Needs review**. No caller. Audit disposition is removal; frame timing stays on `onMetrics` / `appchannel::perfEmit`. Do not move it into `ge::`. See [`docs/api-audit-2026-12.md`](docs/api-audit-2026-12.md).
 
 ### Tweak system (`tweak::`)
 
@@ -173,10 +173,7 @@ All public API lives under `include/ge/*.h`.
 
 ### Player subsystem
 
-Both introduced in PR #11 (engine/render/bridge split).
-
-- `ge::PlayerRender` — SDL window + renderer for the brokered player. `Config { initialW, initialH, borderless, orientation }`, `enableAccelerometer()`, `getDeviceDimensions(...)`, `updateVideoTexture(...)`, `pumpEvents() → PumpResult`, `render() → RenderStats`, `window()`. **Fluid**.
-- `ge::PlayerWireBridge` — wire half of the player. `Config { host, port = 3030, serverName, connectTimeoutMs = 2000 }`, `DecodedFrame`, `PumpStats`, `connect(out SessionConfig)`, `sendDeviceInfo(...)`, `sendEvent(...)`, `pump()`, `pollFrame(out DecodedFrame)`, `lastPumpStats()`, `isOpen`, `close()`. **Fluid**.
+The stream player is spyder's. `ge::PlayerRender` and `ge::PlayerWireBridge` are not in `include/ge/` or `src/` at v0.92.0. They are not public types. Wire structs the player speaks are in `Protocol.h`.
 
 ### Utilities
 
@@ -192,7 +189,7 @@ Both introduced in PR #11 (engine/render/bridge split).
 - `.getp` on-disk format — `GeTilePackHeader` (24B), `GeTilePlaneDesc` (32B), `GeTileEntry` (16B), `GeTilePlaneEncoding { Astc4x4=0, R8=1, EacR11=2 (reserved), Rg8=3 }`, coarse→fine blob layout with the byte-prefix truncation property (`TilePackFormat.h`). **Stable**. Data-breaking to change.
 - `ge::CubeSphere` conventions — `CubeFace` (sokol slice order), `cubeFaceDir` / `cubeFaceUVForDir` / `tileRect` / `tileForFaceUV` / `tilePatchMesh` / `tileAncestorRemap` / `tilePayloadToTexUV` / `dirForLonLat` / `lonLatForDir`. The face basis is pinned by `CubeSphere_test.cpp`; changing it invalidates every cooked pack. **Stable** (basis) / **Needs review** (helper signatures).
 - `ge::TilePyramid` / `ge::TileView` / `ge::TilePyramidOptions` — open / pump / resolve, fully-resident coarse-first loading. **Fluid** while yw2 is the only consumer.
-- `ge::queryDeviceTier` / `ge::DeviceTierInfo` / `ge::TextureTier` / `ge::tierFor` (🎯T168.3). **Needs review**.
+- `ge::queryDeviceTier` / `ge::DeviceTierInfo` / `ge::TextureTier` / `ge::tierFor` (🎯T168.3). **Needs review**. RAM and ASTC/ETC2 flags are the reusable report. `levelCap()` and `kFullTierMinRamBytes` (5.5 GiB, drop the leaf of a cube-sphere pack) are yourworld2's policy and are not frozen — [`docs/api-audit-2026-12.md`](docs/api-audit-2026-12.md).
 - `ge::cookTilePack` (tools tree, not public include/) + `bin/ge-texpack` + JSON config schema. **Fluid**. Known limit: loads equirect sources whole as float (~4× source bytes RSS).
 - Vendored-sokol patch: Apple-silicon macOS Metal enables ETC2/EAC/ASTC (caps behind `MTLGPUFamilyApple7` + unconditional format mapping) — grep `ge patch` in `sokol_gfx.h`; re-apply on sokol upgrades.
 
@@ -498,11 +495,11 @@ contract:
 
 ### Public C++ API
 
-- [ ] **Move top-level types into `ge::`**: `DampedRotation`, `DampedValue`, `DeltaTimer`, `SdlContext`, `EventWatchHandle`, `FrameLog<Entry>`. Top-level pollution is inappropriate for a library.
+- [ ] **Move top-level types into `ge::`**: `DampedRotation`, `DampedValue`, `DeltaTimer`, `SdlContext`, `EventWatchHandle`. Top-level pollution is inappropriate for a library. `FrameLog` is not on this list — remove it (no caller; superseded by `onMetrics` / `perfEmit`). See [`docs/api-audit-2026-12.md`](docs/api-audit-2026-12.md).
 - [ ] **Replace raw bytes with named types**: `SessionHostConfig::sensors` and `orientation` should be `wire::SensorFlags` (bitflag enum) and `wire::Orientation` (enum class) rather than `uint8_t`.
 - [ ] **`Context::db()` return type**: decide whether to expose `sqlpipe::Database` directly or wrap in a ge-owned facade. Locking this in post-1.0 requires either a stable sqlpipe 1.0 or a non-trivial refactor.
 - [ ] **`ModelDef<Meta>` default**: the default `nlohmann::json` meta type leaks a heavy dependency. Consider requiring explicit `Meta` or providing a ge-native opaque-bag alternative.
-- [ ] **`Model` texture ownership**: the non-owning `const Texture*` lifetime contract is undocumented and fragile.
+- [ ] **`Model.h` does not compile** (`Mesh.h` is gone; 🎯T182.6). Remove the header and `src/Model.cpp`. Do not design a `Texture*` lifetime for a type the library does not build.
 - [ ] **Platform guards on Video{Encoder,Decoder}**: headers declare them unconditionally even though implementations are Apple-only. Either guard the headers or supply cross-platform stubs.
 - [ ] **Remove stale doc comments**: `SdlContext::nativeSurface()` still references WebGPU/Dawn.
 - [ ] **Add C++-level version macros**: `GE_VERSION_MAJOR/MINOR/PATCH` + `GE_VERSION_STRING` in a public header. Not present today; important for the 1.0 contract.
