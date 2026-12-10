@@ -30,6 +30,7 @@
 
 #include "iap_internal.h"
 #include "iap_entitlement_cache.h"
+#include "iap_entitlement_sync.h"
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -161,12 +162,11 @@ void saveKeychainEntitlements(const std::unordered_set<std::string>& entitled) {
 struct AppleStore : Store {
     mutable std::mutex                                  mu;
     std::unordered_map<std::string, Product>            catalogue;          // local id -> spec
-    EntitlementCache                                    cache;              // 🎯T126 (replaces the raw `entitled` set)
+    EntitlementSync                                     cache;              // 🎯T126/🎯T206: entitlement set + walk/restore ordering
     std::unordered_map<std::string, LocalisedProduct>   localised;          // local id -> price/title
     std::unordered_map<std::string, BuyCallback>        pendingBuys;        // local id -> cb
     std::unordered_map<std::string, std::string>        platformSkuByLocal; // T67
     std::unordered_map<std::string, std::string>        localBySkuPlatform; // T67
-    RestoreCallback                                     pendingRestore;
     id<GEStoreKit2Bridge> __strong                      bridge   = nil;
     NSObject<GEStoreKit2Listener>* __strong             listener = nil;
 
@@ -252,9 +252,12 @@ namespace ge::iap::detail {
 AppleStore::AppleStore() {
     // 🎯T65.5: prime the entitlement set from Keychain so owned() returns
     // the right answer on frame 0. 🎯T126: the async StoreKit walk
-    // (loadCurrentEntitlements below) then clear-then-populates the cache —
+    // (loadCurrentEntitlements) then clear-then-populates the cache —
     // additions land, and IDs StoreKit no longer credits (revoked, refunded,
     // Family-Sharing removed) are pruned and dropped from the Keychain save.
+    // 🎯T206: that walk does NOT start here. The reverse SKU map is empty until
+    // setCatalogue, so a walk now would credit nothing and replace the primed
+    // set with the empty set. setCatalogue starts it (see cache.onCatalogueMapped).
     cache.prime(loadKeychainEntitlements());
     if (!cache.set().empty()) {
         SPDLOG_INFO("AppleStore: primed {} entitlements from Keychain cache", cache.set().size());
@@ -285,8 +288,7 @@ AppleStore::AppleStore() {
     listener = l;
     bridge.listener = l;
     [bridge start];
-    cache.beginWalk();   // 🎯T126: reconcile (clear-then-populate) when the walk completes
-    [bridge loadCurrentEntitlements];
+    cache.onStoreReady();   // 🎯T206: returns false (no catalogue yet) — no walk from the constructor
 }
 
 AppleStore::~AppleStore() {
@@ -303,17 +305,23 @@ AppleStore::~AppleStore() {
 
 void AppleStore::setCatalogue(std::vector<Product> next) {
     NSMutableArray<NSString*>* skus = [NSMutableArray array];
+    bool startWalk = false;
     {
         std::lock_guard lock(mu);
+        bool gainedIds = false;
         for (const auto& p : next) {
             catalogue.try_emplace(p.id, p);
             std::string platformId = platformSkuFor(p);
-            platformSkuByLocal[p.id]       = platformId;
-            localBySkuPlatform[platformId] = p.id;
+            platformSkuByLocal[p.id] = platformId;
+            gainedIds |= localBySkuPlatform.insert_or_assign(platformId, p.id).second;
             [skus addObject:[NSString stringWithUTF8String:platformId.c_str()]];
         }
+        // 🎯T206: the reverse map now has ids a walk can resolve — reconcile
+        // the primed set against StoreKit's entitlements.
+        startWalk = cache.onCatalogueMapped(gainedIds);
     }
     [bridge fetchProducts:skus];
+    if (startWalk) [bridge loadCurrentEntitlements];
 }
 
 bool AppleStore::owned(const std::string& id) const {
@@ -348,7 +356,7 @@ void AppleStore::buy(const std::string& id, BuyCallback cb) {
 void AppleStore::restore(RestoreCallback cb) {
     {
         std::lock_guard lock(mu);
-        pendingRestore = std::move(cb);
+        cache.requestRestore(std::move(cb));
     }
     [bridge restore];
 }
@@ -406,15 +414,13 @@ void AppleStore::onTransactionUpdate(const std::string& sku, bool ok, const std:
 }
 
 void AppleStore::onCurrentEntitlement(const std::string& sku) {
-    // Initial walk (silent auto-restore): credit non-consumables to the
-    // cache. The reverse map may not yet contain this SKU if the
-    // catalogue hasn't been registered — that's fine, the entitlement
-    // just sits in StoreKit's records and we'll pick it up next launch
-    // once the consumer calls setCatalogue.
+    // Walk (silent auto-restore): credit non-consumables to the cache. A walk
+    // only starts after setCatalogue mapped ids (🎯T206), so an unmapped SKU
+    // here is a product the consumer's catalogue doesn't list — log and skip.
     std::lock_guard lock(mu);
     auto it = localBySkuPlatform.find(sku);
     if (it == localBySkuPlatform.end()) {
-        SPDLOG_INFO("StoreKit 2 currentEntitlements: unmapped {} — will pick up after setCatalogue", sku);
+        SPDLOG_INFO("StoreKit 2 currentEntitlements: {} is not in the catalogue — ignored", sku);
         return;
     }
     cache.creditFromWalk(it->second);   // 🎯T126: accumulate; swapped in at finish
@@ -424,30 +430,35 @@ void AppleStore::onCurrentEntitlementsFinished() {
     // 🎯T126: clear-then-populate — replace the cache with exactly what
     // StoreKit credited in this walk (pruning revoked / refunded IDs), then
     // persist that reconciled set so the prune survives into the next launch.
-    std::unordered_set<std::string> snapshot;
+    // 🎯T206: a finish with no walk in flight changes nothing (not applied,
+    // not persisted); restore callbacks waiting on this walk run after the
+    // cache is replaced and persisted.
+    EntitlementSync::WalkEnd end;
     {
         std::lock_guard lock(mu);
-        snapshot = cache.finishWalk();
+        end = cache.onWalkFinished();
     }
-    saveKeychainEntitlements(snapshot);
-    SPDLOG_INFO("AppleStore: currentEntitlements walk complete ({} entitled)", snapshot.size());
+    if (end.applied) {
+        saveKeychainEntitlements(end.persist);
+        SPDLOG_INFO("AppleStore: currentEntitlements walk complete ({} entitled)", end.persist.size());
+    }
+    for (auto& r : end.release) if (r.cb) r.cb(std::move(r.result));
 }
 
 void AppleStore::onRestoreFinished(bool ok, const std::string& error) {
     // 🎯T126: AppStore.sync() refreshed StoreKit's records but doesn't touch
     // our cache. Re-run the currentEntitlements walk so the cache reconciles
     // (clear-then-populate) — restore drops revoked entitlements exactly like a
-    // fresh launch. That re-walk's onCurrentEntitlementsFinished persists the
-    // result, so there is nothing to save here.
-    RestoreCallback cb;
+    // fresh launch. That walk's onCurrentEntitlementsFinished persists the
+    // result. 🎯T206: restore's callback waits for that walk (include/ge/iap.h:
+    // the cache is updated before cb runs); on sync failure it runs at once.
+    EntitlementSync::SyncStep step;
     {
         std::lock_guard lock(mu);
-        cb = std::move(pendingRestore);
-        pendingRestore = {};
-        if (ok) cache.beginWalk();
+        step = cache.onRestoreSync(ok, error);
     }
-    if (ok) [bridge loadCurrentEntitlements];
-    if (cb) cb({.ok = ok, .id = {}, .error = error});
+    if (step.startWalk) [bridge loadCurrentEntitlements];
+    for (auto& r : step.release) if (r.cb) r.cb(std::move(r.result));
 }
 
 std::unique_ptr<Store> makePlatformStore() {
