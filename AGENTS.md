@@ -842,7 +842,7 @@ ge ships [lunasvg](https://github.com/sammycage/lunasvg) (with its bundled pluto
 
 #### `ge::drawSolid` — solid-color mesh fill
 
-`<ge/solid.h>` draws an **indexed** triangle mesh with a flat unlit colour: MVP × `float3` position in the vertex stage, constant premultiplied colour in the fragment stage. No textures, lighting, or normals. Designed for silhouettes (e.g. carousel country shapes) and other untextured mesh fills. Vertices must be position-first with **20-byte stride** (`ge::MeshVertex`). Colour is straight-alpha `ge::Color` (premultiplied in the draw path). Cull mode selectable (`BACK` / `FRONT` / `NONE`).
+`<ge/solid.h>` draws an **indexed** triangle mesh with a flat unlit colour: MVP × `float3` position in the vertex stage, constant premultiplied colour in the fragment stage. No textures, lighting, or normals. The only caller is yourworld2's carousel silhouettes. The landed pipeline is fixed at a **20-byte stride** (`ge::MeshVertex`), uint16 indices, and three cull pipelines; `src/solid.cpp` ignores a different `vertex_stride` after a warning. That is not a general material-on-mesh surface — see [`docs/api-audit-2026-12.md`](docs/api-audit-2026-12.md). Colour is straight-alpha `ge::Color` (premultiplied in the draw path). Cull mode selectable (`BACK` / `FRONT` / `NONE`).
 
 #### Patterns
 
@@ -1094,7 +1094,7 @@ playfield, buggy-chassis wireframe, tilt HUD); run it with `DEBUG_OVERLAY=1`.
 
 - **`ManifestSchema`** (`ManifestSchema.h`) — JSON-serializable types: `MeshRef`, `ModelDef<Meta>`, `ManifestDoc<Meta>`. Templated on application-specific metadata.
 - **`ModelFormat`** (`ModelFormat.h`) — `ge::MeshVertex` struct (x, y, z, u, v).
-- **`Model`** (`Model.h`) — Associates mesh data with metadata.
+- **`Model`** (`Model.h`) — not a supported surface. The header includes removed `Mesh.h` and does not compile. Removal is 🎯T182.6. Asset metadata is `ManifestSchema.h` (`ModelDef`); the 20-byte vertex record is `ModelFormat.h`.
 
 ### Animation
 
