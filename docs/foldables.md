@@ -275,6 +275,35 @@ The stream wire carries neither orientation nor a hinge. Under stream,
 so `onLayoutChange` fires with `Size` (and `DeviceClass` when it crosses
 600 pt).
 
+**Mid-session resize (🎯T205.2).** The player resends `DeviceInfo` whenever
+its surface changes (fold, unfold, rotation, window resize). The session's
+server adopts the new size on the next frame on the same rung, in the same
+per-glass child process: the command-stream swapchain pass is at the new
+size and `onLayoutChange` fires with `Size`. Checked 2026-12-11 on the Pixel
+Tablet (Android player, command stream): display rotation changes moved the
+glass 1600×2560 → 1200×1600 → 1600×2560, giving layout passes #2 and #3 in
+one child with no reconnect.
+
+**A lock the glass does not honour (🎯T204.5).** One rule, from the game's
+side: a game that locks one aspect is drawn in that aspect.
+
+- Android glass (spyder's player): the player requests the game's
+  orientation; Android either turns the display or letterboxes the player
+  into that aspect (also with `wm set-ignore-orientation-request true` and
+  the `OVERRIDE_ANY_ORIENTATION_TO_USER` compat change). The game gets a
+  surface of its own aspect, and input maps 1:1. Checked on the Pixel Tablet:
+  portrait-locked tiltbuggy got 1600×2560 or a letterboxed 1200×1600,
+  landscape tiltbuggy on the portrait-held tablet a letterboxed 1600×1200;
+  taps reached the server in each.
+- A glass that hands over a surface against the lock anyway (an Android
+  user's per-app full-screen override, the iPhone Duo's inner screen): a
+  command-stream server applies the rotated presentation (🎯T231) under
+  `LargeScreenOrientation::Rotate`, so the frame keeps the game's aspect and
+  is turned onto the glass, bottom on the right edge (the glass sends no
+  gravity). The H.264 rung lays out to the glass's aspect instead. No lab
+  glass produces this case on demand; the path is the direct host's
+  rotation code applied to the recorded frame.
+
 ## Checks
 
 | Check | What it proves |
