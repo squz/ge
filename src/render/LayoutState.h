@@ -14,6 +14,9 @@
 #include <SDL3/SDL_video.h>
 
 #include <algorithm>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace ge::detail {
 
@@ -110,6 +113,33 @@ inline const char* orientationHint(uint8_t wireOrientation) {
     case wire::kOrientationAnyLandscape:     return "LandscapeLeft LandscapeRight";
     default:                                 return nullptr;
     }
+}
+
+// 🎯T120 SDL_HINT_ORIENTATIONS value for an Info.plist
+// UISupportedInterfaceOrientations list (UIInterfaceOrientation* names), for
+// a direct iOS host with no lock. Without a hint, SDL's UIKit layer infers
+// the orientations from the window's width and height (ge's iOS window is not
+// SDL_WINDOW_RESIZABLE), so a 1024x768 config locks landscape whatever the
+// plist allows. Names SDL has no hint for are skipped; an empty result means
+// the plist gave nothing usable and SDL should keep its own answer.
+inline std::string orientationHintFromPlist(const std::vector<std::string>& names) {
+    constexpr std::string_view kPrefix = "UIInterfaceOrientation";
+    // Canonical order, so the hint does not depend on the plist's order.
+    constexpr std::string_view kKnown[] = {"Portrait", "PortraitUpsideDown",
+                                           "LandscapeLeft", "LandscapeRight"};
+    std::string hint;
+    for (std::string_view want : kKnown) {
+        const bool listed = std::any_of(names.begin(), names.end(), [&](const std::string& n) {
+            std::string_view v = n;
+            return v.size() == kPrefix.size() + want.size() &&
+                   v.substr(0, kPrefix.size()) == kPrefix &&
+                   v.substr(kPrefix.size()) == want;
+        });
+        if (!listed) continue;
+        if (!hint.empty()) hint += ' ';
+        hint += want;
+    }
+    return hint;
 }
 
 } // namespace ge::detail

@@ -193,3 +193,26 @@ TEST_CASE("orientationHint maps every wire lock to SDL's hint") {
                       "LandscapeLeft LandscapeRight") == 0);
     CHECK(ge::detail::orientationHint(0) == nullptr);
 }
+
+TEST_CASE("orientationHintFromPlist turns UISupportedInterfaceOrientations into SDL's hint") {  // 🎯T120
+    using ge::detail::orientationHintFromPlist;
+    // The template's landscape-only list.
+    CHECK(orientationHintFromPlist({"UIInterfaceOrientationLandscapeLeft",
+                                    "UIInterfaceOrientationLandscapeRight"}) ==
+          "LandscapeLeft LandscapeRight");
+    // esfera2's list, in its plist order: the hint comes out in canonical order.
+    CHECK(orientationHintFromPlist({"UIInterfaceOrientationPortrait",
+                                    "UIInterfaceOrientationLandscapeLeft",
+                                    "UIInterfaceOrientationLandscapeRight"}) ==
+          "Portrait LandscapeLeft LandscapeRight");
+    CHECK(orientationHintFromPlist({"UIInterfaceOrientationLandscapeRight",
+                                    "UIInterfaceOrientationPortraitUpsideDown",
+                                    "UIInterfaceOrientationPortrait",
+                                    "UIInterfaceOrientationLandscapeLeft"}) ==
+          "Portrait PortraitUpsideDown LandscapeLeft LandscapeRight");
+    CHECK(orientationHintFromPlist({"UIInterfaceOrientationPortrait"}) == "Portrait");
+    // Nothing usable: no hint, SDL keeps its own answer.
+    CHECK(orientationHintFromPlist({}).empty());
+    CHECK(orientationHintFromPlist({"UIInterfaceOrientationPortraitish", "Portrait",
+                                    "UIInterfaceOrientation"}).empty());
+}

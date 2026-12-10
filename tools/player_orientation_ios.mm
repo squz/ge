@@ -28,11 +28,15 @@
 // a landscape glass, not a transient portrait one.
 
 #include "player_orientation.h"
+#include "../src/render/LayoutState.h"
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #include <SDL3/SDL_video.h>
 #include <spdlog/spdlog.h>
+
+#include <string>
+#include <vector>
 
 // Sentinel matching ge::wire::kOrientationAnyLandscape (Protocol.h).
 static constexpr uint8_t kLockAnyLandscape = 0xFE;
@@ -181,6 +185,27 @@ int playerGetInterfaceOrientation() {
         }
     }
     return SDL_ORIENTATION_UNKNOWN;
+}
+
+const char* playerPlistOrientationHint(void) {
+    // The plist does not change while the app runs: read it once.
+    static const std::string hint = [] {
+        NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+        const bool pad = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
+        // CFBundle usually folds the device-suffixed key into the base one;
+        // look for it explicitly too, in case it has not.
+        id list = info[pad ? @"UISupportedInterfaceOrientations~ipad"
+                           : @"UISupportedInterfaceOrientations~iphone"];
+        if (![list isKindOfClass:[NSArray class]]) list = info[@"UISupportedInterfaceOrientations"];
+        std::vector<std::string> names;
+        if ([list isKindOfClass:[NSArray class]]) {
+            for (id n in (NSArray *)list) {
+                if ([n isKindOfClass:[NSString class]]) names.emplace_back([(NSString *)n UTF8String]);
+            }
+        }
+        return ge::detail::orientationHintFromPlist(names);
+    }();
+    return hint.empty() ? nullptr : hint.c_str();
 }
 
 static const char* geLockName(uint8_t lock) {

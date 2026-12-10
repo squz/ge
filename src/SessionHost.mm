@@ -348,6 +348,14 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
         if (const char* hint = detail::orientationHint(config.orientation))
             SDL_SetHint(SDL_HINT_ORIENTATIONS, hint);
         playerForceOrientation(config.orientation);
+    } else if (!SDL_GetHint(SDL_HINT_ORIENTATIONS)) {
+        // 🎯T120 No lock: follow the Info.plist. Without a hint SDL infers
+        // the orientations from config.width/height (a 1024x768 window locks
+        // landscape). An app that set the hint itself keeps it.
+        if (const char* hint = playerPlistOrientationHint()) {
+            SDL_SetHint(SDL_HINT_ORIENTATIONS, hint);
+            SPDLOG_INFO("orientation: no lock; following Info.plist ({})", hint);
+        }
     }
 
     DirectRenderHost host(config, server && server->nullBackend);

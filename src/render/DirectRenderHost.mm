@@ -413,7 +413,10 @@ static bool applyOrientationRequest(uint8_t wireOrientation) {
     (void)wireOrientation;
     return false;  // the glass owns orientation; its lock is the session's
 #else
-    const char* hint = detail::orientationHint(wireOrientation);
+    // 🎯T120 Releasing the lock (0) hands orientation back to the Info.plist
+    // on iOS; elsewhere (and with no plist list) an empty hint.
+    const char* hint = wireOrientation != 0 ? detail::orientationHint(wireOrientation)
+                                            : playerPlistOrientationHint();
     SDL_SetHint(SDL_HINT_ORIENTATIONS, hint ? hint : "");
 #if defined(__APPLE__) && TARGET_OS_IPHONE
     if (wireOrientation == 0) playerReleaseOrientation();
