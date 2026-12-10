@@ -166,3 +166,17 @@ TEST_CASE("PlayerCapabilities unknown backend or unsupported shader format falls
     CHECK(ge::selectTransportFromCaps(true, caps, false) ==
           wire::kTransportCommandStream);
 }
+
+TEST_CASE("baselineStreamFeatures clears only the blob-saving bits (🎯T204.9 A/B knob)") {
+    const uint32_t all = wire::kStreamFeatCompressedBlobs | wire::kStreamFeatBlobInventory |
+                         wire::kStreamFeatBlobResend | wire::kStreamFeatAudio |
+                         wire::kStreamFeatPerfReport;
+    const uint32_t base = ge::baselineStreamFeatures(all);
+    CHECK((base & wire::kStreamFeatCompressedBlobs) == 0);
+    CHECK((base & wire::kStreamFeatBlobInventory) == 0);
+    // Miss recovery and unrelated features survive.
+    CHECK((base & wire::kStreamFeatBlobResend) != 0);
+    CHECK((base & wire::kStreamFeatAudio) != 0);
+    CHECK((base & wire::kStreamFeatPerfReport) != 0);
+    CHECK(ge::baselineStreamFeatures(0) == 0);
+}

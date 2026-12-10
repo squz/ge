@@ -73,6 +73,16 @@ std::string jsonStr(const std::string& json, const std::string& key) {
     return json.substr(p + 1, e - (p + 1));
 }
 
+// 🎯T204.9 A/B knob (see ge::kBlobSavingStreamFeatures): serve the pre-v11
+// blob wire — raw bodies, no durable-cache handshake — to any glass.
+bool cmdstreamBaseline() {
+    static const bool on = [] {
+        const char* v = std::getenv("GE_CMDSTREAM_BASELINE");
+        return v && v[0] == '1';
+    }();
+    return on;
+}
+
 // Lightweight write buffer for building wire messages (from ServerWireBridge).
 struct WireWriter {
     std::vector<uint8_t> buf;
@@ -214,6 +224,10 @@ struct ServerSession::Impl {
     std::chrono::steady_clock::time_point bwWindowStart{};
     size_t bwWindowBytes = 0;
     size_t bwWindowFrames = 0;
+    // 🎯T204.9 measurement: SP2S bytes since the last cold frame (inclusive),
+    // so "bytes in the first N seconds" reads straight off one log line.
+    std::chrono::steady_clock::time_point coldAt{};
+    size_t bytesSinceCold = 0;
     // Legacy Present path (not used for 60 fps goal).
     // 🎯T220 production stats + SP2Z/SP2z (StreamPerfHooks below).
     StreamPerf perf;
@@ -709,6 +723,11 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
             playerCaps = {};
             iapCapable.store(false);
         } else {
+            if (cmdstreamBaseline()) {
+                parsed.streamFeatures = baselineStreamFeatures(parsed.streamFeatures);
+                SPDLOG_INFO("ServerSession: GE_CMDSTREAM_BASELINE=1 — raw blob bodies, "
+                            "no SP2H inventory");
+            }
             playerCaps = parsed;
             hasPlayerCaps = true;
             textResend.store(true);  // 🎯T219.3: (re)tell this glass the text-input state
@@ -733,6 +752,7 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
     } else if (magic == wire::kBlobInventoryMagic) {
         // 🎯T204.9 SP2H: hashes the glass's durable cache holds.
         if (!seats.acceptDeviceInfo(from)) return;  // primary seat only
+        if (cmdstreamBaseline()) return;  // the baseline wire has no inventory
         const auto* payload = reinterpret_cast<const uint8_t*>(
             data.data() + sizeof(wire::MessageHeader));
         const size_t avail = data.size() - sizeof(wire::MessageHeader);
@@ -1551,18 +1571,23 @@ void ServerSession::onFrameEnd() {
         i_->bwWindowStart = now;
         i_->bwWindowBytes = 0;
         i_->bwWindowFrames = 0;
+        i_->coldAt = now;
+        i_->bytesSinceCold = totalBytes;
     } else {
+        i_->bytesSinceCold += totalBytes;
         i_->bwWindowBytes += totalBytes;
         ++i_->bwWindowFrames;
         const double dt = std::chrono::duration<double>(now - i_->bwWindowStart).count();
         if (dt >= 2.0) {
             const double bps = dt > 0.0 ? double(i_->bwWindowBytes) / dt : 0.0;
             SPDLOG_INFO("ServerSession: SP2S steady seq={} frames={} rate={:.1f}KB/s "
-                        "avg={}B/frame ops={} passes={} draws={} unsupported={}",
+                        "avg={}B/frame ops={} passes={} draws={} unsupported={} "
+                        "since_cold={}B/{:.1f}s",
                         i_->lastFrameSeq, i_->bwWindowFrames, bps / 1024.0,
                         i_->bwWindowFrames ? (i_->bwWindowBytes / i_->bwWindowFrames) : 0,
                         res.stats.opCount, res.passCount, res.drawCalls,
-                        cmdstream::sokol::totalUnsupportedCalls());
+                        cmdstream::sokol::totalUnsupportedCalls(), i_->bytesSinceCold,
+                        std::chrono::duration<double>(now - i_->coldAt).count());
             i_->bwWindowStart = now;
             i_->bwWindowBytes = 0;
             i_->bwWindowFrames = 0;
