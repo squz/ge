@@ -1054,6 +1054,21 @@ void installFromEnv(const std::string& appName, const std::string& appVersion) {
     if (port <= 0) return;
     // 🎯T109 Advertise hit_targets in hello even before any Button publishes.
     ensureHitTargetsSliceRegistered();
+    // 🎯T232 sensor_frame: the device's last accelerometer reading and what
+    // the app was told (ge::detail::SensorFrameSample). Process default, so
+    // every session inherits it; the getter reads the session it serves.
+    registerStateSlice("sensor_frame", [] {
+        const auto f = ge::detail::sensorFrame(g_currentRpcSession ? g_currentRpcSession : 0u);
+        const auto g = f.samples ? f : ge::detail::sensorFrame();
+        return nlohmann::json{
+            {"samples", g.samples},
+            {"displayRotation", g.displayRotation},
+            {"orientation", g.orientation},
+            {"presentRotation", g.presentRotation},
+            {"device", {g.device[0], g.device[1], g.device[2]}},
+            {"screen", {g.screen[0], g.screen[1], g.screen[2]}},
+        };
+    });
     registerBuiltins();
     Channel::instance().start(host, port, appName, appVersion);
     SPDLOG_INFO("appchannel: dialing spyder app-channel {}:{} (app={})", host, port, appName);

@@ -456,6 +456,29 @@ TEST_CASE("🎯T175.7: sensor authority is per-session") {
     CHECK(ge::detail::accelStreamMode(a.sessionId()) == SensorStreamMode::Passthrough);
 }
 
+TEST_CASE("🎯T232: sensor_frame records are per-session; an unrecorded session reads empty") {
+    ge::Context a(64, 64, ge::DeviceClass::Desktop, ":memory:", "");
+    ge::Context b(64, 64, ge::DeviceClass::Desktop, ":memory:", "");
+
+    ge::detail::SensorFrameSample s;
+    s.samples = 7;
+    s.displayRotation = 1;
+    s.orientation = 2;
+    s.presentRotation = 0;
+    s.device[0] = 0.f; s.device[1] = 9.8f; s.device[2] = 0.f;
+    s.screen[0] = 9.8f; s.screen[1] = 0.f; s.screen[2] = 0.f;
+    ge::detail::recordSensorFrame(a.sessionId(), s);
+
+    const auto ra = ge::detail::sensorFrame(a.sessionId());
+    CHECK(ra.samples == 7);
+    CHECK(ra.displayRotation == 1);
+    CHECK(ra.device[1] == 9.8f);
+    CHECK(ra.screen[0] == 9.8f);
+    const auto rb = ge::detail::sensorFrame(b.sessionId());
+    CHECK(rb.samples == 0);
+    CHECK(rb.displayRotation == -1);
+}
+
 TEST_CASE("🎯T175.8: wire-fed viewer bit is per-session, ORed with the process bit") {
     ge::Context a(64, 64, ge::DeviceClass::Desktop, ":memory:", "");
     ge::Context b(64, 64, ge::DeviceClass::Desktop, ":memory:", "");

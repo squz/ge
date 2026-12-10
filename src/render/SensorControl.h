@@ -48,4 +48,24 @@ bool accelLatch(std::uint32_t sessionId, float& x, float& y, float& z);
 // (passthrough, clear latch). For tests / detach.
 void resetSensorControl();
 
+// 🎯T232 The last real accelerometer sample a direct host framed: what the
+// device reported (its sensor frame, Android: relative to the display's
+// natural orientation), the display rotation and orientation ge framed it
+// by, and the screen-framed result the app received. The app channel's
+// engine slice "sensor_frame" publishes it, so a check (or a person with a
+// foldable) can compare the device's reading with what the app was told on
+// each screen. Written and read on the game thread.
+struct SensorFrameSample {
+    std::uint64_t samples = 0;     // real accelerometer samples framed so far
+    int displayRotation = -1;      // Android Display.getRotation() 0..3; -1 elsewhere/unknown
+    int orientation = 0;           // SDL_DisplayOrientation the sample was framed by
+    float device[3] = {0, 0, 0};   // as the sensor reported it
+    float screen[3] = {0, 0, 0};   // after framing to the screen (the surface)
+    int presentRotation = 0;       // 🎯T231 PresentRotation: non-zero means the app
+                                   // got `screen` turned once more, into its frame
+};
+void recordSensorFrame(std::uint32_t sessionId, const SensorFrameSample& s);
+SensorFrameSample sensorFrame(std::uint32_t sessionId);
+SensorFrameSample sensorFrame();  // the sole live session (else store 0)
+
 } // namespace ge::detail

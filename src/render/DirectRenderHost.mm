@@ -1532,8 +1532,23 @@ void DirectRenderHost::pumpEvents() {
             // events are not SENSOR_UPDATE. Server mode: player already
             // screen-framed wire samples — do not re-rotate with host display.
             if (!(i_->serverActive && i_->serverActive->load())) {
-                ge::rotateAccelToScreen(sensorOrientation(i_->sokolCtx->window(), i_->androidRotation),
-                                        e.sensor.data);
+                const SDL_DisplayOrientation o =
+                    sensorOrientation(i_->sokolCtx->window(), i_->androidRotation);
+                ge::detail::SensorFrameSample rec;
+                if (!synthetic) {
+                    std::memcpy(rec.device, e.sensor.data, sizeof rec.device);
+                }
+                ge::rotateAccelToScreen(o, e.sensor.data);
+                if (!synthetic) {
+                    // 🎯T232 what the device said vs what the app was told.
+                    const std::uint32_t sid = i_->ctx->sessionId();
+                    rec.samples = ge::detail::sensorFrame(sid).samples + 1;
+                    rec.displayRotation = i_->androidRotation;
+                    rec.orientation = int(o);
+                    rec.presentRotation = int(i_->presentRot);
+                    std::memcpy(rec.screen, e.sensor.data, sizeof rec.screen);
+                    ge::detail::recordSensorFrame(sid, rec);
+                }
             }
         }
         // 🎯T63 High-refresh-rate during press.
