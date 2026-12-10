@@ -978,7 +978,17 @@ struct SessionHostConfig {
     //     non-deterministic. iPad Split View / Slide Over still needs
     //     `UIRequiresFullScreen` in Info.plist (launch-time only).
     //   * Desktop — no-op.
+    // On iOS the status bar is hidden without it too (showStatusBar, 🎯T162).
     bool immersive = false;
+
+    // 🎯T162 Show the iOS status bar (clock, battery) in a direct build. Off
+    // by default: a game owns the whole screen, as on the stream glass, with
+    // no Info.plist key or code. Set true to keep the bar (the opt-out).
+    // `immersive` hides it regardless. An app whose Info.plist sets
+    // UIViewControllerBasedStatusBarAppearance = NO has taken the bar out of
+    // ge's hands; this flag then does nothing. Android and desktop: no effect
+    // (Android's bars follow `immersive`).
+    bool showStatusBar = false;
 
     // 🎯T111 RunConfig::onMetrics delivery cadence. The callback fires when
     // smoothed fps changes from the last reported value by at least this
