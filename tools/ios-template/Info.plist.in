@@ -54,9 +54,14 @@
     </array>
     <key>UIApplicationSupportsIndirectInputEvents</key>
     <true/>
-    <!-- Apps that pass `SessionHostConfig.immersive = true` and want
-         it to take effect on iPad (no Split View / Slide Over) must
-         also add `UIRequiresFullScreen` to their own Info.plist —
-         iOS reads it at launch and there is no runtime override. -->
+    <!-- 🎯T228 A game runs full screen on iPad. App Store Connect rejects
+         an iPad-capable bundle that lists fewer than all four orientations
+         unless it opts out of multitasking with this key ("you need to
+         include all of the ... orientations to support iPad multitasking").
+         It also lets SessionHostConfig.immersive take effect on iPad (no
+         Split View / Slide Over); iOS reads it at launch only. A game that
+         wants iPad multitasking removes it and lists all four orientations. -->
+    <key>UIRequiresFullScreen</key>
+    <true/>
 </dict>
 </plist>

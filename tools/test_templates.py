@@ -51,6 +51,14 @@ class IosTemplate(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((Path(tmp.name) / 'Gemfile').read_text(), '# mine\n')
 
+    def test_ipad_orientations_pass_app_store_connect(self):
+        # ASC: an iPad bundle lists all four orientations or requires full screen.
+        orients = set(self.plist.get('UISupportedInterfaceOrientations~ipad',
+                                     self.plist['UISupportedInterfaceOrientations']))
+        all_four = {'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown',
+                    'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'}
+        self.assertTrue(self.plist.get('UIRequiresFullScreen') is True or orients == all_four)
+
     def test_versions_come_from_project_rb(self):
         self.assertEqual(self.plist['CFBundleShortVersionString'], '$(MARKETING_VERSION)')
         self.assertEqual(self.plist['CFBundleVersion'], '$(CURRENT_PROJECT_VERSION)')
