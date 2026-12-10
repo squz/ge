@@ -654,6 +654,61 @@ Measured 2026-12-03 over `GE_CMDSTREAM_STRICT=1` against `spyder/bin/player` (Me
 | **esfera2** | 411.7 KB (1 chunk, 29 blobs) | 69.9 KB/frame (~4.09 MB/s) | 1 / 66 | 0 | 0.0000 diff (1640×2360) | Portrait/any (`orientation=0`), `sensors=0x0`, per-frame `sg_update_buffer` for sphere geometry & UI. Quirk: `esfera2/Makefile` uses `server:` for its Go matchmaking backend, hardcodes `-DGE_DIRECT_ONLY` in `CXXFLAGS`, and defines `APP_SRC`/`APP` after `-include ge/Module.mk` (tracked in `esfera2` repo; `ge/Module.mk` also provides `make ge/server`). |
 | **yourworld2** | 257.5 MB (113 chunks, 109 blobs) | 29.2 KB/frame (~1.71 MB/s) post-pyramid load (18.5 MB/frame during initial tile stream) | 1 / 97–343 | 0 | 0.0000 diff (1640×2360) | Portrait (`orientation=3`), `sensors=0x0`, requires untracked `data/` assets (`world.getp`, `meshes.bin`, `textures/cubemap/`). `DeviceTier` honors player texture/RAM caps in cmdstream mode so phones use `Capped` tier and non-ASTC devices use `Legacy` tier. Builds directly via `make server` with zero changes to `yourworld2`. |
 
+## Device matrix — `make stream-matrix` (🎯T204.8)
+
+One command runs every game × device cell on real lab devices and writes a
+dated table to `build/stream-matrix/<stamp>/table.md` (plus `table.json`, one
+`<game>.<cell>.json` per cell, and each cell's server log and `PlayerFPS`
+capture).
+
+```bash
+make stream-matrix                                    # 4 games × 7 cells
+make stream-matrix GAMES=tiltbuggy CELLS="iphone android-phone"
+```
+
+`make stream-matrix` starts one detached cv workflow (`tools/stream-matrix.cv`,
+driver `tools/stream-matrix.py`) and waits for it; an agent with a tool-call
+time limit can run the same `cv -d -wait … -f tools/stream-matrix.cv
+out=<dir> stream-matrix` itself and `cv -wait` the id. The servers build first
+(`make ge/server` in each game, admitted on free capacity), then **each cell is
+its own recipe in the machine-wide `lab` pool**, so cells never overlap with
+each other or with other lab users.
+
+A cell, under a spyder reservation it takes and always releases:
+
+| Step | Check |
+|---|---|
+| Start `bin/<app>-server` with `GE_SERVER=<relay>` and a unique `GE_SERVER_NAME`; wait for it in `/stream/servers` | registered |
+| `spyder launch-player <device> --server <name>` — spyder forwards its loopback relay to the device (`adb reverse`, iOS usbmux; spyder 🎯T257, released in v0.116.0) | player launched |
+| Server log | `transport=cmdstream`, and no `falling back from cmdstream to H.264` |
+| After warm-up, the player's own `PlayerFPS` lines for 30 s (`spyder log --follow`) | mean presented ≥ 55 fps, and `cmdstream=1` every second |
+| Tap the middle of the screen (Android `spyder input-tap`; iOS `mobilecli io tap`) | server logs `glass press #N reached server` |
+| Parity oracle (🎯T204.7) | **blocked on devices** — see below |
+| Teardown | `spyder terminate-app` (drops the relay forward), SIGINT/SIGKILL the server's process group, `spyder release` |
+
+Cells: `iphone` (Minicades Test iPhone), `ipad` (Jevons), `android-phone` (S24),
+`android-tablet` (Pixel Tablet), `fold-emu-folded` / `fold-emu-unfolded` (AVD
+`spyder_fold`, booted through `spyder emu boot` if not running, posture set by
+`adb emu fold|unfold` before the player launches), and `fold-real`. Override a
+device with `STREAM_MATRIX_DEVICE_<CELL>` and a game checkout with
+`STREAM_MATRIX_DIR_<GAME>`. The real Pixel 11 Pro Fold is the owner's personal
+phone: its cell is skipped, with the reason in the table, unless
+`STREAM_MATRIX_REAL_FOLD=1` is set **and** spyder lists the device.
+
+**Parity on devices is blocked.** spyder's player writes its frame for the
+oracle only when `SPYDER_PARITY_OUT_DIR` and `SPYDER_PARITY_SEQ` are in its
+environment, and uses the directory verbatim. `launch_player` injects only the
+stream address and server name, and a phone has no host path to name. Until the
+player accepts the parity request as a launch extra / Documents file and writes
+into its own container (and the matrix pulls it), every device cell reports
+parity as `blocked` and therefore cannot pass. The desktop oracle
+(`tools/parity-oracle.py`) is unchanged.
+
+**Fold emulator integration point.** The cells boot the existing `spyder_fold`
+AVD (`STREAM_MATRIX_FOLD_AVD`). When `tools/spyder-pool.yaml` gains the
+foldable template (🎯T204.6), point `STREAM_MATRIX_FOLD_AVD` at it (or change
+`ensure_fold_emulator` to resolve the pool template by selector).
+
 
 ```
 
