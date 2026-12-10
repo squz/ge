@@ -3,7 +3,9 @@
 # Generate an Android direct-mode project for a ge app.
 #
 # Usage:
-#   ge/tools/init-android.sh <package> <app-name>
+#   [GE_IAP=1] ge/tools/init-android.sh <package> <app-name>
+#
+# GE_IAP=1 opts the game into ge::iap (ge.IapBridge + Play Billing 8).
 #
 # Example:
 #   ge/tools/init-android.sh com.squz.mygame "My Game"
@@ -66,6 +68,17 @@ cp "$TEMPLATE_DIR/build.gradle"       "$OUT_DIR/"
 cp "$TEMPLATE_DIR/settings.gradle"    "$OUT_DIR/" 2>/dev/null || true
 cp "$TEMPLATE_DIR/gradle.properties"  "$OUT_DIR/"
 cp "$TEMPLATE_DIR/.gitignore"         "$OUT_DIR/" 2>/dev/null || true
+
+# ge::iap opt-in (🎯T225): the template leaves ge.IapBridge and Play Billing
+# out unless gradle.properties says geIap=true.
+if [ "${GE_IAP:-0}" = "1" ]; then
+    printf '\n# ge::iap: include ge.IapBridge and Play Billing 8.\ngeIap=true\n' >> "$OUT_DIR/gradle.properties"
+else
+    printf '\n# ge::iap: set geIap=true to include ge.IapBridge and Play Billing 8.\ngeIap=false\n' >> "$OUT_DIR/gradle.properties"
+fi
+
+# Play versionCode must rise with every upload; bump it here (🎯T225).
+printf 'versionCode=1\nversionName=1.0\n' > "$OUT_DIR/version.properties"
 
 # Templated file generation.
 subst() {

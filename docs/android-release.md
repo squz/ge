@@ -54,6 +54,23 @@ merges decrease that count.
 Games may ship `make android-bump-version` (or equivalent) that
 increments the committed counter and commits nothing.
 
+## What `make ge/android-init` generates (🎯T225)
+
+A fresh project builds a bundle Play accepts with no Gradle edits:
+
+- `app/build.gradle`'s release build type signs with `signingConfigs.release`,
+  read from `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` (the variables
+  `make ge/android-bundle` sets). With no key, `assembleRelease` writes an
+  unsigned APK and `bundleRelease` stops with an error naming them.
+- `android/version.properties` holds `versionCode` / `versionName`.
+- ge::iap is opt-in. `ge.IapBridge` and Play Billing 8 are compiled in only
+  with `geIap=true` in `android/gradle.properties`
+  (`make ge/android-init IAP=1` writes it). A game without purchases ships no
+  Billing SDK, so Play's minimum-Billing-version check never applies to it.
+
+Projects generated before this need the same three changes by hand.
+
 ## Secrets policy
 
 | Item | Location | In git? |

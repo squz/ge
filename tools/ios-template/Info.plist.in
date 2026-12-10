@@ -9,12 +9,21 @@
     <string>__APP_NAME__</string>
     <key>CFBundleIdentifier</key>
     <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <!-- Versions come from ios/project.rb (marketing_version /
+         build_number → MARKETING_VERSION / CURRENT_PROJECT_VERSION), so a
+         bump there reaches the bundle. Literals here silently pinned every
+         export at 1.0 (1). -->
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>$(MARKETING_VERSION)</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
+    <!-- 🎯T228: App Store Connect rejects an export without it ("Invalid
+         Bundle OS Type code … must be one of [APPL]"). build_project.rb
+         uses this plist as-is (INFOPLIST_FILE), so Xcode adds nothing. -->
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
     <!-- App-icon set produced by `make ge/app-icons`. The xcassets is
          bundled by tools/ios-template/CMakeLists.txt.in; consumers
          author icons/icon.svg in their project root. -->

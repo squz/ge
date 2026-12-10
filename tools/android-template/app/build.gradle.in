@@ -2,6 +2,54 @@ plugins {
     id 'com.android.application'
 }
 
+// ── Version ─────────────────────────────────────────────────────────────
+// Play needs a versionCode that rises with every upload. Keep it in
+// android/version.properties (versionCode=, versionName=); VERSION_CODE /
+// VERSION_NAME in the environment override it (CI injection).
+def versionProps = new Properties()
+def versionPropsFile = rootProject.file('version.properties')
+if (versionPropsFile.exists()) {
+    versionPropsFile.withInputStream { versionProps.load(it) }
+}
+def resolvedVersionCode = (System.getenv('VERSION_CODE')
+        ?: versionProps.getProperty('versionCode', '1')).toInteger()
+def resolvedVersionName = System.getenv('VERSION_NAME')
+        ?: versionProps.getProperty('versionName', '1.0')
+
+// ── Release signing (🎯T225) ────────────────────────────────────────────
+// `make ge/android-bundle` materialises the Play upload key from the macOS
+// keychain into a temp PKCS12 and sets these for Gradle (CI sets them on the
+// runner). See ge docs/android-release.md.
+//   ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD (alias STORE_PASSWORD),
+//   ANDROID_KEY_ALIAS (alias KEY_ALIAS), ANDROID_KEY_PASSWORD (alias KEY_PASSWORD)
+// Release builds never fall back to the debug key. Without these,
+// assembleRelease writes an unsigned APK and bundleRelease refuses to run.
+def envOr = { String name, String alt ->
+    def v = System.getenv(name)
+    if ((v == null || v.trim().isEmpty()) && alt != null) v = System.getenv(alt)
+    return (v != null && !v.trim().isEmpty()) ? v.trim() : null
+}
+def uploadKeyPath = envOr('ANDROID_KEYSTORE_PATH', null)
+def uploadKeyFile = uploadKeyPath != null ? new File(uploadKeyPath) : null
+def uploadStorePassword = envOr('ANDROID_KEYSTORE_PASSWORD', 'STORE_PASSWORD')
+def uploadKeyAlias = envOr('ANDROID_KEY_ALIAS', 'KEY_ALIAS')
+def uploadKeyPassword = envOr('ANDROID_KEY_PASSWORD', 'KEY_PASSWORD')
+def hasUploadKey = uploadKeyFile != null && uploadKeyFile.isFile() &&
+        uploadStorePassword != null && uploadKeyAlias != null && uploadKeyPassword != null
+if (!hasUploadKey && gradle.startParameter.taskNames.any { it.toLowerCase().contains('bundlerelease') }) {
+    throw new GradleException(
+        "bundleRelease needs the Play upload key: run `make ge/android-bundle` " +
+        "(keychain) or set ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, " +
+        "ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. See ge docs/android-release.md.")
+}
+
+// ── In-app purchases (🎯T225) ───────────────────────────────────────────
+// ge::iap on Android needs ge.IapBridge and Play Billing. Both are left out
+// unless the game opts in with `geIap=true` in android/gradle.properties
+// (`make ge/android-init IAP=1` writes it), so a game without purchases
+// ships no Billing SDK for Play to police.
+def geIap = (findProperty('geIap') ?: 'false').toString().toBoolean()
+
 android {
     namespace = "__PACKAGE__"
     compileSdk = 36
@@ -10,8 +58,8 @@ android {
         applicationId = "__PACKAGE__"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         ndk {
             abiFilters += ['arm64-v8a']
@@ -24,13 +72,26 @@ android {
         }
     }
 
+    signingConfigs {
+        release {
+            if (hasUploadKey) {
+                storeFile = uploadKeyFile
+                storePassword = uploadStorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled = false
-            // Sign with the debug key so the release APK can be installed on
-            // the emulator during local development and CI cell runs. Replace
-            // with a production keystore before publishing to the Play Store.
-            signingConfig = signingConfigs.debug
+            // The Play upload key only — never the debug key. Local
+            // installs of a release build (matrix cells) sign the unsigned
+            // APK with the debug key outside Gradle.
+            if (hasUploadKey) {
+                signingConfig = signingConfigs.release
+            }
         }
     }
 
@@ -55,6 +116,9 @@ android {
                 "${rootDir}/__GE_REL__/android-shared/src/window/java",
                 "${rootDir}/__GE_REL__/vendor/github.com/libsdl-org/SDL/android-project/app/src/main/java"
             ]
+            if (!geIap) {
+                java.exclude 'ge/IapBridge.java'
+            }
         }
     }
 
@@ -82,7 +146,9 @@ dependencies {
     // for ge.GeWindowLayout → Context::fold().
     implementation 'androidx.window:window:1.5.1'
     implementation 'androidx.window:window-java:1.5.1'
-    // Play Billing 7+ — required by ge::iap's AndroidStore via JNI to
-    // ge.IapBridge (android-shared/src/main/java/ge/IapBridge.java).
-    implementation 'com.android.billingclient:billing:8.3.0'
+    // Play Billing 8 (Play rejects < 8.0.0) for ge::iap's AndroidStore, which
+    // reaches it over JNI through ge.IapBridge. Only with geIap=true.
+    if (geIap) {
+        implementation 'com.android.billingclient:billing:8.3.0'
+    }
 }
