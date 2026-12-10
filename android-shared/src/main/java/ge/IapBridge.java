@@ -48,6 +48,10 @@ public class IapBridge implements PurchasesUpdatedListener {
     // Cached ProductDetails for each SKU — needed to launch a billing
     // flow. Populated by querySkus().
     private final Map<String, ProductDetails> productsBySku = new HashMap<>();
+    // The SKU of the billing flow now on screen. Play reports a cancelled or
+    // failed flow (onPurchasesUpdated with a non-OK code) without naming the
+    // product, so this is how the failure finds its buy callback (🎯T65.8).
+    private volatile String inFlightSku;
 
     public IapBridge(Activity activity) {
         this.activity = activity;
@@ -126,7 +130,11 @@ public class IapBridge implements PurchasesUpdatedListener {
                 return;
             }
             for (Purchase p : purchases) {
-                handlePurchase(p);
+                // A PENDING purchase is not an entitlement yet; it is reported
+                // through onPurchasesUpdated when it completes (🎯T211).
+                if (p.getPurchaseState() != Purchase.PurchaseState.PURCHASED) continue;
+                for (String sku : p.getProducts()) nativeOnEntitlement(sku);
+                acknowledgeIfNeeded(p);
             }
             nativeOnRestoreFinished(true, "");
         });
@@ -145,9 +153,12 @@ public class IapBridge implements PurchasesUpdatedListener {
         BillingFlowParams flow = BillingFlowParams.newBuilder()
                 .setProductDetailsParamsList(java.util.Collections.singletonList(pdp))
                 .build();
+        inFlightSku = sku;
         BillingResult br = client.launchBillingFlow(activity, flow);
         if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-            nativeOnPurchaseUpdate(sku, false, br.getDebugMessage());
+            inFlightSku = null;
+            nativeOnPurchaseResult(sku, br.getResponseCode(),
+                    Purchase.PurchaseState.UNSPECIFIED_STATE, br.getDebugMessage());
             return false;
         }
         return true;
@@ -155,39 +166,56 @@ public class IapBridge implements PurchasesUpdatedListener {
 
     @Override
     public void onPurchasesUpdated(BillingResult br, List<Purchase> purchases) {
-        if (br.getResponseCode() != BillingClient.BillingResponseCode.OK || purchases == null) {
-            // User-cancelled and error states both reach here.
+        int code = br.getResponseCode();
+        if (code != BillingClient.BillingResponseCode.OK
+                || purchases == null || purchases.isEmpty()) {
+            // USER_CANCELED and every other terminal non-success code end the
+            // flow: report it so the buy callback runs with ok=false and the
+            // consumer can clear its in-flight UI (🎯T65.8). Nothing is granted.
+            String sku = inFlightSku;
+            inFlightSku = null;
+            if (sku == null) {
+                Log.w(TAG, "purchase update " + code + " with no flow in flight: "
+                        + br.getDebugMessage());
+                return;
+            }
+            nativeOnPurchaseResult(sku, code,
+                    Purchase.PurchaseState.UNSPECIFIED_STATE, br.getDebugMessage());
             return;
         }
         for (Purchase p : purchases) handlePurchase(p);
     }
 
     private void handlePurchase(Purchase p) {
-        if (p.getPurchaseState() != Purchase.PurchaseState.PURCHASED) {
-            // PENDING — slow payment methods. Surface as not-owned for
-            // now; T65.5 cache work will add onPending handling.
-            return;
-        }
+        // The purchase state goes to native as-is: PURCHASED grants, PENDING
+        // (slow payment methods) completes the buy as not-owned (🎯T211) and
+        // the grant arrives in a later onPurchasesUpdated.
+        //
         // Signature verification is enforced by the Play Billing
         // library before delivering a Purchase here — additional
         // signature checks against the app's public key are
         // recommended but not added in this v1 path. Server-side
         // verification is the upgrade target when subscriptions ship.
         for (String sku : p.getProducts()) {
-            nativeOnPurchaseUpdate(sku, true, "");
-            // Acknowledge to prevent auto-refund after 3 days. Skip
-            // for already-acknowledged purchases.
-            if (!p.isAcknowledged()) {
-                AcknowledgePurchaseParams ack = AcknowledgePurchaseParams.newBuilder()
-                        .setPurchaseToken(p.getPurchaseToken())
-                        .build();
-                client.acknowledgePurchase(ack, br -> {
-                    if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                        Log.w(TAG, "acknowledge failed for " + sku + ": " + br.getDebugMessage());
-                    }
-                });
-            }
+            if (sku.equals(inFlightSku)) inFlightSku = null;
+            nativeOnPurchaseResult(sku, BillingClient.BillingResponseCode.OK,
+                    p.getPurchaseState(), "");
         }
+        if (p.getPurchaseState() == Purchase.PurchaseState.PURCHASED) acknowledgeIfNeeded(p);
+    }
+
+    // Acknowledge to prevent auto-refund after 3 days. Skip for
+    // already-acknowledged purchases.
+    private void acknowledgeIfNeeded(Purchase p) {
+        if (p.isAcknowledged()) return;
+        AcknowledgePurchaseParams ack = AcknowledgePurchaseParams.newBuilder()
+                .setPurchaseToken(p.getPurchaseToken())
+                .build();
+        client.acknowledgePurchase(ack, br -> {
+            if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
+                Log.w(TAG, "acknowledge failed for " + p.getProducts() + ": " + br.getDebugMessage());
+            }
+        });
     }
 
     public void shutdown() {
@@ -198,6 +226,12 @@ public class IapBridge implements PurchasesUpdatedListener {
     private static native void nativeOnBillingReady();
     private static native void nativeOnProductFetched(
             String sku, String title, String description, String price, String currency);
+    // An outcome Java decided itself (e.g. the product was never fetched).
     private static native void nativeOnPurchaseUpdate(String sku, boolean ok, String error);
+    // The raw Play Billing result; native classifies it (src/iap_play_billing.h).
+    private static native void nativeOnPurchaseResult(
+            String sku, int responseCode, int purchaseState, String debugMessage);
+    // A product the queryPurchases walk found purchased (an entitlement).
+    private static native void nativeOnEntitlement(String sku);
     private static native void nativeOnRestoreFinished(boolean ok, String error);
 }

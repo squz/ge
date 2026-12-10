@@ -70,3 +70,14 @@ TEST_CASE("a walk re-credits a still-valid entitlement (no spurious prune)") {
     Set persisted = cache.finishWalk();
     CHECK(persisted == Set{"A", "B"});
 }
+
+TEST_CASE("a purchase credited mid-walk survives the walk's finish") {
+    EntitlementCache cache;
+    cache.prime({"A"});
+    cache.beginWalk();                        // walk query issued...
+    CHECK(cache.creditPurchase("B"));         // ...then the user buys B
+    cache.creditFromWalk("A");                // the walk (older snapshot) lacks B
+    Set persisted = cache.finishWalk();
+    CHECK(persisted == Set{"A", "B"});        // B is not dropped
+    CHECK(cache.owned("B"));
+}

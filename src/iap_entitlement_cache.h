@@ -65,9 +65,15 @@ public:
         walking_ = false;
     }
 
-    // Additively credit a fresh purchase/transaction (outside a walk). Returns
-    // true if the id was newly added (the caller should then persist).
-    bool creditPurchase(const std::string& id) { return live_.insert(id).second; }
+    // Additively credit a fresh purchase/transaction. Returns true if the id
+    // was newly added (the caller should then persist). A purchase that lands
+    // while a walk is in flight is also added to the walk's accumulator: the
+    // walk's query may have been issued before the purchase, and finishWalk()
+    // would otherwise swap the live set for one that lacks it.
+    bool creditPurchase(const std::string& id) {
+        if (walking_) pending_.insert(id);
+        return live_.insert(id).second;
+    }
 
 private:
     Set  live_;
