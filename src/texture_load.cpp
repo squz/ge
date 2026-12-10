@@ -11,6 +11,8 @@
 #include <ge/SokolRecord.h>
 #endif
 
+#include "texture_getex.h"
+
 #include "sokol_gfx.h"
 #include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_surface.h>
@@ -48,13 +50,9 @@ bool defaultExists(const std::string& path) {
     return in.good();
 }
 
-struct GetexDecoded {
-    ge::GeTexHeader        hdr{};
-    std::vector<uint32_t>  levelSizes;
-    std::vector<uint8_t>   file;   // full file; levels point into this
-    std::vector<sg_range>  levels; // ptr into file
-    bool                   ok = false;
-};
+} // namespace
+
+namespace detail {
 
 GetexDecoded decodeGetexBytes(std::vector<uint8_t> file, const char* label) {
     GetexDecoded out;
@@ -127,8 +125,10 @@ sg_pixel_format formatForEncoding(uint16_t enc) {
     return SG_PIXELFORMAT_NONE;
 }
 
-// Decode PNG levels from getex (encoding Png) into contiguous RGBA mip chain
-// stored in `rgbaOut` (level ranges relative to that buffer).
+// Decode PNG levels from getex (encoding Png) into a contiguous RGBA mip
+// chain in `rgbaOut`; `levelRanges` point into that buffer. The ranges are
+// built only after the last resize, because a resize may reallocate and an
+// earlier level's pointer would then dangle (🎯T209).
 bool expandPngGetex(const GetexDecoded& g, std::vector<uint8_t>& rgbaOut,
                     std::vector<sg_range>& levelRanges, int& w0, int& h0) {
     // PNG-in-getex: each level is a PNG blob. Decode via SDL_image.
@@ -136,6 +136,8 @@ bool expandPngGetex(const GetexDecoded& g, std::vector<uint8_t>& rgbaOut,
     h0 = int(g.hdr.height);
     levelRanges.clear();
     rgbaOut.clear();
+    std::vector<size_t> levelOffsets;
+    std::vector<size_t> levelBytes;
     int w = w0, h = h0;
     for (uint16_t i = 0; i < g.hdr.mipCount; ++i) {
         SDL_IOStream* io = SDL_IOFromConstMem(g.levels[i].ptr, int(g.levels[i].size));
@@ -162,12 +164,25 @@ bool expandPngGetex(const GetexDecoded& g, std::vector<uint8_t>& rgbaOut,
                         src + size_t(y) * rgba->pitch, size_t(w) * 4);
         }
         SDL_DestroySurface(rgba);
-        levelRanges.push_back(sg_range{rgbaOut.data() + base, nbytes});
+        levelOffsets.push_back(base);
+        levelBytes.push_back(nbytes);
         w = std::max(1, w / 2);
         h = std::max(1, h / 2);
     }
+    for (size_t i = 0; i < levelOffsets.size(); ++i)
+        levelRanges.push_back(sg_range{rgbaOut.data() + levelOffsets[i], levelBytes[i]});
     return true;
 }
+
+} // namespace detail
+
+namespace {
+
+using detail::GetexDecoded;
+using detail::decodeGetexBytes;
+using detail::expandPngGetex;
+using detail::loadGetexFile;
+using detail::formatForEncoding;
 
 GpuTexture upload2dGetex(const GetexDecoded& g, const char* label) {
     GpuTexture out;
