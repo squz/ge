@@ -75,6 +75,7 @@ def screen_from_device(dev, rotation):
 
 def main() -> int:
     device, apk, owner, out, steps_arg = sys.argv[1:6]
+    apk = os.path.abspath(apk)  # spyder resolves paths in its own cwd
     os.makedirs(out, exist_ok=True)
     steps = [s.split(":") for s in steps_arg.split(",") if s]
     emulator = device.startswith("emulator-")
@@ -105,7 +106,7 @@ def main() -> int:
         if posture != "-":
             run(["spyder", "posture", device, posture, "--as", owner])
         if rot != "-":
-            run(["spyder", "rotate", device, rot, "--as", owner])
+            run(["spyder", "rotate", device, "--to", rot, "--as", owner])
         time.sleep(3.0)
         sf = unwrap(spyder_json("app_state", "--device", device, "--bundle-id", BUNDLE,
                                 "--slice", "sensor_frame"), "samples")
@@ -126,14 +127,19 @@ def main() -> int:
 
         # The pose Android says the device is in, relative to this screen.
         pose = ROT_NAMES.get(rot) if emulator and rot != "-" else (d if not emulator else None)
-        judged = pose is not None and d == pose and pr == 0
+        # A device lying flat has no up/down in its screen plane: gravity is
+        # along z, so "upright for this screen" cannot be judged.
+        planar = math.hypot(dev[0], dev[1])
+        flat = planar < 0.5 * math.hypot(*dev) if any(dev) else True
+        judged = pose is not None and d == pose and pr == 0 and not flat
         gm = math.hypot(gx, gy)
         upright = gm > 1.0 and gy < 0 and abs(gy) >= COS30 * gm
         if judged and not upright:
             probs.append(f"held upright for this screen (rotation {d}) but the app's gravity is "
                          f"({gx:.1f}, {gy:.1f}), not down its frame")
 
-        shot = spyder_json("screenshot", device, "--as", owner).get("path", "")
+        shot = os.path.join(os.path.abspath(out), f"tilt-{len(results):02d}-{posture}-{rot}.png")
+        run(["spyder", "screenshot", device, "--output", shot, "--as", owner])
         row = {"posture": posture, "rotation": rot, "lock": lk, "displayRotation": d,
                "presentRotation": pr, "device": dev, "screen": scr, "appGravity": [gx, gy],
                "judged": judged, "upright": upright, "screenshot": shot, "problems": probs}
