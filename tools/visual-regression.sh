@@ -10,9 +10,11 @@
 #   visual_regression_update <device> <cell-id>
 #
 # Exit codes (visual_regression_check):
-#   0  — screenshot matches baseline (or no baseline established yet — WARN, not FAIL)
-#   51 — visual regression mismatch (pixel diff exceeds tolerance)
-#   52 — spyder screenshot failed
+#   0  — screenshot matches baseline
+#   51 — visual regression mismatch (pixel diff exceeds tolerance), or no
+#        baseline exists (spyder diff exit 10; 🎯T212: a comparison that did not
+#        happen is not a pass — run `make update-baselines` to establish one)
+#   52 — spyder screenshot failed, or spyder is not installed
 #   53 — spyder diff returned unexpected error
 #
 # Exit code 51 is deliberately outside spyder's reserved 10–42 range.
@@ -50,12 +52,12 @@ visual_regression_check() {
     local tolerance="${3:-$VR_PIXEL_TOLERANCE}"
     local subcheck="visual-regression"
 
-    # Require spyder.
+    # Require spyder. 🎯T212: its absence fails the check — the observation
+    # this sub-check names (a screenshot compared against a baseline) did not
+    # happen, and a cell that skips it must not report it as passed.
     if ! command -v spyder >/dev/null 2>&1; then
-        # Warn rather than fail: spyder not installed is a CI-infra gap, not a
-        # rendering regression. Record as a warning so the cell still passes.
-        warn_check "$subcheck" "spyder not found — install spyder to enable visual regression"
-        return 0
+        fail_check "$subcheck" "spyder not found — install spyder to run visual regression"
+        return 52
     fi
 
     # Capture screenshot.
@@ -120,12 +122,14 @@ visual_regression_check() {
         return 0
     fi
 
-    # Exit code 10 from spyder diff = no baseline exists yet.
-    # Treat as a warning (no evidence of regression) rather than a hard failure.
+    # Exit code 10 from spyder diff = no baseline exists yet. 🎯T212: that
+    # fails. Nothing was compared, so "no evidence of regression" is not a
+    # pass; the owner establishes the baseline on purpose with
+    # `make update-baselines`.
     if [[ $diff_exit -eq 10 ]]; then
-        warn_check "$subcheck" \
-            "no baseline yet — run 'make update-baselines' to establish one (suite=$VR_SUITE case=$cell_id)"
-        return 0
+        fail_check "$subcheck" \
+            "no baseline — run 'make update-baselines' to establish one (suite=$VR_SUITE case=$cell_id)"
+        return 51
     fi
 
     # Any other non-zero exit = mismatch or error.
