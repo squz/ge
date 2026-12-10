@@ -111,19 +111,43 @@ struct DirectLoop {
     // 🎯T92.2.2 Server pacing. A hidden window gets no vsync back-pressure
     // from present, so the loop spins as fast as encode allows (observed
     // ~108 fps) — overworking the encoder and flooding the player faster
-    // than it can decode. Pace server mode to the encoder's 60 fps with
-    // absolute timestamps (no drift). Windowed mode keeps vsync pacing.
-    static constexpr uint64_t kServerFps = 60;
-    const uint64_t paceStart = last;
+    // than it can decode. Pace server mode with absolute timestamps (no
+    // drift). Windowed mode keeps vsync pacing.
+    // 🎯T224 The rate follows the glass: ServerHook::paceMilliHz carries
+    // what the session's glass can present (GlassPace), 60 fps until it
+    // reports. A change of rate re-anchors the schedule. A loop that falls
+    // more than a frame behind (a slow frame, or iterations spent idle
+    // before a glass attached) re-anchors too instead of running frames
+    // back to back to catch up: a burst of catch-up frames is exactly what
+    // the glass sheds unseen.
+    static constexpr uint32_t kServerMilliHz = 60'000;
+    uint64_t paceStart = last;
     uint64_t paceIndex = 0;
+    uint32_t paceMilliHz = kServerMilliHz;
+    uint64_t paceTick(uint64_t index) const {
+        return paceStart + uint64_t(double(index) * double(freq) * 1000.0 /
+                                    double(paceMilliHz));
+    }
 
     void step();
 };
 
 void DirectLoop::step() {
     if (server) {
-        const uint64_t target = paceStart + paceIndex * freq / kServerFps;
+        uint32_t want = server->paceMilliHz ? server->paceMilliHz->load() : 0;
+        if (want == 0) want = kServerMilliHz;
         uint64_t now = SDL_GetPerformanceCounter();
+        if (want != paceMilliHz) {
+            SPDLOG_INFO("server pacing: {:.1f} -> {:.1f} fps", paceMilliHz / 1000.0,
+                        want / 1000.0);
+            paceMilliHz = want;
+            paceStart = now;
+            paceIndex = 0;
+        } else if (now > paceTick(paceIndex + 1)) {
+            paceStart = now;  // behind by over a frame: drop the backlog
+            paceIndex = 0;
+        }
+        const uint64_t target = paceTick(paceIndex);
         if (now < target) {
             const int64_t sleepTicks =
                 int64_t(target - now) - int64_t(freq / 1000);

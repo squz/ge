@@ -355,6 +355,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/VideoRoundtrip_test.cpp \
 	$(ge)/src/H264Sps_test.cpp \
 	$(ge)/src/StreamPerf_test.cpp \
+	$(ge)/src/GlassPace_test.cpp \
 	$(ge)/src/CmdStream_test.cpp \
 	$(ge)/src/CmdStreamSg_test.cpp \
 	$(ge)/src/AccelScreen_test.cpp \

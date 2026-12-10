@@ -100,6 +100,10 @@ public:
     // swapchain to the viewer's exact reported pixel size and pixel ratio.
     std::atomic<bool>* viewerNativeSizeFlag();
 
+    // 🎯T224: the frame rate the glass can present (mHz), from its SP2z
+    // pacing reports via GlassPace; 0 = no report yet (keep the default).
+    std::atomic<uint32_t>* paceMilliHzFlag();
+
     // Player DeviceInfo / SafeAreaUpdate snapshot for Context discovery.
     // Owned by this session; outlives the host while start()..stop() is active.
     ViewerMetricsStore* viewerMetrics();

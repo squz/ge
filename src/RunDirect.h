@@ -55,6 +55,9 @@ struct ServerHook {
     // 🎯T204.4: when true (cmdstream rung), surface + Context adopt exact
     // viewer pixel dimensions and pixelRatio (no 2048px H.264 budget cap).
     std::atomic<bool>* viewerNativeSize = nullptr;
+    // 🎯T224: server frame rate in mHz, paced to the glass; null or 0 ⇒ the
+    // fixed default (60 fps).
+    std::atomic<std::uint32_t>* paceMilliHz = nullptr;
     ViewerMetricsStore* viewer = nullptr;
     // 🎯T219.1: glass attitude (SP2Q) for Context::parallax() while streaming.
     MotionStore* motion = nullptr;

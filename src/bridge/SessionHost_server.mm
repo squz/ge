@@ -149,6 +149,7 @@ void runServer(Factory factory, const SessionHostConfig& config) {
     hook.active = server->activeFlag();
     hook.capturePixels = server->capturePixelsFlag();
     hook.viewerNativeSize = server->viewerNativeSizeFlag();
+    hook.paceMilliHz = server->paceMilliHzFlag();  // 🎯T224
     hook.viewer = server->viewerMetrics();
     hook.motion = server->motionStore();  // 🎯T219.1
     hook.sink = [server](const std::uint8_t* px, int w, int h) {
