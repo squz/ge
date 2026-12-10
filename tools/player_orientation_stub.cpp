@@ -10,6 +10,8 @@ void playerForceOrientation(uint8_t) {}
 
 void playerReleaseOrientation(void) {}
 
+const char* playerPlistOrientationHint(void) { return nullptr; }
+
 int playerGetPhysicalOrientation() { return 3; } // SDL_ORIENTATION_PORTRAIT
 
 int playerGetInterfaceOrientation() { return 0; } // SDL_ORIENTATION_UNKNOWN: ask SDL

@@ -18,6 +18,14 @@ void playerForceOrientation(uint8_t orientation);
 // interface. No-op where there is no lock to drop.
 void playerReleaseOrientation(void);
 
+// 🎯T120 SDL_HINT_ORIENTATIONS value built from the app's Info.plist
+// UISupportedInterfaceOrientations (the ~ipad / ~iphone variant where the
+// device has one), e.g. "Portrait LandscapeLeft LandscapeRight". A direct
+// iOS host with no lock sets it so SDL follows the plist instead of inferring
+// the orientations from the window's width and height. nullptr where there is
+// no plist list (every platform but iOS, or a plist without the key).
+const char* playerPlistOrientationHint(void);
+
 // Returns the physical device orientation as SDL_DisplayOrientation.
 // On iOS, reads UIDevice.current.orientation (independent of interface lock).
 // On other platforms, returns SDL_ORIENTATION_PORTRAIT.
