@@ -216,3 +216,9 @@ build leaves the worktree for inspection (`make ship-clean` or
 `tools/ship/worktree.sh --remove <dir>` removes it; outputs are kept).
 `SHIP_PROJECT` must be relative to the repo root (or absolute inside it). Alpha
 builds the working copy at HEAD.
+
+A fresh worktree has no `prebuilt/` or `vendor/sdl3/lib/` archives (they are
+never committed), so the codegen target must cook them. A template app can set
+`SHIP_CODEGEN_TARGET := ge/ios-project`, which cooks the ios-arm64 archives and
+writes the App Store–signed device project; the first versioned build of a tag
+pays the full cook.
