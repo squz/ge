@@ -2,12 +2,17 @@
 # tools/ship/build.sh — 🎯T64.2 + 🎯T64.4 + 🎯T64.5 build orchestrator
 #
 # Orchestrates a full ship build:
-#   1. Creates a worktree at the given tag (🎯T64.4 isolation).
-#   2. Writes the build manifest into the worktree (🎯T64.5 provenance).
-#   3. Runs `spyder fastlane build_ipa` inside the worktree.
+#   1. Creates a worktree at the given tag (🎯T64.4 isolation) under
+#      build/ship/worktrees/<TAG>/.
+#   2. Writes the build manifest to build/ship/<TAG>/manifest.json and embeds
+#      it into the worktree (🎯T64.5 provenance).
+#   3. Generates the Xcode project in the worktree (`make ios` there) and runs
+#      `spyder fastlane build_ipa` with the worktree as cwd and its project
+#      (🎯T202), writing the IPA to the output directory.
 #
-# On success, removes the worktree and prints the IPA path.
-# On failure, leaves the worktree for inspection and exits non-zero.
+# On success, removes the worktree and prints the IPA path; the manifest and
+# IPA stay in the output directory. On failure, leaves the worktree for
+# inspection and exits non-zero.
 #
 # Usage:
 #   tools/ship/build.sh --tag TAG --lane LANE [--output-dir DIR] [--keep-worktree]
@@ -95,20 +100,10 @@ echo "ship/build: writing build manifest..."
 ship_manifest_write "${tag}" "${lane}" "${SHIP_WORKTREE_DIR}"
 
 # ---------------------------------------------------------------------------
-# Step 3: Run fastlane build_ipa inside the worktree
+# Step 3: Generate the project and run fastlane build_ipa in the worktree
 # ---------------------------------------------------------------------------
-echo "ship/build: running fastlane build_ipa (scheme=${SHIP_SCHEME}, lane=${lane})..."
-(
-    cd "${REPO_ROOT}"
-    # Preserve the toolchain PATH; Fastfile supplies the system-rsync shim.
-    PATH="${PATH}:/usr/bin:/bin:/usr/sbin:/sbin" \
-    SHIP_OUTPUT_DIR="${ipa_output_dir}" \
-    ship_fastlane build_ipa \
-        project:"${SHIP_PROJECT:-ios/build/xcode/${SHIP_SCHEME}.xcodeproj}" \
-        scheme:"${SHIP_SCHEME}" \
-        output_dir:"${ipa_output_dir}" \
-        type:"appstore"
-)
+echo "ship/build: running fastlane build_ipa from the ${tag} worktree (scheme=${SHIP_SCHEME}, lane=${lane})..."
+ship_worktree_build_ipa "${ipa_output_dir}"
 
 # ---------------------------------------------------------------------------
 # Step 4: Clean up worktree on success

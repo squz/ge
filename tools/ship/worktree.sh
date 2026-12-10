@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # tools/ship/worktree.sh — 🎯T64.4 worktree-isolated build primitive
 #
-# Creates (or re-uses) build/ship/<TAG>/ as a git worktree checked out to
-# exactly the given tag. Submodules are initialised recursively inside the
-# worktree so the build is hermetic — WIP in the developer's working copy
-# cannot leak into a release.
+# Creates (or re-uses) build/ship/worktrees/<TAG>/ as a git worktree checked
+# out to exactly the given tag. Submodules are initialised recursively inside
+# the worktree, and ship_worktree_build_ipa generates the Xcode project and
+# runs build_ipa there (🎯T202), so WIP or later commits in the developer's
+# working copy cannot leak into a release.
+#
+# Outputs (manifest.json, .ipa) go to build/ship/<TAG>/, a separate
+# directory, so removing the worktree never removes them.
 #
 # Usage (called by other ship scripts, not directly by humans):
 #
@@ -12,6 +16,7 @@
 #   source "$(dirname "$0")/worktree.sh"
 #   ship_worktree_create TAG
 #       → sets SHIP_WORKTREE_DIR, exports it
+#   ship_worktree_build_ipa OUTDIR  # codegen + fastlane build_ipa in it
 #   ship_worktree_remove            # removes on success
 #   ship_worktree_remove_on_failure # called from ERR trap; leaves for inspection
 #
@@ -28,17 +33,21 @@ if [ -z "${REPO_ROOT}" ]; then
     REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 fi
 SHIP_BUILD_DIR="${REPO_ROOT}/build/ship"
+# Worktrees live apart from the per-tag output directories under
+# SHIP_BUILD_DIR: a worktree at build/ship/<TAG> was the output directory too,
+# so cleaning it up deleted the IPA and manifest (🎯T202).
+SHIP_WORKTREE_ROOT="${SHIP_BUILD_DIR}/worktrees"
 
 # ---------------------------------------------------------------------------
 # ship_worktree_create TAG
 #
-# Creates build/ship/<TAG>/ as a git worktree at the given tag.
+# Creates build/ship/worktrees/<TAG>/ as a git worktree at the given tag.
 # Initialises ge submodule recursively inside the worktree.
 # Sets and exports SHIP_WORKTREE_DIR.
 # ---------------------------------------------------------------------------
 ship_worktree_create() {
     local tag="${1:?ship_worktree_create requires TAG}"
-    local worktree_dir="${SHIP_BUILD_DIR}/${tag}"
+    local worktree_dir="${SHIP_WORKTREE_ROOT}/${tag}"
     export SHIP_WORKTREE_DIR="${worktree_dir}"
 
     # Verify the tag exists locally; if not, fetch it.
@@ -63,12 +72,67 @@ ship_worktree_create() {
         git -C "${REPO_ROOT}" worktree remove --force "${worktree_dir}" 2>/dev/null || rm -rf "${worktree_dir}"
     fi
 
-    echo "ship/worktree: creating build/ship/${tag}/"
-    mkdir -p "${SHIP_BUILD_DIR}"
+    echo "ship/worktree: creating ${worktree_dir}/"
+    mkdir -p "${SHIP_WORKTREE_ROOT}"
     git -C "${REPO_ROOT}" worktree add --detach "${worktree_dir}" "refs/tags/${tag}"
 
     echo "ship/worktree: initialising submodules inside ${worktree_dir}"
     git -C "${worktree_dir}" submodule update --init --recursive
+}
+
+# ---------------------------------------------------------------------------
+# ship_worktree_project
+#
+# Prints the Xcode project path inside $SHIP_WORKTREE_DIR. SHIP_PROJECT is
+# relative to the repo root (or absolute under it); a project outside the
+# repo cannot come from the tag, so that is an error.
+# ---------------------------------------------------------------------------
+ship_worktree_project() {
+    local project="${SHIP_PROJECT:-ios/build/xcode/${SHIP_SCHEME:?}.xcodeproj}"
+    case "${project}" in
+        "${REPO_ROOT}"/*) project="${project#"${REPO_ROOT}"/}" ;;
+        /*)
+            echo "ship/worktree: SHIP_PROJECT ${project} is outside ${REPO_ROOT}; a tagged build cannot use it" >&2
+            return 1 ;;
+    esac
+    printf '%s/%s\n' "${SHIP_WORKTREE_DIR:?}" "${project}"
+}
+
+# ---------------------------------------------------------------------------
+# ship_worktree_build_ipa OUTPUT_DIR
+#
+# Builds the IPA from the tagged worktree (🎯T202): runs the consumer's
+# project codegen target (SHIP_CODEGEN_TARGET, default `ios`) with the
+# worktree's own Makefile, then fastlane build_ipa with the worktree as cwd
+# and its project. Writes the IPA to OUTPUT_DIR, which is outside the
+# worktree. Requires ship_fastlane (tools/ship/spyder.sh).
+# ---------------------------------------------------------------------------
+ship_worktree_build_ipa() {
+    local output_dir="${1:?ship_worktree_build_ipa requires OUTPUT_DIR}"
+    local worktree_dir="${SHIP_WORKTREE_DIR:?ship_worktree_create first}"
+    local project
+    project="$(ship_worktree_project)" || return 1
+    local codegen="${SHIP_CODEGEN_TARGET:-ios}"
+    mkdir -p "${output_dir}"
+
+    echo "ship/worktree: generating the project from the tagged source (make -C ${worktree_dir} ${codegen})"
+    # MAKEFLAGS carries the parent make's command-line variables and jobserver;
+    # the tagged tree's build must not inherit either. SHIP_PROJECT is the
+    # worktree's project, so a codegen that reads it writes into the worktree.
+    env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS SHIP_PROJECT="${project}" \
+        make -C "${worktree_dir}" "${codegen}" || return $?
+
+    echo "ship/worktree: fastlane build_ipa from ${worktree_dir} (project=${project})"
+    (
+        cd "${worktree_dir}"
+        # Preserve the toolchain PATH; Fastfile supplies the system-rsync shim.
+        PATH="${PATH}:/usr/bin:/bin:/usr/sbin:/sbin" \
+        ship_fastlane build_ipa \
+            project:"${project}" \
+            scheme:"${SHIP_SCHEME:?}" \
+            output_dir:"${output_dir}" \
+            type:"appstore"
+    )
 }
 
 # ---------------------------------------------------------------------------
@@ -114,7 +178,8 @@ ship_worktree_remove_on_failure() {
 # ---------------------------------------------------------------------------
 # ship_worktree_clean [--max-age-days N]
 #
-# Prunes all build/ship/<tag>/ worktrees older than N days (default 14).
+# Prunes build/ship/worktrees/<tag>/ worktrees older than N days (default
+# 14). Never touches the per-tag output directories in build/ship/.
 # ---------------------------------------------------------------------------
 ship_worktree_clean() {
     local max_age_days=14
@@ -125,14 +190,14 @@ ship_worktree_clean() {
         esac
     done
 
-    if [ ! -d "${SHIP_BUILD_DIR}" ]; then
-        echo "ship/worktree: nothing to clean (${SHIP_BUILD_DIR} not found)"
+    if [ ! -d "${SHIP_WORKTREE_ROOT}" ]; then
+        echo "ship/worktree: nothing to clean (${SHIP_WORKTREE_ROOT} not found)"
         return 0
     fi
 
-    echo "ship/worktree: pruning worktrees older than ${max_age_days} days in ${SHIP_BUILD_DIR}"
+    echo "ship/worktree: pruning worktrees older than ${max_age_days} days in ${SHIP_WORKTREE_ROOT}"
     local count=0
-    for worktree_dir in "${SHIP_BUILD_DIR}"/*/; do
+    for worktree_dir in "${SHIP_WORKTREE_ROOT}"/*/; do
         [ -d "${worktree_dir}" ] || continue
         local age_days
         # mtime of the directory root — if we couldn't stat it, skip.

@@ -20,7 +20,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 # Specific targets the delegator should proxy. `check` is the big one:
 # runs the 24-cell e2e matrix via the sample's Module.mk integration.
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
-        ledger-check ledger-land \
+        ledger-check ledger-land ship-test \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
         protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
@@ -81,6 +81,15 @@ ruby-test:
 python-test:
 	@python3 tools/test_verify_manifest.py
 	@python3 tools/test_verify_prebuilds.py
+
+# 🎯T183/🎯T202: ship lanes reach fastlane only through `spyder fastlane`,
+# check secrets before mutating anything, and build versioned lanes from the
+# tagged worktree with outputs that outlive it. Hermetic (real git, fake
+# spyder, no keys); ~20 s.
+bullseye: ship-test
+
+ship-test:
+	@python3 tools/ship/test_ship.py
 
 # 🎯T140/T141: the sokol dispatch shim's teardown forwarders (sg_isvalid /
 # sg_shutdown) must be NULL-safe when no backend is bound (the Android VK->GLES
