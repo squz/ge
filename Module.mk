@@ -323,6 +323,7 @@ ge/TEST_SRC = \
 	$(ge)/src/svg_test.cpp \
 	$(ge)/src/png_test.cpp \
 	$(ge)/src/texture_load_test.cpp \
+	$(ge)/src/TextureEncoder_test.cpp \
 	$(ge)/src/tilepack_load_test.cpp \
 	$(ge)/src/CubeSphere_test.cpp \
 	$(ge)/src/TilePackFormat_test.cpp \
@@ -754,9 +755,11 @@ $(BUILD_DIR)/ge-astc-pitch-test: $(ge)/tools/astc-pitch-test.cpp $(ge)/vendor/gi
 # TilePackFormat_test.cpp calls ge::cookTilePack() (tools/TilePackWriter.cpp,
 # 🎯T168.1 — not part of libge.a), so its object and astcenc (the encoder it
 # calls into for astc4x4 planes) join the normal test link line.
-$(ge/TEST_BIN): $(ge/TEST_OBJ) $(ge/LIB) $(APP_LIBS) $(ge/TILEPACKWRITER_OBJ) $(ge/ASTCENC_LIB) $(ge/SDL_LIBS)
+# TextureEncoder_test.cpp (🎯T182.10) calls ge::textureToFile() (cook-only
+# TextureEncoder.cpp, also not in libge.a), so that object and etcpak join too.
+$(ge/TEST_BIN): $(ge/TEST_OBJ) $(ge/LIB) $(APP_LIBS) $(ge/TILEPACKWRITER_OBJ) $(ge/TEXTURE_ENCODER_OBJ) $(ge/ASTCENC_LIB) $(ge/ETCPAK_LIB) $(ge/SDL_LIBS)
 	@mkdir -p $(@D)
-	$(CXX) $(ge/TEST_OBJ) $(APP_LIBS) $(ge/LIB) $(ge/TILEPACKWRITER_OBJ) $(ge/ASTCENC_LIB) \
+	$(CXX) $(ge/TEST_OBJ) $(APP_LIBS) $(ge/LIB) $(ge/TILEPACKWRITER_OBJ) $(ge/TEXTURE_ENCODER_OBJ) $(ge/ASTCENC_LIB) $(ge/ETCPAK_LIB) \
 	    $(ge/SDL_LIBS) $(FRAMEWORKS) -o $@
 
 # ── Prebuilt freshness gate (🎯T181.3) ─────────────────────────────

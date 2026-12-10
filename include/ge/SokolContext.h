@@ -56,7 +56,11 @@ public:
     // (opaque black). To use don't-care / load instead of clear, call
     // beginFramePassAction() with an explicit pass-action setup.
     void beginFrame(const float clearColor[4] = nullptr);
-    void endFrame();
+    // Returns true iff this call submitted and presented a frame. False when
+    // beginFrame opened no pass (nil Metal drawable, Vulkan OUT_OF_DATE or
+    // SURFACE_LOST, paused) or the present itself was refused. The host
+    // advances Context::framesPresented() only on true (🎯T182.8).
+    bool endFrame();
 
     // 🎯T92.6 One-shot framebuffer readback for the app-channel screenshot
     // path. Arms a capture of the frame about to be presented; the next

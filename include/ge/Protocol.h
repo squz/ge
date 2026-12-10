@@ -106,7 +106,7 @@ struct FrameMeta {
 //        (server → primary glass) and SP2p IapResult (glass → server),
 //        kStreamFeatIap. Without the bit the server's ge::iap::buy fails.
 constexpr uint16_t kProtocolVersion = 12;
-constexpr size_t   kMaxMessageSize = 512 * 1024 * 1024;  // 512MB (matches ged/bridge.go)
+constexpr size_t   kMaxMessageSize = 512 * 1024 * 1024;  // 512MB (spyder's relay enforces the same cap)
 
 // DeviceInfo.capabilities bits (player → server).
 constexpr uint8_t kCapCommandStream    = 1u << 0;  // player can replay SP2S

@@ -992,8 +992,10 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
                         });
                 }
             }
-            i_->sokolCtx->endFrame();
-            i_->ctx->recordPresent();  // 🎯T131.5 advance framesPresented()
+            // 🎯T131.5 advance framesPresented() — only when a frame really
+            // went out (🎯T182.8): a nil drawable / lost surface presents
+            // nothing and must not consume the render-on-demand baseline.
+            i_->ctx->recordPresent(i_->sokolCtx->endFrame());
         });
     });
     {

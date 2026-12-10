@@ -22,7 +22,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
         ledger-check ledger-land \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-        protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
+        docs-protocol-test public-headers-test protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
         prebuild-libge prebuild-libge-ios-arm64 prebuild-libge-ios-arm64-simulator \
         prebuild-libge-android-arm64 \
@@ -58,7 +58,7 @@ cell.%:
 # which release.yml already defers for cost, so the gate rides the local
 # standing path that /cv actually runs. Incremental after the first build.
 bullseye: ruby-test python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-          protocol-parity-test sokol-record-test parity-oracle-test unit-test
+          docs-protocol-test public-headers-test protocol-parity-test sokol-record-test parity-oracle-test unit-test
 	@git diff --quiet && git diff --cached --quiet \
 	  && echo "✓ no uncommitted changes to tracked files" \
 	  || { echo "✗ uncommitted changes to tracked files"; \
@@ -152,6 +152,16 @@ headless-server-check: build/window_owners
 build/window_owners: tools/headless-check/window_owners.c
 	@mkdir -p $(@D)
 	clang -O2 -o $@ $< -framework CoreGraphics -framework CoreFoundation
+
+# 🎯T182.2 (ENT-002): AGENTS.md / STABILITY.md / agents-guide.md state the
+# protocol version and wire magics of include/ge/Protocol.h, and do not name the
+# stream player as a ge product.
+docs-protocol-test:
+	@python3 tools/check-docs-protocol.py
+
+# 🎯T182.6 (ENT-006): every public header under include/ge/ compiles on its own.
+public-headers-test:
+	@tools/check-public-headers.sh
 
 # 🎯T128.9.1: ge/include/ge/Protocol.h and spyder's Protocol.h must not drift.
 protocol-parity-test:

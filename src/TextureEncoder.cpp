@@ -31,6 +31,9 @@ std::vector<uint8_t> downscale2x(const uint8_t* src, int w, int h) {
                     r += p[0]; g += p[1]; b += p[2]; a += p[3]; ++n;
                 }
             }
+            // n >= 1 for any non-empty source; max() keeps a degenerate
+            // (0-sized) source from dividing by zero.
+            n = std::max(n, 1);
             uint8_t* d = dst.data() + (y * dw + x) * 4;
             d[0] = static_cast<uint8_t>(r / n);
             d[1] = static_cast<uint8_t>(g / n);
@@ -257,6 +260,11 @@ void writeSinglePng(const char* path, const uint8_t* pixels, int w, int h) {
 } // namespace
 
 void textureToFile(const char* path, const uint8_t* pixels, int width, int height) {
+    if (width <= 0 || height <= 0) {
+        throw std::runtime_error(
+            "textureToFile: non-positive image size " + std::to_string(width) +
+            "x" + std::to_string(height) + " for " + path);
+    }
     std::string p(path);
 
     if (endsWith(p, ".astc.getex")) {

@@ -163,6 +163,9 @@ typedef struct ge_sg_api {
 
 // The installed table (NULL until a backend binds). Defined in the shim.
 extern const ge_sg_api* g_ge_sg_api;
+// Count of sg_* calls that reached the shim while no backend was bound.
+// Each such call was a NULL-safe no-op / zero return (🎯T182.5).
+extern unsigned long g_ge_sg_unbound_calls;
 // Backend .so entrypoints install the table; named per backend so the
 // loader picks one and co-mapping can never collide.
 void ge_sokol_set_api(const ge_sg_api* api);

@@ -112,7 +112,7 @@ struct SokolContext::M {
 
     virtual ~M() = default;
     virtual void beginFrame(const float clearColor[4]) = 0;
-    virtual void endFrame() = 0;
+    virtual bool endFrame() = 0;
     virtual void onBackground() = 0;
     virtual void onForeground() = 0;
     // True when a frame can be opened (SokolContext::ready).
@@ -215,8 +215,8 @@ struct GlesM final : SokolContext::M {
         sg_begin_pass(&pass);
     }
 
-    void endFrame() override {
-        if (paused || !sg_isvalid()) return;
+    bool endFrame() override {
+        if (paused || !sg_isvalid()) return false;
         sg_end_pass();
         sg_commit();
 
@@ -237,6 +237,7 @@ struct GlesM final : SokolContext::M {
             }
         }
         SDL_GL_SwapWindow(window);
+        return true;
     }
 
     void onBackground() override {
@@ -852,8 +853,8 @@ struct VkM final : SokolContext::M {
         frameOpen = true;
     }
 
-    void endFrame() override {
-        if (paused || !sg_isvalid() || !frameOpen) return;
+    bool endFrame() override {
+        if (paused || !sg_isvalid() || !frameOpen) return false;
         frameOpen = false;
 
         sg_end_pass();
@@ -880,6 +881,9 @@ struct VkM final : SokolContext::M {
         pi.pSwapchains        = &swapchain;
         pi.pImageIndices      = &imageIndex;
         VkResult pr = vkQueuePresentKHR(queue, &pi);
+        // Only a successful (or merely suboptimal) present counts: the host
+        // keys framesPresented() and the render-on-demand baseline on it.
+        const bool presented = (pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR);
         // OUT_OF_DATE: must recreate. SUBOPTIMAL alone is expected when we
         // deliberately use IDENTITY preTransform while currentTransform is
         // ROTATE_90 — recreating every frame is a livelock (and was).
@@ -892,6 +896,7 @@ struct VkM final : SokolContext::M {
             SPDLOG_ERROR("vkQueuePresentKHR failed: VkResult {}", int(pr));
         }
         frameIndex = (frameIndex + 1) % std::max<size_t>(1, sync.size());
+        return presented;
     }
 
     void onBackground() override {
@@ -950,7 +955,7 @@ bool        SokolContext::shouldQuit() const { return ge::shouldQuit(); }
 SDL_Window* SokolContext::window()     const { return m->window; }
 
 void SokolContext::beginFrame(const float clearColor[4]) { m->beginFrame(clearColor); }
-void SokolContext::endFrame()                            { m->endFrame(); }
+bool SokolContext::endFrame()                            { return m->endFrame(); }
 void SokolContext::captureNextFrame(FrameCaptureSink sink) { m->captureSink = std::move(sink); }
 void SokolContext::onBackground()                        { m->onBackground(); }
 void SokolContext::onForeground()                        { m->onForeground(); }

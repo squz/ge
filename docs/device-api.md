@@ -20,7 +20,6 @@ These are **totally different builds** (separate objects, separate entry). Not o
 make / make game     → windowed game
 make server          → console stream host
 make run-server      → run host (GE_SERVER=host:port runtime relay addr)
-make player          → desktop glass
 ```
 
 Game repos only declare `APP_NAME` / `APP_SRC` and call `ge::run`. There is **no public API to select a backend** in game code.

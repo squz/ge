@@ -154,8 +154,9 @@ items:
     enforce: informational
     tier: 3
     reason: >-
-      formal/Ged* models the removed ged daemon (Plateau P / T145). Dead
-      auxiliary; not a live engine invariant and not wired in Actions.
+      docs/historical/formal-ged/ models the removed ged daemon (Plateau P /
+      T145) and is kept as a record only. No live engine spec exists; nothing
+      is wired in Actions or make.
     evidence: {absent: {ci_job: "verify-prebuilds.yml#tlc"}}
 
   # =========================== SECURITY / SUPPLY ==========================
