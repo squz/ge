@@ -77,6 +77,20 @@ inline constexpr uint32_t kServerSupportedShaderFormats =
     wire::kShaderFmtSpirvVk |
     wire::kShaderFmtGlsl300Es;
 
+// 🎯T204.9 A/B knob. The stream features that make blob bodies smaller on
+// the wire (LZ4) and let a glass's durable cache replace them with BlobRefs
+// (the SP2H inventory). A server run with GE_CMDSTREAM_BASELINE=1 clears them
+// from the player's record, so it serves raw bodies and ignores SP2H: the
+// "before" row in docs/command-stream-transport.md, against the same glass.
+// SP2R (kStreamFeatBlobResend) stays: it is the miss-recovery path, not a
+// byte saving.
+inline constexpr uint32_t kBlobSavingStreamFeatures =
+    wire::kStreamFeatCompressedBlobs | wire::kStreamFeatBlobInventory;
+
+inline uint32_t baselineStreamFeatures(uint32_t streamFeatures) {
+    return streamFeatures & ~kBlobSavingStreamFeatures;
+}
+
 // Select transport rung from PlayerCapabilities (🎯T128.9.1):
 // - Missing capability record → H.264-only (conservative baseline).
 // - forceH264 or server without cmdstream → H.264.
