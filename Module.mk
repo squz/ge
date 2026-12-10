@@ -1321,14 +1321,36 @@ check-list:
 #   ios-phone   — iPhone 16 Pro sim, iOS 18.4
 #   ios-tablet  — iPad Air 11-inch (M4) sim, iOS 18.4
 #   android-phone — Pixel 9 Pro XL AVD (android-36, google_apis_playstore)
+#   android-fold  — Pixel 10 Pro Fold AVD (android-37.1, 16 KB pages), cloned
+#                   from the template AVD `ge/fold-avd` creates (🎯T204.6)
 # ────────────────────────────────────────────────
 
 ge/POOL_YAML    := $(ge)/tools/spyder-pool.yaml
 ge/POOL_DEST    := $(HOME)/.spyder/pool.yaml
-ge/POOL_TMPLS   := ios-phone ios-tablet android-phone
+ge/POOL_TMPLS   := ios-phone ios-tablet android-phone android-fold
+
+# 🎯T204.6 The foldable pool template's source AVD. spyder clones it per pool
+# instance and never changes it. Created once from the SDK's
+# pixel_10_pro_fold profile; the only change from avdmanager's defaults is
+# the host GPU path (hw.gpu.enabled=yes), which the emulator needs for the
+# lavapipe/SwANGLE renderer it picks for API 37 on this host.
+ge/FOLD_AVD       := ge_fold_10pro
+ge/FOLD_AVD_IMAGE := system-images;android-37.1;google_apis_ps16k;arm64-v8a
+ge/AVDMANAGER     := $(or $(wildcard $(ANDROID_HOME)/cmdline-tools/latest/bin/avdmanager),$(wildcard $(HOME)/Library/Android/sdk/cmdline-tools/latest/bin/avdmanager),avdmanager)
+
+.PHONY: ge/fold-avd
+ge/fold-avd:
+	@if [ -d "$(HOME)/.android/avd/$(ge/FOLD_AVD).avd" ]; then \
+	    echo "  $(ge/FOLD_AVD) exists"; \
+	else \
+	    echo no | "$(ge/AVDMANAGER)" create avd -n $(ge/FOLD_AVD) -d pixel_10_pro_fold \
+	        -k "$(ge/FOLD_AVD_IMAGE)" >/dev/null && \
+	    sed -i '' 's/^hw.gpu.enabled=no$$/hw.gpu.enabled=yes/' "$(HOME)/.android/avd/$(ge/FOLD_AVD).avd/config.ini" && \
+	    echo "  created $(ge/FOLD_AVD) (pixel_10_pro_fold, $(ge/FOLD_AVD_IMAGE))"; \
+	fi
 
 .PHONY: pool-init
-pool-init:
+pool-init: ge/fold-avd
 	@echo "── Spyder pool setup ──"
 	@command -v spyder >/dev/null 2>&1 || { echo "WARN: spyder not found; skipping pool setup. Install spyder v0.17.0+ to enable pre-warming."; exit 0; }
 	@mkdir -p "$(dir $(ge/POOL_DEST))"
