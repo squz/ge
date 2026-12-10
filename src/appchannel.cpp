@@ -1274,7 +1274,31 @@ void pumpMainThreadTasks(const Context& ctx) {
     pumpFor(ctx.sessionId());
 }
 
+namespace {
+// 🎯T207 test seam: when set, ge::appchannel::push hands {method, params} to the
+// hook instead of the channel (which drops pushes until the spyder handshake
+// completes). Lets a unit test observe what a production caller pushes.
+std::mutex g_pushHookMu;
+detail::PushHook g_pushHook;
+}  // namespace
+
+namespace detail {
+void setPushHookForTest(PushHook hook) {
+    std::lock_guard<std::mutex> lk(g_pushHookMu);
+    g_pushHook = std::move(hook);
+}
+}  // namespace detail
+
 void push(std::string method, nlohmann::json params) {
+    detail::PushHook hook;
+    {
+        std::lock_guard<std::mutex> lk(g_pushHookMu);
+        hook = g_pushHook;
+    }
+    if (hook) {
+        hook(method, params);
+        return;
+    }
     Channel::instance().push(method, std::move(params));
 }
 

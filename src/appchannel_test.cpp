@@ -8,12 +8,17 @@
 // DecodeMsgpack accepts (PeekCode → IsString ? string : map).
 
 #include "appchannel_internal.h"
+#include "log_internal.h"
 
 #include <doctest.h>
 
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <string>
+#include <vector>
+
+#include <spdlog/spdlog.h>
 
 using nlohmann::json;
 using ge::appchannel::detail::buildSliceDescriptors;
@@ -152,28 +157,38 @@ TEST_CASE("buildMethodDescriptors: bare + rich mixed hello methods") {
     CHECK(viaMsgpack(arr) == arr);
 }
 
-// ── 🎯T119: log-push envelope matches spyder's LogPush wire shape ──────────
-// Mirrors src/log.cpp's AppChannelLogSink and spyder's
-// internal/appchannel/session.go LogPush (msgpack tags). The timestamp field
-// is `ts`, NOT `timestamp` — the latter silently failed to decode on spyder's
-// side, which is the regression this guards.
-TEST_CASE("log push envelope encodes the {ts, level, subsystem, format} shape") {
-    const json params = {
-        {"ts",        std::int64_t{1718000000000}},
-        {"level",     "info"},
-        {"subsystem", "ge"},
-        {"format",    "hello world"},
-    };
-    const json push = {{"method", "log"}, {"params", params}};  // {method, params}, no id
+// ── 🎯T119 / 🎯T207: the production log sink emits spyder's LogPush shape ──
+// Logs a record through the real AppChannelLogSink (src/log.cpp) and captures
+// what it hands to ge::appchannel::push via the push hook. spyder's
+// internal/appchannel/session.go LogPush decodes msgpack `ts`, NOT `timestamp`
+// (the pre-T119 field name silently failed to decode), so this fails if the
+// sink stops emitting `ts` or emits `timestamp`.
+TEST_CASE("AppChannelLogSink pushes {ts, level, subsystem, format} via appchannel::push") {
+    struct Captured { std::string method; json params; };
+    std::vector<Captured> got;
+    ge::appchannel::detail::setPushHookForTest(
+        [&](const std::string& method, const json& params) {
+            got.push_back({method, params});
+        });
 
-    const json rt = json::from_msgpack(json::to_msgpack(push));  // survives the wire
-    CHECK(rt["method"] == "log");
-    REQUIRE(rt.contains("params"));
+    spdlog::logger logger("tsub", ge::log::detail::makeAppChannelLogSinkForTest());
+    logger.set_level(spdlog::level::trace);
+    logger.log(spdlog::level::warn, "hello {}", "world");
+
+    ge::appchannel::detail::setPushHookForTest({});  // always remove the hook
+
+    REQUIRE(got.size() == 1);
+    CHECK(got[0].method == "log");
+
+    // Survive the wire exactly as Channel::push -> sendFrame encodes it.
+    const json env = {{"method", got[0].method}, {"params", got[0].params}};
+    const json rt = json::from_msgpack(json::to_msgpack(env));
     const auto& p = rt["params"];
     CHECK(p.contains("ts"));               // spyder LogPush is msgpack:"ts"
     CHECK_FALSE(p.contains("timestamp"));  // the pre-T119 field that didn't decode
-    CHECK(p["ts"].get<std::int64_t>() == 1718000000000);
-    CHECK(p["level"]     == "info");
-    CHECK(p["subsystem"] == "ge");
+    REQUIRE(p["ts"].is_number_integer());
+    CHECK(p["ts"].get<std::int64_t>() > 1'700'000'000'000);  // epoch ms, not seconds/uptime
+    CHECK(p["level"]     == "warning");
+    CHECK(p["subsystem"] == "tsub");
     CHECK(p["format"]    == "hello world");
 }

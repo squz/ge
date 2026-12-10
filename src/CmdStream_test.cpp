@@ -8,6 +8,8 @@
 #include <ge/CmdStream.h>
 #include <ge/Protocol.h>
 
+#include <lz4.h>
+
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -233,11 +235,104 @@ TEST_CASE("cmdstream cold connect pays full assets; warm is draw-list only") {
             " h264_key=", h264.keyframeBytes);
 }
 
-TEST_CASE("cmdstream Present LZ4 round-trip and warm ref") {
+namespace {
+
+struct PresentSeen {
+    int w = 0, h = 0;
+    uint8_t format = 0xff, enc = 0xff;
+    uint32_t raw = 0;
+    Hash hash{};
+    bool ok = false;
+};
+
+// Walk a packet and record the Present op's fields (hash included).
+bool presentVisit(Op op, Reader::Cursor& c, void* user) {
+    auto* o = static_cast<PresentSeen*>(user);
+    if (op == Op::Present) {
+        o->w = c.u16();
+        o->h = c.u16();
+        o->format = c.u8();
+        o->enc = c.u8();
+        o->raw = c.u32();
+        o->hash = c.hash();
+        o->ok = c.ok;
+        return c.ok;
+    }
+    return skipVisit(op, c, nullptr);
+}
+
+// Pixels the player ends up holding for a Present: the cached blob under the
+// op's hash, LZ4-expanded when the op says so.
+std::vector<uint8_t> cachedPresentPixels(const Cache& cache, const PresentSeen& seen) {
+    const std::vector<uint8_t>* blob = cache.get(seen.hash);
+    REQUIRE(blob != nullptr);
+    if (seen.enc == kPresentEncRaw) return *blob;
+    REQUIRE(seen.enc == kPresentEncLz4);
+    std::vector<uint8_t> out(seen.raw);
+    const int n = LZ4_decompress_safe(reinterpret_cast<const char*>(blob->data()),
+                                      reinterpret_cast<char*>(out.data()),
+                                      static_cast<int>(blob->size()),
+                                      static_cast<int>(out.size()));
+    REQUIRE(n == static_cast<int>(seen.raw));
+    return out;
+}
+
+// Encode `px` as a cold Present, decode it into a fresh player cache, and
+// return the pixels the player's cache yields for it.
+void presentRoundTrip(const std::vector<uint8_t>& px, int W, int H, uint8_t expectEnc) {
     Cache serverCache;
     Cache playerCache;
 
-    // 32×32 BGRA solid red.
+    Writer w1(&serverCache);
+    w1.frameBegin(0, true);
+    w1.present(static_cast<uint16_t>(W), static_cast<uint16_t>(H), kPresentBGRA8,
+               px.data(), px.size());
+    w1.frameEnd();
+    auto cold = w1.take();
+    CHECK(w1.stats().fullBlobCount == 1);
+
+    PresentSeen seen;
+    Reader r1(&playerCache);
+    CHECK(r1.decode(cold, presentVisit, &seen));
+    CHECK(seen.ok);
+    CHECK(seen.w == W);
+    CHECK(seen.h == H);
+    CHECK(seen.format == kPresentBGRA8);
+    CHECK(seen.enc == expectEnc);
+    CHECK(seen.raw == px.size());
+    CHECK(playerCache.size() == 1);
+
+    // The player's cached blob, decoded, is the source image byte for byte.
+    CHECK(cachedPresentPixels(playerCache, seen) == px);
+
+    // Same pixels again → BlobRef only (tiny wire payload), same hash, and the
+    // player's cache still yields the identical image.
+    Writer w2(&serverCache);
+    w2.resetStats();
+    w2.frameBegin(1, false);
+    w2.present(static_cast<uint16_t>(W), static_cast<uint16_t>(H), kPresentBGRA8,
+               px.data(), px.size());
+    w2.frameEnd();
+    auto warm = w2.take();
+    CHECK(w2.stats().refBlobCount == 1);
+    CHECK(w2.stats().fullBlobCount == 0);
+    CHECK(warm.size() < cold.size());
+    CHECK(warm.size() < 128);
+
+    PresentSeen seen2;
+    Reader r2(&playerCache);
+    CHECK(r2.decode(warm, presentVisit, &seen2));
+    CHECK(seen2.ok);
+    CHECK(r2.stats().refBlobCount == 1);
+    CHECK(r2.stats().cacheMisses == 0);
+    CHECK(seen2.hash == seen.hash);
+    CHECK(cachedPresentPixels(playerCache, seen2) == px);
+}
+
+} // namespace
+
+TEST_CASE("cmdstream Present LZ4 round-trip and warm ref") {
+    // 32×32 BGRA solid red: compresses, so the wire carries LZ4.
     constexpr int W = 32, H = 32;
     std::vector<uint8_t> px(static_cast<size_t>(W) * H * 4);
     for (size_t i = 0; i < px.size(); i += 4) {
@@ -246,65 +341,19 @@ TEST_CASE("cmdstream Present LZ4 round-trip and warm ref") {
         px[i + 2] = 255;
         px[i + 3] = 255;
     }
+    presentRoundTrip(px, W, H, kPresentEncLz4);
+}
 
-    Writer w1(&serverCache);
-    w1.frameBegin(0, true);
-    w1.present(W, H, kPresentBGRA8, px.data(), px.size());
-    w1.frameEnd();
-    auto cold = w1.take();
-    CHECK(w1.stats().fullBlobCount == 1);
-
-    struct Out {
-        int w = 0, h = 0;
-        std::vector<uint8_t> pixels;
-        bool ok = false;
-    } out;
-
-    auto visit = [](Op op, Reader::Cursor& c, void* user) -> bool {
-        auto* o = static_cast<Out*>(user);
-        if (op == Op::Present) {
-            o->w = c.u16();
-            o->h = c.u16();
-            (void)c.u8(); // format
-            uint8_t enc = c.u8();
-            uint32_t raw = c.u32();
-            Hash h = c.hash();
-            // Visitor runs after Blob filled the cache — re-fetch via outer scope
-            // is done below after decode using the reader cache; here just record.
-            (void)enc;
-            (void)raw;
-            (void)h;
-            o->ok = c.ok;
-            return c.ok;
-        }
-        return skipVisit(op, c, nullptr);
-    };
-
-    Reader r1(&playerCache);
-    CHECK(r1.decode(cold, visit, &out));
-    CHECK(out.ok);
-    CHECK(out.w == W);
-    CHECK(out.h == H);
-    CHECK(playerCache.size() == 1);
-
-    // Same pixels again → BlobRef only (tiny wire payload).
-    Writer w2(&serverCache);
-    w2.resetStats();
-    w2.frameBegin(1, false);
-    w2.present(W, H, kPresentBGRA8, px.data(), px.size());
-    w2.frameEnd();
-    auto warm = w2.take();
-    CHECK(w2.stats().refBlobCount == 1);
-    CHECK(w2.stats().fullBlobCount == 0);
-    CHECK(warm.size() < cold.size());
-    CHECK(warm.size() < 128);
-
-    Reader r2(&playerCache);
-    Out out2;
-    CHECK(r2.decode(warm, visit, &out2));
-    CHECK(out2.ok);
-    CHECK(r2.stats().refBlobCount == 1);
-    CHECK(r2.stats().cacheMisses == 0);
+TEST_CASE("cmdstream Present of incompressible pixels round-trips raw") {
+    // xorshift noise: LZ4 cannot shrink it, so the wire carries raw bytes.
+    constexpr int W = 16, H = 16;
+    std::vector<uint8_t> px(static_cast<size_t>(W) * H * 4);
+    uint32_t x = 0x12345678u;
+    for (auto& b : px) {
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        b = static_cast<uint8_t>(x >> 11);
+    }
+    presentRoundTrip(px, W, H, kPresentEncRaw);
 }
 
 TEST_CASE("cmdstream BlobRef fails on cold player cache") {

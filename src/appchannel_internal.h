@@ -6,6 +6,7 @@
 // header: lives in src/, included only by appchannel.cpp and appchannel_test.cpp.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -80,6 +81,15 @@ bool hasMethodForTest(const std::string& name);
 nlohmann::json perfAccumulate(float frameMs);
 nlohmann::json perfCountersSnapshotForTest();
 nlohmann::json perfCountersSnapshotForTest(const Context& ctx);  // T175.4
+
+// 🎯T207 Intercept ge::appchannel::push. While a hook is installed, every push
+// is delivered to it (method, params) and NOT queued to the channel — so a test
+// sees exactly what production code (e.g. the AppChannelLogSink) puts on the
+// wire, with no socket. Pass an empty function to remove the hook. Debug
+// builds only.
+using PushHook = std::function<void(const std::string& method,
+                                    const nlohmann::json& params)>;
+void setPushHookForTest(PushHook hook);
 
 // Reset every session-varying app-channel global (slices, serializers, hit
 // surface/extras, time control, perf window, task queue) to construction

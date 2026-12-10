@@ -350,6 +350,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/render_on_demand_test.cpp \
 	$(ge)/src/Signal_test.cpp \
 	$(ge)/src/render/RefreshRateBoost_test.cpp \
+	$(ge)/src/render/SensorControl_test.cpp \
 	$(ge)/src/wire_input_test.cpp \
 	$(ge)/src/text_input_test.cpp \
 	$(ge)/src/VideoRoundtrip_test.cpp \

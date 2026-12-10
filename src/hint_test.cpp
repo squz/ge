@@ -435,28 +435,29 @@ TEST_CASE("T179: phase durations are independently tunable") {
     CHECK(a0 == doctest::Approx(a1).epsilon(0.02));
 }
 
-TEST_CASE("T179: every built-in Kind is expressible via the public authoring path") {
-    // makeClip routes through public builders; Player(Clip) must fire the
-    // same tag order/monotonic times as Player(Kind).
-    for (Kind kind : {Kind::Tap, Kind::DoubleTap, Kind::LongPress, Kind::Swipe, Kind::Drag,
-                      Kind::PinchZoom, Kind::PinchRotate}) {
-        CAPTURE(int(kind));
-        Params params = noLoop();
-        Clip   clip   = makeClip(kind, params);
-
-        Player viaKind(kind, params);
-        Player viaClip(clip, params);
-
-        auto tagsKind = play(viaKind);
-        auto tagsClip = play(viaClip);
-        REQUIRE(tagsKind.size() == tagsClip.size());
-        REQUIRE(tagsKind.size() == clip.tags.size());
-        for (size_t i = 0; i < tagsKind.size(); ++i) {
-            CHECK(tagsKind[i].tag == tagsClip[i].tag);
-            CHECK(tagsKind[i].t == doctest::Approx(tagsClip[i].t).epsilon(0.01));
-            CHECK(tagsClip[i].tag == clip.tags[i].tag);
-            // Monotonic tag times within each player.
-            if (i > 0) CHECK(tagsClip[i].t >= tagsClip[i - 1].t);
+TEST_CASE("T179/T207: every built-in Kind fires its literal tag sequence") {
+    // Expected sequences are written out, not derived from makeClip: a clip
+    // (or Player(Kind)) that drops, reorders or renames a tag must fail here.
+    struct Row { Kind kind; std::vector<std::string_view> tags; };
+    const Row rows[] = {
+        {Kind::Tap,         {tag::contact, tag::release}},
+        {Kind::DoubleTap,   {tag::contact, tag::release, tag::contact, tag::release}},
+        {Kind::LongPress,   {tag::contact, tag::holdStart, tag::release}},
+        {Kind::Swipe,       {tag::contact, tag::apex, tag::release}},
+        {Kind::Drag,        {tag::contact, tag::apex, tag::release}},
+        {Kind::PinchZoom,   {tag::pinchStart, tag::pinchEnd}},
+        {Kind::PinchRotate, {tag::pinchStart, tag::pinchEnd}},
+    };
+    for (const Row& row : rows) {
+        CAPTURE(int(row.kind));
+        Player p(row.kind, noLoop());
+        const auto fired = play(p);
+        REQUIRE(fired.size() == row.tags.size());
+        for (size_t i = 0; i < fired.size(); ++i) {
+            CAPTURE(i);
+            CHECK(fired[i].tag == row.tags[i]);
+            // Strictly later than the previous tag: each tag is its own moment.
+            if (i > 0) CHECK(fired[i].t > fired[i - 1].t);
         }
     }
 }

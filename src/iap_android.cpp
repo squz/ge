@@ -27,6 +27,7 @@
 
 #include "iap_internal.h"
 #include "iap_entitlement_cache.h"
+#include "iap_local_sku.h"
 
 #if defined(__ANDROID__)
 
@@ -387,16 +388,9 @@ struct AndroidLocalStore : AndroidStore {
         // Remap platform SKUs to android.test.* before handing off.
         std::vector<Product> remapped = next;
         for (auto& p : remapped) {
-            // If the product already has an explicit android.test.* SKU
-            // override, respect it. Otherwise map to android.test.purchased.
-            if (p.sku && !p.sku->android.empty() &&
-                    p.sku->android.rfind("android.test.", 0) == 0) {
-                // Already a test SKU — leave as-is.
-            } else {
-                // Force to android.test.purchased (happy path).
-                if (!p.sku) p.sku = SkuMapping{};
-                p.sku->android = "android.test.purchased";
-            }
+            // Explicit android.test.* overrides are kept; everything else
+            // becomes android.test.purchased (src/iap_local_sku.h).
+            applyAndroidLocalSku(p);
         }
 
         // Populate synthetic localised entries before calling through —

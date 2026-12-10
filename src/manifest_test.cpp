@@ -3,57 +3,21 @@
 //
 // manifest_test.cpp — 🎯T64.5 build manifest reader unit tests
 //
-// Tests the JSON parsing logic in ge::readBuildManifest via the internal
-// helpers, which we reach by duplicating the parsing logic here (it's tiny).
-// The bundle/APK lookup path is platform-specific and exercised in real builds.
+// Tests ge::parseBuildManifestJson, the parser ge::readBuildManifest() calls
+// (src/manifest.cpp). The bundle/APK file lookup (readManifestJson) is NOT
+// covered: no case here calls ge::readBuildManifest(), and there is no
+// integration test for it in the tree.
 
 #include <doctest.h>
+
+#include <ge/manifest.h>
 
 #include <string>
 #include <optional>
 
-// ---------------------------------------------------------------------------
-// Inline the extractor logic (same code as manifest.cpp) so these tests are
-// self-contained and don't require build-system linking tricks for the static
-// helper.  Any divergence here would be caught by the integration test that
-// calls ge::readBuildManifest() in a real build.
-// ---------------------------------------------------------------------------
 namespace {
 
-static std::string extractStringField(const std::string& json, const std::string& key) {
-    std::string needle = "\"" + key + "\"";
-    auto key_pos = json.find(needle);
-    if (key_pos == std::string::npos) return {};
-    auto colon_pos = json.find(':', key_pos + needle.size());
-    if (colon_pos == std::string::npos) return {};
-    auto open_quote = json.find('"', colon_pos + 1);
-    if (open_quote == std::string::npos) return {};
-    auto close_quote = open_quote + 1;
-    while (close_quote < json.size()) {
-        if (json[close_quote] == '"' && json[close_quote - 1] != '\\') break;
-        ++close_quote;
-    }
-    if (close_quote >= json.size()) return {};
-    return json.substr(open_quote + 1, close_quote - open_quote - 1);
-}
-
-struct BuildManifest {
-    std::string tag, git_sha, git_branch, build_timestamp_utc,
-                ge_version, lane, builder;
-};
-
-static std::optional<BuildManifest> parseManifest(const std::string& json) {
-    BuildManifest m;
-    m.tag                 = extractStringField(json, "tag");
-    m.git_sha             = extractStringField(json, "git_sha");
-    m.git_branch          = extractStringField(json, "git_branch");
-    m.build_timestamp_utc = extractStringField(json, "build_timestamp_utc");
-    m.ge_version          = extractStringField(json, "ge_version");
-    m.lane                = extractStringField(json, "lane");
-    m.builder             = extractStringField(json, "builder");
-    if (m.tag.empty() || m.git_sha.empty()) return std::nullopt;
-    return m;
-}
+auto parseManifest(const std::string& json) { return ge::parseBuildManifestJson(json); }
 
 // Canonical manifest blob matching the format produced by tools/ship/manifest.sh.
 constexpr auto kGoodManifest = R"({

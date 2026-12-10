@@ -39,6 +39,13 @@ Sprite loadImage(const std::string& path);
 // backend must be initialized before calling.
 Sprite imageFromSurface(SDL_Surface* surface);
 
+// Premultiply alpha in place on an `SDL_PIXELFORMAT_RGBA32` surface:
+// `c = (c * a + 127) / 255` per colour channel. This is the exact step
+// `imageFromSurface` (and so `loadImage`) runs before the GPU upload; it is
+// public so unit tests exercise the production code with no render backend.
+// The caller guarantees the surface is RGBA32; no conversion happens here.
+void premultiplyRgba8InPlace(SDL_Surface* surface);
+
 // 🎯T124 Write RGBA8 pixels (top-down, tightly packed, `w*h*4` bytes) to a PNG
 // file at `path`. Returns false on bad args or write failure (logged). Used by
 // the headless render-state path; needs no GPU context.

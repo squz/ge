@@ -60,20 +60,24 @@ TEST_CASE("damping is framerate-independent") {
     CHECK(qa.z == doctest::Approx(qb.z).epsilon(0.02));
 }
 
-TEST_CASE("drag sequence is deterministic") {
+// 🎯T207: pinned against a frozen quaternion, not a second DampedRotation fed
+// the same calls (which stays green for any deterministic formula, right or
+// wrong). Ten steps of applyDrag(0.1, 0.05): each rotates about Z (screen-up)
+// by 0.1 rad then about X (screen-right) by 0.05 rad, composed on the left
+// (q = delta * q). The expected components were computed independently in
+// float64 quaternion arithmetic (Python), not by this class.
+TEST_CASE("drag sequence reaches the frozen quaternion") {
     DampedRotation a;
-    DampedRotation b;
-    for (int i = 0; i < 10; ++i) {
-        a.applyDrag(0.1f, 0.05f);
-        b.applyDrag(0.1f, 0.05f);
-    }
+    for (int i = 0; i < 10; ++i) a.applyDrag(0.1f, 0.05f);
 
-    auto qa = a.orientation();
-    auto qb = b.orientation();
-    CHECK(qa.w == doctest::Approx(qb.w));
-    CHECK(qa.x == doctest::Approx(qb.x));
-    CHECK(qa.y == doctest::Approx(qb.y));
-    CHECK(qa.z == doctest::Approx(qb.z));
+    const auto q = a.orientation();  // linalg float4 = {x, y, z, w}
+    constexpr float kTol = 1e-5f;
+    CHECK(std::abs(q.x - 0.2369855114f)  < kTol);
+    CHECK(std::abs(q.y - (-0.0118591599f)) < kTol);
+    CHECK(std::abs(q.z - 0.4742675636f)  < kTol);
+    CHECK(std::abs(q.w - 0.8478015722f)  < kTol);
+    // Still a unit quaternion.
+    CHECK(std::abs(linalg::length(q) - 1.0f) < kTol);
 }
 
 // 🎯T122/T123 — the camera basis parameterises the rotation axes; the default
