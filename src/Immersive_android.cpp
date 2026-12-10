@@ -14,7 +14,7 @@
 
 namespace ge {
 
-void applyImmersive(bool enabled) {
+void applyImmersive(bool enabled, bool /*hideStatusBar: iOS only*/) {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
     if (!env) {
         SPDLOG_WARN("applyImmersive: SDL_GetAndroidJNIEnv returned null");

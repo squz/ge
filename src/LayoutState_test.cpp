@@ -12,6 +12,7 @@
 #include <ge/Protocol.h>
 #include <ge/SessionHost.h>
 
+#include "Immersive.h"
 #include "render/LayoutState.h"
 
 #include <cstring>
@@ -215,4 +216,15 @@ TEST_CASE("orientationHintFromPlist turns UISupportedInterfaceOrientations into 
     CHECK(orientationHintFromPlist({}).empty());
     CHECK(orientationHintFromPlist({"UIInterfaceOrientationPortraitish", "Portrait",
                                     "UIInterfaceOrientation"}).empty());
+}
+
+TEST_CASE("a direct iOS host hides the status bar unless the app asks for it") {  // 🎯T162
+    ge::SessionHostConfig c;
+    CHECK_FALSE(c.immersive);
+    CHECK_FALSE(c.showStatusBar);
+    CHECK(ge::hidesStatusBar(c));  // the default: hidden, no plist key or code
+    c.showStatusBar = true;
+    CHECK_FALSE(ge::hidesStatusBar(c));  // the opt-out
+    c.immersive = true;
+    CHECK(ge::hidesStatusBar(c));  // immersive always takes the whole screen
 }

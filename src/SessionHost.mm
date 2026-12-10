@@ -359,7 +359,7 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
     }
 
     DirectRenderHost host(config, server && server->nullBackend);
-    applyImmersive(config.immersive);
+    applyImmersive(config.immersive, hidesStatusBar(config));  // 🎯T162
 
     if (server && server->active) {
         host.setServerFrameSink(server->sink, server->active,
@@ -461,7 +461,7 @@ int renderBatch(Factory factory, SessionHostConfig config,
     config.headless = false;   // direct host, no stream broker / wire
     config.hidden   = true;    // unmapped window — nothing shown
     DirectRenderHost host(config);
-    applyImmersive(false);
+    applyImmersive(false, false);
     debug::internal::bindContext(host.context());  // 🎯T174
     RunConfig rc = factory(host.context());
     host.setEventHandler(rc.onEvent);

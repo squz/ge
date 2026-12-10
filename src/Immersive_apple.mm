@@ -24,7 +24,7 @@
 
 namespace {
 
-bool g_immersive = false;
+bool g_hideStatusBar = false;
 
 void geSwizzlePrefersStatusBarHidden(Class cls) {
     if (!cls) return;
@@ -40,7 +40,7 @@ void geSwizzlePrefersStatusBarHidden(Class cls) {
     // entry and must be swizzled separately (SDL_uikitviewcontroller).
     IMP originalImp = method_getImplementation(orig);
     IMP blockImp = imp_implementationWithBlock(^BOOL(id self) {
-        if (g_immersive) return YES;
+        if (g_hideStatusBar) return YES;
         using OrigFn = BOOL (*)(id, SEL);
         return ((OrigFn)originalImp)(self, sel);
     });
@@ -59,7 +59,7 @@ void geSwizzleStatusBarAnimation(Class cls) {
     IMP originalImp = method_getImplementation(orig);
     IMP blockImp = imp_implementationWithBlock(
         ^UIStatusBarAnimation(id self) {
-            if (g_immersive) return UIStatusBarAnimationFade;
+            if (g_hideStatusBar) return UIStatusBarAnimationFade;
             using OrigFn = UIStatusBarAnimation (*)(id, SEL);
             return ((OrigFn)originalImp)(self, sel);
         });
@@ -119,9 +119,12 @@ void geUpdateStatusBarAppearance() {
 
 namespace ge {
 
-void applyImmersive(bool enabled) {
-    g_immersive = enabled;
-    SPDLOG_INFO("applyImmersive(iOS): statusBar hidden={}", enabled);
+void applyImmersive(bool immersive, bool hideStatusBar) {
+    // 🎯T162 The status bar is hidden by default (hidesStatusBar), not only
+    // under immersive; g_hideStatusBar is the "hide it" switch the swizzles read.
+    g_hideStatusBar = hideStatusBar;
+    SPDLOG_INFO("applyImmersive(iOS): immersive={} statusBar hidden={}", immersive,
+                hideStatusBar);
 
     void (^apply)(void) = ^{
         geUpdateStatusBarAppearance();

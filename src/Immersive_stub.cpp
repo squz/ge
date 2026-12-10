@@ -8,6 +8,6 @@
 
 namespace ge {
 
-void applyImmersive(bool /*enabled*/) {}
+void applyImmersive(bool /*immersive*/, bool /*hideStatusBar*/) {}
 
 } // namespace ge
