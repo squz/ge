@@ -8,6 +8,12 @@
 #   tools/vkprobe/build-cli.sh            # build only -> build/ge-vkprobe-arm64
 #   tools/vkprobe/build-cli.sh --run      # build, then run on every adb device
 #
+# --run exit status (🎯T213): 0 when every device's probe exited 0 (accept) or 1
+# (reject — a decision, not a failure). Non-zero when no device is connected,
+# when adb could not run the probe, or when the probe exited any other way
+# (crash, signal death shows as 128+N, missing binary). All devices are still
+# tried before the script fails.
+#
 # Only vkGetInstanceProcAddr is linked (Vulkan 1.0, API 24); all 1.1+ entry
 # points are resolved dynamically, so the binary runs at low minSdk and simply
 # rejects devices whose loader lacks a 1.1 entry point.
@@ -44,11 +50,34 @@ echo "built $OUT"
 
 [[ "${1:-}" == "--run" ]] || exit 0
 
-for dev in $(adb devices | awk 'NR>1 && $2=="device"{print $1}'); do
+devices="$(adb devices | awk 'NR>1 && $2=="device"{print $1}')"
+if [[ -z "$devices" ]]; then
+  echo "error: --run needs a connected adb device; none found" >&2
+  exit 1
+fi
+
+failures=0
+for dev in $devices; do
   model="$(adb -s "$dev" shell getprop ro.product.model | tr -d '\r')"
   echo "── $model ($dev) ──"
   adb -s "$dev" push "$OUT" /data/local/tmp/ge-vkprobe >/dev/null
   adb -s "$dev" shell chmod 755 /data/local/tmp/ge-vkprobe
-  adb -s "$dev" shell /data/local/tmp/ge-vkprobe || true
+  # The probe's own status travels back in-band: older adb shells report 0 for
+  # any remote command, and a signal death only shows as the shell's $? (128+N).
+  raw="$(adb -s "$dev" shell '/data/local/tmp/ge-vkprobe; echo "ge-vkprobe-exit=$?"' | tr -d '\r')" || raw=""
+  printf '%s\n' "$raw" | sed '/^ge-vkprobe-exit=/d'
+  rc="$(printf '%s\n' "$raw" | sed -n 's/^ge-vkprobe-exit=//p' | tail -n 1)"
+  case "$rc" in
+    0) echo "→ accept (exit 0)" ;;
+    1) echo "→ reject (exit 1): ge falls back to GLES3 on this device" ;;
+    *)
+      echo "error: probe on $model ($dev) did not run to a decision (exit '${rc:-none}')" >&2
+      failures=$((failures + 1))
+      ;;
+  esac
   echo
 done
+if (( failures > 0 )); then
+  echo "error: $failures device(s) failed to run the probe" >&2
+  exit 1
+fi

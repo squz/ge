@@ -21,7 +21,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 # runs the 24-cell e2e matrix via the sample's Module.mk integration.
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
         ledger-check ledger-land ship-test render-test release-surface-oracle-test matrix-check-test \
-        python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
+        python-test dispatch-null-safety-test release-surface-test ndk-discovery-test tool-scripts-test \
         protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
         prebuild-libge prebuild-libge-ios-arm64 prebuild-libge-ios-arm64-simulator \
@@ -177,6 +177,16 @@ ledger-land:
 # `bullseye` so a reintroduced `$(ls …)` capture is caught at /cv time.
 ndk-discovery-test:
 	@tools/test-android-ndk.sh
+
+# 🎯T213: tool scripts that claim success must exit non-zero when the artifact
+# they name is missing (wire-icons, ship/build+release, patch-dawn, vkprobe,
+# tiltbuggy oracle build). Fixture-driven, a few seconds; no device is touched
+# (vkprobe runs against a fake adb). Wired into `bullseye` on its own line so
+# the recipe body above is not edited.
+tool-scripts-test:
+	@tools/test-tool-scripts.sh
+
+bullseye: tool-scripts-test
 
 # 🎯T128.6: prove running stream-server processes are fully headless — no GPU
 # user client, no window, no GPU memory, no Metal frames in a sample. Run while

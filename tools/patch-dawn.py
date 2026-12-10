@@ -15,13 +15,24 @@ import pathlib
 import sys
 
 def patch(path, old, new, *, label=None):
-    text = path.read_text()
+    """Apply one snippet replacement. Returns True when the file ends up
+    patched (applied now, or already applied), False when the snippet is
+    absent or the file is unreadable (🎯T213: the caller must not report
+    success after a False)."""
+    name = label or path.name
+    try:
+        text = path.read_text()
+    except OSError as e:
+        print(f"  ERROR: cannot read {name}: {e}", file=sys.stderr)
+        return False
+    if new in text:
+        print(f"  Already patched {name}")
+        return True
     if old not in text:
-        name = label or path.name
-        print(f"  WARNING: patch target not found in {name}", file=sys.stderr)
+        print(f"  ERROR: patch target not found in {name}", file=sys.stderr)
         return False
     path.write_text(text.replace(old, new, 1))
-    print(f"  Patched {label or path.name}")
+    print(f"  Patched {name}")
     return True
 
 
@@ -31,17 +42,18 @@ def main():
         sys.exit(1)
 
     vk = pathlib.Path(sys.argv[1]) / "src" / "dawn" / "native" / "vulkan"
+    results = []
 
     # ── DeviceVk.h: declare HasFencedDeleter() ───────────────
-    patch(
+    results.append(patch(
         vk / "DeviceVk.h",
         "MutexProtected<FencedDeleter>& GetFencedDeleter() const;",
         "MutexProtected<FencedDeleter>& GetFencedDeleter() const;\n"
         "    bool HasFencedDeleter() const;",
-    )
+    ))
 
     # ── DeviceVk.cpp: implement HasFencedDeleter() ───────────
-    patch(
+    results.append(patch(
         vk / "DeviceVk.cpp",
         "MutexProtected<FencedDeleter>& Device::GetFencedDeleter() const {\n"
         "    return *mDeleter;\n"
@@ -53,10 +65,10 @@ def main():
         "bool Device::HasFencedDeleter() const {\n"
         "    return mDeleter != nullptr;\n"
         "}",
-    )
+    ))
 
     # ── UniqueVkHandle.h: null-safe destructor & move-assign ─
-    patch(
+    results.append(patch(
         vk / "UniqueVkHandle.h",
         # destructor
         "    ~UniqueVkHandle() {\n"
@@ -70,8 +82,8 @@ def main():
         "        }\n"
         "    }",
         label="UniqueVkHandle.h (destructor)",
-    )
-    patch(
+    ))
+    results.append(patch(
         vk / "UniqueVkHandle.h",
         # move-assignment: existing handle cleanup
         "            if (mHandle != VK_NULL_HANDLE) {\n"
@@ -81,10 +93,10 @@ def main():
         "                mDevice->GetFencedDeleter()->DeleteWhenUnused(mHandle);\n"
         "            }",
         label="UniqueVkHandle.h (move-assign)",
-    )
+    ))
 
     # ── SwapChainVk.cpp: graceful DetachFromSurfaceImpl ──────
-    patch(
+    results.append(patch(
         vk / "SwapChainVk.cpp",
         "void SwapChain::DetachFromSurfaceImpl() {\n"
         "    if (mTexture != nullptr) {\n"
@@ -161,8 +173,13 @@ def main():
         "    }\n"
         "}",
         label="SwapChainVk.cpp (DetachFromSurfaceImpl)",
-    )
+    ))
 
+    failed = results.count(False)
+    if failed:
+        print(f"ERROR: {failed} of {len(results)} Dawn patches were NOT applied "
+              "(snippet absent — Dawn source drifted?)", file=sys.stderr)
+        sys.exit(1)
     print("Dawn patches applied.")
 
 

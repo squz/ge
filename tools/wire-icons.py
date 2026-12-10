@@ -22,6 +22,12 @@
 # wherever it doesn't need to touch anything.
 #
 # Invoked from `make ge/app-icons` after icon assets are generated.
+#
+# Exit status (🎯T213): 0 when every named file is wired (patched, or already
+# wired). 1 when any named file is missing or cannot be patched (a plist with
+# no </dict>, a CMakeLists with no add_executable(), a manifest with no
+# <application>) — the script never reports success for wiring it did not do.
+# --no-ios / --no-android drop a platform the project does not have.
 
 import argparse
 import re
@@ -29,13 +35,16 @@ import sys
 from pathlib import Path
 
 
+class WireError(Exception):
+    """A named file is missing or cannot be patched."""
+
+
 def patch_info_plist(path: Path) -> bool:
     """Insert <key>CFBundleIconName</key><string>AppIcon</string> before the
-    root </dict> if absent. Returns True if the file was modified."""
+    root </dict> if absent. Returns True if the file was modified; raises
+    WireError if the file is missing or cannot be patched."""
     if not path.is_file():
-        print(f"wire-icons: skipping iOS Info.plist (not found): {path}",
-              file=sys.stderr)
-        return False
+        raise WireError(f"iOS Info.plist not found: {path}")
     text = path.read_text()
     if "<key>CFBundleIconName</key>" in text:
         return False
@@ -43,9 +52,7 @@ def patch_info_plist(path: Path) -> bool:
     # case the plist has nested dicts.
     idx = text.rfind("</dict>")
     if idx < 0:
-        print(f"wire-icons: malformed plist (no </dict>): {path}",
-              file=sys.stderr)
-        return False
+        raise WireError(f"malformed plist (no </dict>): {path}")
     line_start = text.rfind("\n", 0, idx) + 1
     # Pick up the indent from the nearest preceding <key> tag so the
     # insert matches the surrounding style. The closing </dict> often
@@ -84,9 +91,7 @@ def patch_cmakelists(path: Path) -> bool:
     """Append the Assets.xcassets target_sources block to an iOS CMakeLists
     if absent. Returns True if modified."""
     if not path.is_file():
-        print(f"wire-icons: skipping iOS CMakeLists (not found): {path}",
-              file=sys.stderr)
-        return False
+        raise WireError(f"iOS CMakeLists not found: {path}")
     text = path.read_text()
     if "APP_ICON_XCASSETS" in text:
         return False
@@ -94,9 +99,8 @@ def patch_cmakelists(path: Path) -> bool:
     m = re.search(r"^[ \t]*add_executable\(\s*([A-Za-z_][A-Za-z0-9_-]*)\b",
                   text, re.MULTILINE)
     if not m:
-        print(f"wire-icons: cannot find add_executable() in {path} — "
-              "leaving CMakeLists untouched", file=sys.stderr)
-        return False
+        raise WireError(f"cannot find add_executable() in {path} "
+                        "(CMakeLists left untouched)")
     target = m.group(1)
     block = _CMAKE_BLOCK.replace("__TARGET__", target)
     new_text = text.rstrip() + "\n" + block
@@ -110,16 +114,12 @@ def patch_android_manifest(path: Path) -> bool:
     """Ensure android:icon and android:roundIcon attributes on the
     <application> element. Returns True if modified."""
     if not path.is_file():
-        print(f"wire-icons: skipping AndroidManifest (not found): {path}",
-              file=sys.stderr)
-        return False
+        raise WireError(f"AndroidManifest not found: {path}")
     text = path.read_text()
     # Find the <application ... > opening tag (may span multiple lines).
     m = re.search(r"<application\b([^>]*?)(/?>)", text, re.DOTALL)
     if not m:
-        print(f"wire-icons: no <application> tag in {path}",
-              file=sys.stderr)
-        return False
+        raise WireError(f"no <application> tag in {path}")
     attrs_text, close = m.group(1), m.group(2)
     new_attrs = attrs_text
     changed = False
@@ -156,12 +156,33 @@ def main() -> int:
                     type=Path,
                     default=Path("android/app/src/main/AndroidManifest.xml"),
                     help="Path to AndroidManifest.xml")
+    ap.add_argument("--no-ios", action="store_true",
+                    help="Skip the iOS patches (project has no iOS tree)")
+    ap.add_argument("--no-android", action="store_true",
+                    help="Skip the Android patch (project has no Android tree)")
     args = ap.parse_args()
 
+    steps = []
+    if not args.no_ios:
+        steps.append(("Info.plist", patch_info_plist, args.ios_info_plist))
+        steps.append(("CMakeLists", patch_cmakelists, args.ios_cmakelists))
+    if not args.no_android:
+        steps.append(("AndroidManifest", patch_android_manifest,
+                      args.android_manifest))
+
     any_change = False
-    any_change |= patch_info_plist(args.ios_info_plist)
-    any_change |= patch_cmakelists(args.ios_cmakelists)
-    any_change |= patch_android_manifest(args.android_manifest)
+    failures = 0
+    # Attempt every step so one run reports every problem, then fail once.
+    for label, patch, path in steps:
+        try:
+            any_change |= patch(path)
+        except WireError as e:
+            print(f"wire-icons: error: {e}", file=sys.stderr)
+            failures += 1
+    if failures:
+        print(f"wire-icons: FAILED — {failures} of {len(steps)} patch(es) "
+              "could not be applied", file=sys.stderr)
+        return 1
     if not any_change:
         print("wire-icons: nothing to do (project already wired)")
     return 0
