@@ -2073,10 +2073,35 @@ find_android_apk_debug() {
     echo "$APP_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
 }
 
+# The release build type signs only with the Play upload key (🎯T225); with no
+# key in the environment Gradle writes app-release-unsigned.apk, which no
+# device installs. Sign a copy with the local debug key for the cell. The
+# product's own output is left untouched.
 find_android_apk_release() {
     local unsigned="$APP_DIR/android/app/build/outputs/apk/release/app-release-unsigned.apk"
     local signed="$APP_DIR/android/app/build/outputs/apk/release/app-release.apk"
-    if [[ -f "$signed" ]]; then echo "$signed"; else echo "$unsigned"; fi
+    if [[ -f "$signed" ]]; then echo "$signed"; return 0; fi
+    [[ -f "$unsigned" ]] || { echo "$unsigned"; return 0; }
+    local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+    local apksigner="" candidate
+    for candidate in "$sdk"/build-tools/*/apksigner; do
+        [[ -x "$candidate" ]] && apksigner="$candidate"   # glob sorts; keep the newest
+    done
+    local keystore="$HOME/.android/debug.keystore"
+    if [[ -z "$apksigner" || ! -f "$keystore" ]]; then
+        echo "find_android_apk_release: need apksigner and $keystore to sign $unsigned" >&2
+        echo "$unsigned"
+        return 0
+    fi
+    local out="$ARTIFACTS/app-release-debugsigned.apk"
+    mkdir -p "$ARTIFACTS"
+    "$apksigner" sign --ks "$keystore" --ks-pass pass:android --key-pass pass:android \
+        --ks-key-alias androiddebugkey --out "$out" "$unsigned" >&2 || {
+        echo "find_android_apk_release: apksigner failed on $unsigned" >&2
+        echo "$unsigned"
+        return 0
+    }
+    echo "$out"
 }
 
 find_android_apk() {

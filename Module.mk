@@ -880,11 +880,12 @@ web:
 # Parent Makefile sets APP_ID (bundle id / package) and APP_NAME before
 # calling. APP_DISPLAY_NAME defaults to APP_NAME; override for a prettier
 # on-device name while keeping APP_NAME as the lowercase binary name.
+# IAP=1 opts the Android project into ge::iap (ge.IapBridge + Play Billing).
 .PHONY: ge/android-init
 ge/android-init:
 	@if [ -z "$(APP_ID)" ] || [ -z "$(APP_NAME)" ]; then \
 		echo "Error: set APP_ID and APP_NAME"; exit 1; fi
-	$(ge)/tools/init-android.sh "$(APP_ID)" "$(APP_DISPLAY_NAME)"
+	GE_IAP="$(if $(filter 1,$(IAP)),1,0)" $(ge)/tools/init-android.sh "$(APP_ID)" "$(APP_DISPLAY_NAME)"
 
 .PHONY: ge/ios-init
 ge/ios-init:

@@ -194,7 +194,12 @@ AndroidStore::AndroidStore() {
     }
     jclass cls = env.env->FindClass("ge/IapBridge");
     if (!cls) {
-        SPDLOG_ERROR("AndroidStore: ge.IapBridge class not found");
+        // A failed FindClass leaves NoClassDefFoundError pending; clear it or
+        // the next JNI call aborts. The template leaves IapBridge out unless
+        // the game opts in (🎯T225).
+        env.env->ExceptionClear();
+        SPDLOG_ERROR("AndroidStore: ge.IapBridge class not found — set geIap=true in "
+                     "android/gradle.properties to include ge::iap's Play Billing bridge");
         return;
     }
     jmethodID ctor = env.env->GetMethodID(cls, "<init>", "(Landroid/app/Activity;)V");

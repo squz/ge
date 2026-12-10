@@ -81,6 +81,7 @@ ruby-test:
 python-test:
 	@python3 tools/test_verify_manifest.py
 	@python3 tools/test_verify_prebuilds.py
+	@python3 tools/test_templates.py
 
 # 🎯T183/🎯T202: ship lanes reach fastlane only through `spyder fastlane`,
 # check secrets before mutating anything, and build versioned lanes from the
