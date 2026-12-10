@@ -1,0 +1,9 @@
+# Ruby dependencies for this app's iOS build (written by `make ge/ios-init`).
+# ge's tools/ios-build/build_project.rb generates the Xcode project with the
+# xcodeproj gem (`make ge/ios` runs `bundle exec ruby ios/project.rb`), and
+# fastlane is the store path (`spyder fastlane --studio <org> -- ...`).
+# Install once with `bundle install`. Version ranges mirror ge's own Gemfile.
+source "https://rubygems.org"
+
+gem "xcodeproj", "~> 1.27"
+gem "fastlane", "~> 2.234"

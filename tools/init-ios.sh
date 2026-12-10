@@ -69,5 +69,14 @@ subst() {
 subst "$TEMPLATE_DIR/project.rb.in" > "$OUT_DIR/project.rb"
 subst "$TEMPLATE_DIR/Info.plist.in" > "$OUT_DIR/Info.plist"
 
+# `make ge/ios` runs `bundle exec ruby ios/project.rb` from the app root, which
+# needs a Gemfile there. Keep an app's own Gemfile; write ge's otherwise.
+if [ -f "$(pwd)/Gemfile" ]; then
+    echo "Keeping existing Gemfile."
+else
+    cp "$TEMPLATE_DIR/Gemfile.in" "$(pwd)/Gemfile"
+    echo "Wrote Gemfile (xcodeproj + fastlane); run 'bundle install' once."
+fi
+
 echo "Done. Generate and build with:"
 echo "  make ge/ios"

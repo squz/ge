@@ -37,6 +37,20 @@ class IosTemplate(unittest.TestCase):
         # App Store Connect: "Invalid Bundle OS Type code … must be one of [APPL]".
         self.assertEqual(self.plist.get('CFBundlePackageType'), 'APPL')
 
+    def test_writes_gemfile_for_bundle_exec(self):
+        # make ge/ios runs `bundle exec ruby ios/project.rb` in the app root.
+        gemfile = (Path(self.tmp.name) / 'Gemfile').read_text()
+        self.assertRegex(gemfile, r'gem "xcodeproj"')
+
+    def test_keeps_an_existing_gemfile(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / 'Gemfile').write_text('# mine\n')
+        r = subprocess.run([str(GE / 'tools' / 'init-ios.sh'), 'com.example.keep', 'Keep'],
+                           cwd=tmp.name, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((Path(tmp.name) / 'Gemfile').read_text(), '# mine\n')
+
     def test_versions_come_from_project_rb(self):
         self.assertEqual(self.plist['CFBundleShortVersionString'], '$(MARKETING_VERSION)')
         self.assertEqual(self.plist['CFBundleVersion'], '$(CURRENT_PROJECT_VERSION)')
