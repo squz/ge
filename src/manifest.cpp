@@ -83,10 +83,12 @@ static std::string readManifestJson() {
     return {};
 }
 
+} // namespace
+
 // ---------------------------------------------------------------------------
 // Parse a BuildManifest from a JSON string. Returns nullopt on parse failure.
 // ---------------------------------------------------------------------------
-static std::optional<BuildManifest> parseManifest(const std::string& json) {
+std::optional<BuildManifest> parseBuildManifestJson(const std::string& json) {
     BuildManifest m;
     m.tag                 = extractStringField(json, "tag");
     m.git_sha             = extractStringField(json, "git_sha");
@@ -103,8 +105,6 @@ static std::optional<BuildManifest> parseManifest(const std::string& json) {
     return m;
 }
 
-} // namespace
-
 std::optional<BuildManifest> readBuildManifest() {
     static std::once_flag s_flag;
     static std::optional<BuildManifest> s_result;
@@ -112,7 +112,7 @@ std::optional<BuildManifest> readBuildManifest() {
     std::call_once(s_flag, []() {
         auto json = readManifestJson();
         if (!json.empty()) {
-            s_result = parseManifest(json);
+            s_result = parseBuildManifestJson(json);
         }
     });
 

@@ -27,6 +27,7 @@
 // binary can never open a socket to a developer's LAN. See AppChannelLogSink.
 #ifndef NDEBUG
 #include <ge/appchannel.h>  // structured log push
+#include "log_internal.h"
 #include <spdlog/sinks/base_sink.h>
 
 #include <chrono>
@@ -93,6 +94,14 @@ protected:
 };
 
 }  // namespace
+
+// 🎯T207 Test seam: the production sink, so a unit test can log through it and
+// observe the push (via appchannel::detail::setPushHookForTest).
+namespace detail {
+spdlog::sink_ptr makeAppChannelLogSinkForTest() {
+    return std::make_shared<AppChannelLogSink>();
+}
+}  // namespace detail
 #endif  // NDEBUG
 
 void install(std::string subsystem) {

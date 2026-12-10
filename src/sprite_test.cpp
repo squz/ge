@@ -241,7 +241,12 @@ TEST_CASE("🎯T135 Sprite is move-only (copy deleted, move enabled)") {
     static_assert(!std::is_copy_assignable_v<Sprite>,    "Sprite must not be copy-assignable");
     static_assert(std::is_move_constructible_v<Sprite>,  "Sprite must be move-constructible");
     static_assert(std::is_move_assignable_v<Sprite>,     "Sprite must be move-assignable");
-    CHECK(true);  // the contract is the static_asserts above
+    // The contract is the static_asserts above, which fail the build; the
+    // assertions below make the same claims at run time through the traits.
+    CHECK_FALSE(std::is_copy_constructible_v<Sprite>);
+    CHECK_FALSE(std::is_copy_assignable_v<Sprite>);
+    CHECK(std::is_move_constructible_v<Sprite>);
+    CHECK(std::is_move_assignable_v<Sprite>);
 }
 
 TEST_CASE("🎯T135 move-construct transfers handles and nulls the source") {

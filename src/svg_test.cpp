@@ -105,20 +105,30 @@ TEST_CASE("hitTestSvgAt: centre hit returns the element directly under the point
     CHECK(el.getAttribute("id") == "left");
 }
 
-TEST_CASE("hitTestSvgAt: drop into the gap finds the nearer element within radius") {
+TEST_CASE("hitTestSvgAt: gap probe on the east side finds the right-hand element") {
     auto doc = lunasvg::Document::loadFromData(kTwoButtonsSvg.data(),
                                                kTwoButtonsSvg.size());
     REQUIRE(doc);
 
-    // (7, 4) is in the gap. With a 3px radius, the east sample point at
-    // (10, 4) lands on the right button — but the west sample at (4, 4)
-    // lands on the left. The ring is traversed E first per the order in
-    // the implementation, so the right wins; the point being that
-    // *some* element is selected.
-    auto el = ge::hitTestSvgAt(*doc, 7.0f, 4.0f, /*radiusPx=*/3.0f);
+    // (9.5, 4) is in the gap (6..10), 0.5px from the right button. With a 3px
+    // radius the east sample (12.5, 4) is inside "right"; the west sample
+    // (6.5, 4) is still in the gap, so only the right button is reachable.
+    auto el = ge::hitTestSvgAt(*doc, 9.5f, 4.0f, /*radiusPx=*/3.0f);
     REQUIRE(el);
-    const auto id = el.getAttribute("id");
-    CHECK((id == "left" || id == "right"));
+    CHECK(el.getAttribute("id") == "right");
+}
+
+TEST_CASE("hitTestSvgAt: gap probe on the west side finds the left-hand element") {
+    auto doc = lunasvg::Document::loadFromData(kTwoButtonsSvg.data(),
+                                               kTwoButtonsSvg.size());
+    REQUIRE(doc);
+
+    // (6.5, 4) is in the gap, 0.5px from the left button. The west sample
+    // (3.5, 4) is inside "left"; the east sample (9.5, 4) is still in the
+    // gap, so only the left button is reachable.
+    auto el = ge::hitTestSvgAt(*doc, 6.5f, 4.0f, /*radiusPx=*/3.0f);
+    REQUIRE(el);
+    CHECK(el.getAttribute("id") == "left");
 }
 
 TEST_CASE("hitTestSvgAt: zero radius reduces to plain elementFromPoint") {
@@ -130,7 +140,7 @@ TEST_CASE("hitTestSvgAt: zero radius reduces to plain elementFromPoint") {
     auto el = ge::hitTestSvgAt(*doc, 7.0f, 4.0f, /*radiusPx=*/0.0f);
     CHECK_FALSE(el);
 
-    // Same point with non-zero radius does hit (covered by prior test).
+    // Non-zero radius hits from the same gap (covered by the gap-probe cases).
 }
 
 TEST_CASE("hitTestSvgAt: far from any element returns invalid element even with radius") {

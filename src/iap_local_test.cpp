@@ -11,10 +11,12 @@
 //      owned(), and buy() flow work regardless.
 //   3. The Android local-mode SKU translation contract: products with an
 //      explicit android.test.* sku override retain it; all others map to
-//      android.test.purchased.
-//   4. The StoreKit.storekit missing-file path is documented (iOS-only,
-//      verified at device-test time via the smoke-test matrix — not unit
-//      testable on desktop because StoreKitTest.framework is absent).
+//      android.test.purchased. The cases call applyAndroidLocalSku
+//      (src/iap_local_sku.h), the same function AndroidLocalStore::setCatalogue
+//      in iap_android.cpp calls, so changing the production remap fails them.
+//
+// Not covered here: the iOS StoreKit.storekit missing-file path (see the
+// comment at the end of this file). It is device-only and has no case.
 //
 // Note: the store singleton is shared across all iap tests in the same
 // test binary — GE_IAP_MODE is consulted only once at first call.
@@ -24,6 +26,8 @@
 
 #include <doctest.h>
 #include <ge/iap.h>
+
+#include "iap_local_sku.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -38,16 +42,10 @@ bool listed(const std::vector<iap::LocalisedProduct>& list, const std::string& i
                        [&](const auto& p) { return p.id == id; });
 }
 
-// Helper: assert a SkuMapping resolves correctly on Android.
-// This validates the contract without touching the JNI bridge.
-// The rule: if sku.android starts with "android.test.", keep it;
-// otherwise map to "android.test.purchased".
-std::string resolveAndroidLocalSku(const iap::Product& p) {
-    if (p.sku && !p.sku->android.empty() &&
-            p.sku->android.rfind("android.test.", 0) == 0) {
-        return p.sku->android;
-    }
-    return "android.test.purchased";
+// Resolve a product's Android local-mode SKU through the production remap.
+std::string resolveAndroidLocalSku(iap::Product p) {
+    iap::detail::applyAndroidLocalSku(p);
+    return p.sku->android;
 }
 
 } // namespace
@@ -149,7 +147,7 @@ TEST_CASE("iap local: SkuMapping does not affect local-id flow under stub") {
     CHECK_FALSE(iap::owned("android.test.purchased"));
 }
 
-// ── iOS StoreKit.storekit missing-file documentation ───────────────────────
+// ── iOS StoreKit.storekit missing-file: not testable here ──────────────────
 //
 // iOS-specific behaviour (SKTestSession missing file → fallback + warn) is
 // NOT unit-testable on desktop: GEStoreKit2LocalBridgeImpl is absent from
@@ -173,9 +171,6 @@ TEST_CASE("iap local: SkuMapping does not affect local-id flow under stub") {
 //   2. Remove StoreKit.storekit from Copy Bundle Resources.
 //   3. Launch and check os_log for the warning above.
 //   4. Re-add and verify products() is non-empty.
-
-TEST_CASE("iap local: iOS missing-storekit documented (see comment above)") {
-    // Placeholder test that documents the contract and always passes.
-    // Substantive verification happens in the device matrix cells.
-    CHECK(true);
-}
+//
+// There is deliberately no TEST_CASE for this path: a case that cannot fail
+// on desktop would only report coverage that does not exist.

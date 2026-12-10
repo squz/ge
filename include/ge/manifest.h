@@ -49,4 +49,10 @@ struct BuildManifest {
 // Thread-safe: result is computed once and cached after the first call.
 std::optional<BuildManifest> readBuildManifest();
 
+// parseBuildManifestJson() — the pure parsing half of readBuildManifest(), with
+// no file or bundle lookup. Returns nullopt unless both `tag` and `git_sha` are
+// present and non-empty. Exposed so the unit tests exercise the production
+// parser (🎯T207).
+std::optional<BuildManifest> parseBuildManifestJson(const std::string& json);
+
 } // namespace ge

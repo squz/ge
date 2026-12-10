@@ -14,12 +14,24 @@ Px pixelAt(const ge::TextPixels& p, int x, int y) {
     return Px{base[0], base[1], base[2], base[3]};
 }
 
+// 🎯T207: a missing system font FAILS the case. Returning early would count the
+// case as passed with no assertion run. Every supported unit-test host has a
+// system sans-serif face; if one does not, that is a broken host, not a pass.
+ge::FontRef requireSystemSans() {
+    ge::FontRef font;
+    try {
+        font = ge::resolveFont("system:sans-serif");
+    } catch (const std::exception& e) {
+        FAIL("resolveFont(\"system:sans-serif\") threw: " << e.what());
+    }
+    REQUIRE_FALSE(font.path.empty());
+    return font;
+}
+
 } // namespace
 
 TEST_CASE("rasterizeTextToPixels: 'A' at 24pt produces valid dimensions and real ink") {
-    ge::FontRef font;
-    try { font = ge::resolveFont("system:sans-serif"); }
-    catch (const std::exception&) { return; }  // skip on CI without fonts
+    ge::FontRef font = requireSystemSans();
 
     ge::TextPixels px = ge::rasterizeTextToPixels("A", font, 24.0f, {1.0f, 1.0f, 1.0f, 1.0f});
 
@@ -43,13 +55,11 @@ TEST_CASE("rasterizeTextToPixels: 'A' at 24pt produces valid dimensions and real
 }
 
 TEST_CASE("rasterizeTextToPixels: premultiplied alpha invariant (R <= A)") {
-    ge::FontRef font;
-    try { font = ge::resolveFont("system:sans-serif"); }
-    catch (const std::exception&) { return; }
+    ge::FontRef font = requireSystemSans();
 
     // White text: R = G = B = A for any glyph alpha. Premul: r = alpha, a = alpha.
     ge::TextPixels px = ge::rasterizeTextToPixels("A", font, 24.0f, {1.0f, 1.0f, 1.0f, 1.0f});
-    if (px.isNull()) return;
+    REQUIRE_FALSE(px.isNull());
 
     for (int y = 0; y < px.height; ++y) {
         for (int x = 0; x < px.width; ++x) {
@@ -69,9 +79,7 @@ TEST_CASE("rasterizeTextToPixels: empty font path returns null") {
 }
 
 TEST_CASE("rasterizeTextToPixels: empty string returns null") {
-    ge::FontRef font;
-    try { font = ge::resolveFont("system:sans-serif"); }
-    catch (const std::exception&) { return; }
+    ge::FontRef font = requireSystemSans();
 
     ge::TextPixels px = ge::rasterizeTextToPixels("", font, 24.0f, {1.0f, 1.0f, 1.0f, 1.0f});
     CHECK(px.isNull());
@@ -80,9 +88,7 @@ TEST_CASE("rasterizeTextToPixels: empty string returns null") {
 // UTF-8 multi-byte must become one FreeType codepoint — not Latin-1 per byte
 // (which rendered "Réunion" as "RÃ©union" / Ã + © for U+00E9).
 TEST_CASE("rasterizeTextToPixels: UTF-8 multi-byte is one glyph not Latin-1 bytes") {
-    ge::FontRef font;
-    try { font = ge::resolveFont("system:sans-serif"); }
-    catch (const std::exception&) { return; }
+    ge::FontRef font = requireSystemSans();
 
     const std::string e = "e";
     const std::string eAcute = "\xc3\xa9";  // UTF-8 é (U+00E9)
@@ -90,7 +96,8 @@ TEST_CASE("rasterizeTextToPixels: UTF-8 multi-byte is one glyph not Latin-1 byte
 
     ge::TextPixels pxE = ge::rasterizeTextToPixels(e, font, 24.0f, {1, 1, 1, 1});
     ge::TextPixels pxA = ge::rasterizeTextToPixels(eAcute, font, 24.0f, {1, 1, 1, 1});
-    if (pxE.isNull() || pxA.isNull()) return;
+    REQUIRE_FALSE(pxE.isNull());
+    REQUIRE_FALSE(pxA.isNull());
 
     // One codepoint ≈ one letter width, not two (C3 + A9 as separate glyphs).
     CHECK(pxA.width < pxE.width * 1.85f);
@@ -99,7 +106,8 @@ TEST_CASE("rasterizeTextToPixels: UTF-8 multi-byte is one glyph not Latin-1 byte
     // "Réunion" (7 letters) must be closer to "Reunion" than to 8-glyph mojibake width.
     ge::TextPixels reu = ge::rasterizeTextToPixels("R\xc3\xa9union", font, 24.0f, {1, 1, 1, 1});
     ge::TextPixels reuAscii = ge::rasterizeTextToPixels("Reunion", font, 24.0f, {1, 1, 1, 1});
-    if (reu.isNull() || reuAscii.isNull()) return;
+    REQUIRE_FALSE(reu.isNull());
+    REQUIRE_FALSE(reuAscii.isNull());
     CHECK(std::abs(reu.width - reuAscii.width) < reuAscii.width * 0.35f);
     (void)mojibake;
 }
@@ -115,9 +123,7 @@ TEST_CASE("rasterizeTextToPixels: UTF-8 multi-byte is one glyph not Latin-1 byte
 #include <thread>
 
 TEST_CASE("🎯T176: concurrent rasterizeTextToPixels matches serial output") {
-    ge::FontRef font;
-    try { font = ge::resolveFont("system:sans-serif"); }
-    catch (...) { return; }  // headless CI without fonts: nothing to test
+    ge::FontRef font = requireSystemSans();
 
     struct Job { const char* text; float pt; };
     const Job jobs[] = {{"alpha", 18.f}, {"Bravo 42", 24.f},
@@ -156,9 +162,7 @@ TEST_CASE("🎯T176: concurrent rasterizeTextToPixels matches serial output") {
 #include <iterator>
 
 TEST_CASE("rasterizeTextToPixels: a reused face draws what a fresh face draws") {
-    ge::FontRef font;
-    try { font = ge::resolveFont("system:sans-serif"); }
-    catch (...) { return; }  // headless CI without fonts: nothing to test
+    ge::FontRef font = requireSystemSans();
 
     std::ifstream in(font.path, std::ios::binary);
     const std::vector<char> bytes((std::istreambuf_iterator<char>(in)),

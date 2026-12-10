@@ -9,65 +9,115 @@
 #include <SDL3/SDL_surface.h>
 #include <SDL3_image/SDL_image.h>
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
 // ─────────────────────────────────────────────────────────────────────
-// Premultiplied-alpha formula tests
+// Premultiplied-alpha tests.
 //
-// The formula used in LoadTexture.cpp for each channel C and alpha A:
-//   out = (C * A + 127) / 255
-// Test it in isolation — no render backend required.
+// These call ge::premultiplyRgba8InPlace, the step imageFromSurface runs on
+// the converted surface before the sokol upload (src/png.cpp). Expected
+// values are written out literally, so a change to the production formula
+// fails them. No render backend is required.
 // ─────────────────────────────────────────────────────────────────────
 
 namespace {
 
-// Replicate the exact premultiplication formula from LoadTexture.cpp.
-uint8_t premul(uint8_t c, uint8_t a) {
-    return static_cast<uint8_t>((static_cast<uint32_t>(c) * a + 127u) / 255u);
+// 1×1 RGBA32 surface holding one pixel, premultiplied through production code;
+// returns the resulting {r, g, b, a}.
+std::array<uint8_t, 4> premulPixel(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    SDL_Surface* s = SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_RGBA32);
+    REQUIRE(s != nullptr);
+    auto* p = static_cast<uint8_t*>(s->pixels);
+    p[0] = r; p[1] = g; p[2] = b; p[3] = a;
+    ge::premultiplyRgba8InPlace(s);
+    std::array<uint8_t, 4> out{p[0], p[1], p[2], p[3]};
+    SDL_DestroySurface(s);
+    return out;
 }
 
 } // namespace
 
-TEST_CASE("loadImage premul: fully opaque pixel is unchanged") {
-    // Alpha=255: premul(C, 255) should equal C for all C.
+TEST_CASE("premultiplyRgba8InPlace: fully opaque pixel is unchanged") {
     for (int c = 0; c <= 255; ++c) {
-        CHECK(premul(static_cast<uint8_t>(c), 255) == static_cast<uint8_t>(c));
+        const auto v = static_cast<uint8_t>(c);
+        const auto o = premulPixel(v, v, v, 255);
+        CHECK(o[0] == v);
+        CHECK(o[1] == v);
+        CHECK(o[2] == v);
+        CHECK(o[3] == 255u);
     }
 }
 
-TEST_CASE("loadImage premul: fully transparent pixel zeroes RGB") {
-    // Alpha=0: premul(C, 0) should equal 0 for all C.
+TEST_CASE("premultiplyRgba8InPlace: fully transparent pixel zeroes RGB") {
     for (int c = 0; c <= 255; ++c) {
-        CHECK(premul(static_cast<uint8_t>(c), 0) == 0u);
+        const auto v = static_cast<uint8_t>(c);
+        const auto o = premulPixel(v, v, v, 0);
+        CHECK(o[0] == 0u);
+        CHECK(o[1] == 0u);
+        CHECK(o[2] == 0u);
+        CHECK(o[3] == 0u);
     }
 }
 
-TEST_CASE("loadImage premul: 50% alpha halves channel value (within rounding)") {
-    // premul(255, 128): 255*128 = 32640; (32640+127)/255 = 128 → 128.
-    CHECK(premul(255, 128) == 128u);
-    // premul(128, 128): 128*128 = 16384; (16384+127)/255 ≈ 64.
-    CHECK(premul(128, 128) == 64u);
-    // premul(0, 128): 0 → 0.
-    CHECK(premul(0, 128) == 0u);
+TEST_CASE("premultiplyRgba8InPlace: literal values at 50% alpha, alpha untouched") {
+    // (255*128 + 127) / 255 = 128; (128*128 + 127) / 255 = 64;
+    // (1*128 + 127) / 255 = 1 (the +127 rounds a half up).
+    auto o = premulPixel(255, 128, 0, 128);
+    CHECK(o[0] == 128u);
+    CHECK(o[1] == 64u);
+    CHECK(o[2] == 0u);
+    CHECK(o[3] == 128u);
+
+    o = premulPixel(1, 200, 255, 128);
+    CHECK(o[0] == 1u);
+    o = premulPixel(200, 200, 200, 100);
+    CHECK(o[0] == 78u); // (200*100 + 127) / 255 = 20127 / 255 = 78.9 -> 78
 }
 
-TEST_CASE("loadImage premul: premultiplied invariant R <= A holds") {
-    // For any C <= 255 and A <= 255, premul(C, A) <= A.
-    // (C*A)/255 <= A because C/255 <= 1.
+TEST_CASE("premultiplyRgba8InPlace: premultiplied invariant C <= A holds") {
     for (int a = 0; a <= 255; ++a) {
-        for (int c = 0; c <= 255; c += 17) { // spot-check to keep test fast
-            CHECK(premul(static_cast<uint8_t>(c), static_cast<uint8_t>(a)) <=
-                  static_cast<uint8_t>(a));
+        for (int c = 0; c <= 255; c += 17) {
+            const auto o = premulPixel(static_cast<uint8_t>(c), static_cast<uint8_t>(c),
+                                       static_cast<uint8_t>(c), static_cast<uint8_t>(a));
+            CHECK(o[0] <= a);
         }
     }
 }
 
+TEST_CASE("premultiplyRgba8InPlace: walks every pixel and respects row pitch") {
+    // 3×2 surface; SDL may pad rows, so write via pitch.
+    SDL_Surface* s = SDL_CreateSurface(3, 2, SDL_PIXELFORMAT_RGBA32);
+    REQUIRE(s != nullptr);
+    auto* base = static_cast<uint8_t*>(s->pixels);
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 3; ++x) {
+            uint8_t* p = base + static_cast<size_t>(y) * s->pitch + x * 4;
+            p[0] = 255; p[1] = 255; p[2] = 255;
+            p[3] = static_cast<uint8_t>(y * 3 + x == 0 ? 0 : 51 * (y * 3 + x));
+        }
+    }
+    ge::premultiplyRgba8InPlace(s);
+    // Pixel index i has alpha 51*i, so white premultiplies to alpha itself.
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 3; ++x) {
+            const uint8_t* p = base + static_cast<size_t>(y) * s->pitch + x * 4;
+            CAPTURE(x); CAPTURE(y);
+            CHECK(p[0] == p[3]);
+            CHECK(p[1] == p[3]);
+            CHECK(p[2] == p[3]);
+        }
+    }
+    SDL_DestroySurface(s);
+}
+
 // ─────────────────────────────────────────────────────────────────────
-// SDL pixel round-trip: load a minimal in-memory PNG and verify that
-// SDL_ConvertSurface + premultiplication produces the expected bytes.
-// the render backend is NOT initialized in this test binary, so we test only
-// the SDL/pixel layer — not the sokol texture-upload call.
+// SDL pixel round-trip: load a minimal in-memory PNG, convert as
+// imageFromSurface does, and premultiply with the production function.
+// The render backend is NOT initialized in this test binary, so this
+// covers decode + convert + premultiply only — NOT the sokol texture
+// upload that follows in imageFromSurface.
 // ─────────────────────────────────────────────────────────────────────
 
 TEST_CASE("loadImage pixel layer: 2x2 half-alpha red PNG premultiplies correctly") {
@@ -108,17 +158,15 @@ TEST_CASE("loadImage pixel layer: 2x2 half-alpha red PNG premultiplies correctly
     CHECK(b_raw == 0u);
     CHECK(a_raw == 128u);
 
-    // Premultiply in the same way LoadTexture.cpp does.
-    const uint8_t pr = static_cast<uint8_t>((static_cast<uint32_t>(r_raw) * a_raw + 127u) / 255u);
-    const uint8_t pg = static_cast<uint8_t>((static_cast<uint32_t>(g_raw) * a_raw + 127u) / 255u);
-    const uint8_t pb = static_cast<uint8_t>((static_cast<uint32_t>(b_raw) * a_raw + 127u) / 255u);
+    // Premultiply through the production function, then read the pixel back.
+    ge::premultiplyRgba8InPlace(rgba);
+    const uint8_t pr = p[0], pg = p[1], pb = p[2], pa = p[3];
 
-    // premul(255, 128) = (255*128+127)/255 = (32640+127)/255 = 32767/255 = 128
+    // premul(255, 128) = (255*128+127)/255 = 32767/255 = 128
     CHECK(pr == 128u);
     CHECK(pg == 0u);
     CHECK(pb == 0u);
-    // Invariant: premultiplied channel <= alpha.
-    CHECK(pr <= a_raw);
+    CHECK(pa == 128u);
 
     SDL_DestroySurface(rgba);
 }
@@ -142,10 +190,7 @@ TEST_CASE("imageFromSurface: nullptr input returns null Sprite without crashing"
     CHECK(s.isNull());
 }
 
-// The conversion + premultiplication path inside `imageFromSurface`
-// ends in a sokol texture upload, which would crash without the render
-// backend initialized. The premul formula is covered above by the
-// `loadImage premul:` cases; the SDL conversion via
-// `SDL_ConvertSurface` is exercised by the `loadImage pixel layer:`
-// case. Full integration is exercised in tests with a live sokol
-// context.
+// What is NOT covered: the sokol texture upload at the end of `imageFromSurface`
+// and `loadImage` on a real file. They need a live render backend, which this
+// binary does not have. The premultiply step they run is covered above through
+// ge::premultiplyRgba8InPlace.

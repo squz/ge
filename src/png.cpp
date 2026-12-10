@@ -21,8 +21,6 @@
 
 namespace ge {
 
-namespace {
-
 // Premultiply alpha in-place on an RGBA8 surface. SDL_image does not
 // premultiply by default; ge's render pipeline (premultiplied-alpha
 // blend) requires it. Caller has already ensured `surface->format ==
@@ -43,8 +41,6 @@ void premultiplyRgba8InPlace(SDL_Surface* surface) {
         }
     }
 }
-
-} // namespace
 
 Sprite imageFromSurface(SDL_Surface* surface) {
     if (surface == nullptr) {
