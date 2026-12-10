@@ -44,6 +44,7 @@
 #include <SDL3_image/SDL_image.h>  // 🎯T92.6 IMG_SavePNG_IO
 
 #include "appchannel_internal.h"      // ge::appchannel::detail::buildSliceDescriptors
+#include "Immersive.h"                // 🎯T162 statusBarState for the system_ui slice
 #include "render/LifecycleInject.h"   // ge::detail::injectMemoryWarning
 #include "render/SensorControl.h"     // fine-grained accel stream authority
 #include "render/ScreenshotBridge.h"  // ge::detail::captureFrameRGBA
@@ -1068,6 +1069,13 @@ void installFromEnv(const std::string& appName, const std::string& appVersion) {
             {"device", {g.device[0], g.device[1], g.device[2]}},
             {"screen", {g.screen[0], g.screen[1], g.screen[2]}},
         };
+    });
+    // 🎯T162 system_ui: what the platform says about its chrome (status bar
+    // hidden: true / false / null when the platform has no such concept).
+    registerStateSlice("system_ui", [] {
+        const int sb = ge::statusBarState();
+        return nlohmann::json{{"statusBarHidden", sb < 0 ? nlohmann::json(nullptr)
+                                                         : nlohmann::json(sb == 1)}};
     });
     registerBuiltins();
     Channel::instance().start(host, port, appName, appVersion);

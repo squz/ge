@@ -9,11 +9,9 @@
 #   env?         launch environment, "K=V;K=V" (sample/tiltbuggy:
 #                TILTBUGGY_IMMERSIVE=0, TILTBUGGY_STATUS_BAR=1,
 #                TILTBUGGY_ORIENTATION=free|portrait).
-#   status_bar?  "hidden" or "shown": what the app's top safe-area inset must
-#                say. Checked only where a status bar is the only thing at
-#                the top of the screen (an iPad); on an iPhone the bar sits
-#                in the notch / Dynamic Island inset, or iOS hides it in
-#                landscape, so the screenshot is the evidence there.
+#   status_bar?  "hidden" or "shown": what UIKit reports for the status bar
+#                (UIStatusBarManager, via ge's system_ui engine slice), on any
+#                iOS device. A screenshot is kept as visual evidence.
 #   rotations?   comma list of spyder rotate targets (portrait,
 #                landscape-left, landscape-right, portrait-upside-down),
 #                simulator only. After each, the app's surface is checked
@@ -102,14 +100,28 @@ def check_shape(L, label):
 
 # 1. Launch state: status bar.
 probs = check_shape(L, "launch")
-if status_bar and field(L, "deviceClass", 0) == 2:
-    inset = top_inset(L)
-    if status_bar == "hidden" and inset > 0.5:
-        probs.append("status bar should be hidden, but the top safe inset is %s pt" % inset)
-    if status_bar == "shown" and inset < 0.5:
-        probs.append("status bar should be shown, but the top safe inset is %s pt" % inset)
+# The engine's system_ui slice reports UIKit's own answer
+# (statusBarManager.isStatusBarHidden). A top-inset test cannot tell the bar
+# from iPadOS 26+ window controls, which also reserve 20 pt at the top.
+def system_ui():
+    r = app_state(session_id=sid, slice="system_ui")
+    if type(r) == "dict" and "statusBarHidden" not in r:
+        for k in ["state", "result", "value", "slice"]:
+            if k in r and type(r[k]) == "dict":
+                return r[k]
+    return r
+
+S = system_ui()
+hidden = field(S, "statusBarHidden", None)
+if status_bar:
+    if hidden == None:
+        probs.append("system_ui.statusBarHidden is unknown (%s)" % S)
+    elif status_bar == "hidden" and not hidden:
+        probs.append("status bar should be hidden, but UIKit reports it shown")
+    elif status_bar == "shown" and hidden:
+        probs.append("status bar should be shown, but UIKit reports it hidden")
 shot = screenshot(device=device, owner=owner)
-steps.append({"step": "launch", "layout": L, "top_inset_pts": top_inset(L),
+steps.append({"step": "launch", "layout": L, "system_ui": S, "top_inset_pts": top_inset(L),
               "screenshot": field(shot, "path", ""), "problems": probs})
 failures.extend(probs)
 

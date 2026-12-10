@@ -44,4 +44,6 @@ void applyImmersive(bool enabled, bool /*hideStatusBar: iOS only*/) {
     env->DeleteLocalRef(activity);
 }
 
+int statusBarState() { return -1; }
+
 } // namespace ge

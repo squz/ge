@@ -143,4 +143,13 @@ void applyImmersive(bool immersive, bool hideStatusBar) {
     }
 }
 
+int statusBarState() {
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+        if (![s isKindOfClass:[UIWindowScene class]]) continue;
+        UIStatusBarManager *m = ((UIWindowScene *)s).statusBarManager;
+        if (m) return m.statusBarHidden ? 1 : 0;
+    }
+    return -1;
+}
+
 } // namespace ge

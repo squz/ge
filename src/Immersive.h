@@ -25,4 +25,11 @@ inline bool hidesStatusBar(const SessionHostConfig& config) {
 // SessionHostConfig.immersive / showStatusBar.
 void applyImmersive(bool immersive, bool hideStatusBar);
 
+// 🎯T162 What the platform says about the status bar right now: 1 hidden,
+// 0 shown, -1 unknown (no status bar concept, or no window scene yet). iOS
+// reads UIWindowScene.statusBarManager.isStatusBarHidden, so a check can tell
+// the bar apart from other top insets (iPadOS 26+ window controls also
+// reserve the top 20 pt). Call on the main thread.
+int statusBarState();
+
 } // namespace ge

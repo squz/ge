@@ -10,4 +10,6 @@ namespace ge {
 
 void applyImmersive(bool /*immersive*/, bool /*hideStatusBar*/) {}
 
+int statusBarState() { return -1; }
+
 } // namespace ge
