@@ -72,6 +72,16 @@ class AndroidTemplate(unittest.TestCase):
         root = Path(tmp.name) / 'android'
         return root, (root / 'app/build.gradle').read_text()
 
+    def test_window_source_set_dependencies_declared_without_iap(self):
+        # ge.GeWindowLayout compiles into every app; its imports must resolve
+        # without Play Billing's transitive androidx.core (geIap=false).
+        _, gradle = self.generate(iap=False)
+        src = (GE / 'android-shared/src/window/java/ge/GeWindowLayout.java').read_text()
+        if 'androidx.core.' in src:
+            self.assertRegex(gradle, r"implementation\s+'androidx\.core:core:")
+        if 'androidx.window.java.' in src:
+            self.assertIn("androidx.window:window-java:", gradle)
+
     def test_release_signs_with_upload_key_never_debug(self):
         _, gradle = self.generate(iap=False)
         self.assertNotRegex(gradle, r'signingConfig\s*=\s*signingConfigs\.debug')

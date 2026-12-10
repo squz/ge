@@ -146,6 +146,10 @@ dependencies {
     // for ge.GeWindowLayout → Context::fold().
     implementation 'androidx.window:window:1.5.1'
     implementation 'androidx.window:window-java:1.5.1'
+    // ge.GeWindowLayout's listener is an androidx.core.util.Consumer. Billing
+    // brings androidx.core in transitively, so a game without geIap needs it
+    // declared or the window source set does not compile (🎯T225).
+    implementation 'androidx.core:core:1.16.0'
     // Play Billing 8 (Play rejects < 8.0.0) for ge::iap's AndroidStore, which
     // reaches it over JNI through ge.IapBridge. Only with geIap=true.
     if (geIap) {
