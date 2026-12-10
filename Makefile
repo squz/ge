@@ -22,7 +22,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
         ledger-check ledger-land ship-test render-test release-surface-oracle-test matrix-check-test \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test tool-scripts-test \
-        protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
+        docs-protocol-test public-headers-test protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
         server-clean-tree-check stream-matrix \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
         prebuild-libge prebuild-libge-ios-arm64 prebuild-libge-ios-arm64-simulator \
@@ -65,7 +65,7 @@ cell.%:
 # render-test`. It never rewrites goldens; re-blessing stays the separate
 # `update-render-goldens` target.
 bullseye: ruby-test python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-          protocol-parity-test sokol-record-test parity-oracle-test unit-test render-test release-surface-oracle-test matrix-check-test
+          docs-protocol-test public-headers-test protocol-parity-test sokol-record-test parity-oracle-test unit-test render-test release-surface-oracle-test matrix-check-test
 	@git diff --quiet && git diff --cached --quiet \
 	  && echo "✓ no uncommitted changes to tracked files" \
 	  || { echo "✗ uncommitted changes to tracked files"; \
@@ -206,6 +206,16 @@ headless-server-check: build/window_owners
 build/window_owners: tools/headless-check/window_owners.c
 	@mkdir -p $(@D)
 	clang -O2 -o $@ $< -framework CoreGraphics -framework CoreFoundation
+
+# 🎯T182.2 (ENT-002): AGENTS.md / STABILITY.md / agents-guide.md state the
+# protocol version and wire magics of include/ge/Protocol.h, and do not name the
+# stream player as a ge product.
+docs-protocol-test:
+	@python3 tools/check-docs-protocol.py
+
+# 🎯T182.6 (ENT-006): every public header under include/ge/ compiles on its own.
+public-headers-test:
+	@tools/check-public-headers.sh
 
 # 🎯T128.9.1: ge/include/ge/Protocol.h and spyder's Protocol.h must not drift.
 protocol-parity-test:

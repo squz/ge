@@ -304,7 +304,8 @@ void Context::renderWhenStateChanges(std::function<uint64_t()> generation) const
 }
 
 uint64_t Context::framesPresented() const { return m->presented.load(std::memory_order_relaxed); }
-void Context::recordPresent() const {
+void Context::recordPresent(bool presented) const {
+    if (!presented) return;  // 🎯T182.8 nothing reached the screen: stay dirty
     m->presented.fetch_add(1, std::memory_order_relaxed);
     if (m->stateGen) m->lastStateGen = m->stateGen();  // 🎯T131.4 diff catches up
 }

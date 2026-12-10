@@ -45,24 +45,18 @@ institutional consumers are unaffected.
    your build genuinely needs Triangle's constrained Delaunay /
    quality-mesh features and you intend to ship them in a paid product.
 
-### FFmpeg (prebuilt, Android only)
+### FFmpeg (not compiled or linked)
 
-FFmpeg is vendored as prebuilt static libraries under
-`vendor/ffmpeg/lib/android-arm64/` (libavcodec, libavutil, libswscale)
-and used only in `src/bridge/VideoDecoder_ffmpeg.cpp`, which is
-compiled solely for Android. The build was configured **without GPL
-components** (`CONFIG_GPL 0` in `vendor/ffmpeg/include/config.h`), so
-**LGPL-2.1** applies. Because ge links FFmpeg statically and LGPL
-requires the user to be able to re-link against a modified FFmpeg,
-either:
-
-1. Provide build instructions so users can relink (satisfies LGPL
-   §6(d)), or
-2. Switch to dynamic linking for the FFmpeg libraries.
-
-The submodule source at `vendor/github.com/FFmpeg/FFmpeg` is present
-for reference only; only the prebuilt libs under `vendor/ffmpeg/` are
-compiled into the Android player.
+FFmpeg is **not** part of any ge build. `libge.a` for every platform
+(including Android) contains no `libavcodec` / `libavutil` / `libswscale`
+code: the compile lists in `tools/ge-sources.mk` name no FFmpeg translation
+unit, and stream-video decode lives in the spyder player (Plateau P),
+not in ge. The former `src/bridge/VideoDecoder_ffmpeg.cpp`, the prebuilt
+static libraries under `vendor/ffmpeg/` and their generated headers have
+been removed. The submodule at `vendor/github.com/FFmpeg/FFmpeg` is present
+for reference only and contributes nothing to a ge binary, so no FFmpeg
+LGPL obligation attaches to a ge distribution. If FFmpeg is ever linked
+again, restore the LGPL-2.1 relinking notice here in the same change.
 
 ---
 
@@ -267,14 +261,6 @@ compiled into the Android player.
 - Copyright: © 2013–2025 Bartosz Taudul.
 - Notice: Redistributions must retain the copyright notice and
   conditions. See `vendor/github.com/wolfpld/etcpak/LICENSE.txt`.
-
-### FFmpeg (LGPL-2.1, Android only)
-- Source: https://github.com/FFmpeg/FFmpeg
-- Version: commit `56b97c03d4` (tag `n8.2-dev`)
-- Licence: LGPL-2.1-or-later (compiled without GPL components)
-- Copyright: © 2000–2024 the FFmpeg developers.
-- Notice: See _Licensing gaps and warnings_ above for LGPL relinking
-  obligations. Licence text: `vendor/github.com/FFmpeg/FFmpeg/COPYING.LGPLv2.1`.
 
 ---
 

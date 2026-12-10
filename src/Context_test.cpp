@@ -207,3 +207,43 @@ TEST_CASE("renderWhenStateChanges ignores a null generation (🎯T131.4)") {
     ctx.renderWhenStateChanges({});
     CHECK_FALSE(ctx.anyRenderTriggerActive());
 }
+
+// 🎯T182.8 (ENT-008) A frame whose swapchain pass opened nothing (nil Metal
+// drawable, Vulkan OUT_OF_DATE / SURFACE_LOST) presents nothing: it must not
+// advance framesPresented() nor consume the renderWhenStateChanges baseline, or
+// render-on-demand idles on a stale framebuffer. This drives the real
+// Context::swapchainPass() path with a stand-in for SokolContext::endFrame(),
+// installed the way DirectRenderHost installs its factory.
+TEST_CASE("a skipped present leaves framesPresented flat and the trigger true (🎯T182.8)") {
+    Context ctx = makeContext();
+    uint64_t gen = 1;
+    ctx.renderWhenStateChanges([&] { return gen; });
+
+    bool endFramePresented = false;                // stub: nil drawable
+    ctx.setSwapchainPassFn([&ctx, &endFramePresented]() {
+        return ge::makePass([&ctx, &endFramePresented] {
+            ctx.recordPresent(endFramePresented);  // as DirectRenderHost does
+        });
+    });
+
+    gen = 2;                                       // state changed → wants a frame
+    REQUIRE(ctx.anyRenderTriggerActive());
+
+    { auto p = ctx.swapchainPass(); }              // pass opened, nothing presented
+    CHECK(ctx.framesPresented() == 0);
+    CHECK(ctx.anyRenderTriggerActive());           // still dirty → next frame retries
+
+    endFramePresented = true;                      // drawable available again
+    { auto p = ctx.swapchainPass(); }
+    CHECK(ctx.framesPresented() == 1);
+    CHECK_FALSE(ctx.anyRenderTriggerActive());     // baseline caught up → idle
+}
+
+TEST_CASE("recordPresent(false) never advances the counter (🎯T182.8)") {
+    Context ctx = makeContext();
+    ctx.recordPresent(false);
+    ctx.recordPresent(false);
+    CHECK(ctx.framesPresented() == 0);
+    ctx.recordPresent(true);
+    CHECK(ctx.framesPresented() == 1);
+}

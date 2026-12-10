@@ -234,8 +234,6 @@ $(APP): $(OBJ) $(ge/LIB)
 	@mkdir -p $(@D)
 	$(CXX) $(OBJ) $(ge/LIB) $(ge/SDL_LIBS) $(FRAMEWORKS) -o $@
 
-player: $(ge/PLAYER)
-
 $(BUILD_DIR)/%.o: %.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -c $< -o $@
@@ -465,18 +463,15 @@ sourceSets {
 | Path | How the flag is applied |
 |------|-------------------------|
 | **Game consumers** (tiltbuggy, multimaze2, …) | `include("${GE_ROOT}/cmake/android-arm64.cmake")` appends `-Wl,-z,max-page-size=16384` to `CMAKE_SHARED_LINKER_FLAGS` before `add_library(main SHARED …)` and before SDL `add_subdirectory()`. |
-| **Brokered player** (`tools/android/`) | **Does not** include `android-arm64.cmake` (lean CMake — no libge.a). The **same** `string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,-z,max-page-size=16384")` lives **inline** at the top of `tools/android/app/src/main/cpp/CMakeLists.txt`, **before** `add_subdirectory(SDL)`. Gradle also uses `ANDROID_STL=c++_static` so NDK `libc++_shared.so` is not packaged (that prebuilt is 4 KB under NDK r27). |
+| **Stream player** (spyder repo, not ge) | Owned by spyder's `player/` tree; it carries the same `-Wl,-z,max-page-size=16384` inline in its own CMake (lean CMake — no libge.a) and uses `ANDROID_STL=c++_static` so NDK r27's 4 KB `libc++_shared.so` is not packaged. ge neither builds nor ships it. |
 
-Do **not** "simplify" the player CMake by dropping that flag, or the Pixel "ELF alignment check failed" dialog returns (regressed 2026-07-11 and 2026-07-14 when the player path was rebuilt from master without the flag).
+The Pixel "ELF alignment check failed" dialog came back twice (2026-07-11, 2026-07-14) when the player's CMake was rebuilt without that flag. Whoever edits the player CMake must keep it; the contract is stated here because ge defines it.
 
 **Why an explicit flag rather than relying on the NDK default:** NDK r28+ links 16 KB-aligned by default, but r27 and earlier default to 4 KB, and it is the consumer's *Gradle* build — not ge's `prebuild.sh` — that chooses the NDK linking the final `.so`. The explicit flag makes the contract NDK-version-independent. (The prebuilt `libge.a` and vendor `.a` static archives have no PT_LOAD segments, so alignment only matters at this final `.so` link.)
 
-**Verify** after any Android player or consumer APK build:
+**Verify** after any Android consumer APK build (spyder's player has its own `check-16kb.sh`):
 
 ```bash
-# Player APK (from tools/android/):
-./check-16kb.sh app/build/outputs/apk/debug/app-debug.apk
-
 # Any .so:
 llvm-readelf -lW <lib>.so | grep LOAD
 # every PT_LOAD segment must show Align 0x4000 (16384)
@@ -507,11 +502,8 @@ $(APP): $(APP_OBJ) $(ge/LIB)
 
 The `FRAMEWORKS` variable should include VideoToolbox, CoreMedia, CoreVideo, Metal, QuartzCore, and Foundation on macOS/iOS.
 
-Link the player:
-
-```makefile
-player: $(ge/PLAYER)
-```
+There is no player target in ge: `make player` exits 1 by design.
+The stream player lives in the spyder repo (see "Player" below).
 
 ## Module Structure
 
@@ -519,10 +511,8 @@ player: $(ge/PLAYER)
 |-----------|----------|
 | `include/` | Public headers (one per class) |
 | `src/` | Implementation files + test files (`*_test.cpp`) |
-| `tools/` | Player entry point (`player.cpp`), capture backend (`player_capture_apple.mm`) |
-| `tools/ios/` | iOS player: Xcode project, build scripts (player port dormant — 🎯T34) |
-| `tools/android/` | Android player: Gradle project (player port dormant — 🎯T34) |
-| `vendor/github.com/bkaradzic/{bgfx,bx,bimg}/` | Former bgfx rendering libraries (vendored; retained as historical reference — migrated to sokol_gfx in 🎯T38) |
+| `tools/` | Build, cook, ship and check tooling (`ge-texenc`, `ge-icon-gen`, `ensure-prebuilt.sh`, `matrix-cell.sh`, …), the iOS orientation swizzle (`player_orientation_ios.mm`), `ios-template/` / `android-template/` / `web-template/` (sources of `make ge/ios-init` etc.) |
+| `docs/` | Design notes and audits; `docs/historical/` is tombstoned material (e.g. `formal-ged/`, TLA+ of the removed `ged`), never a live gate |
 | `vendor/` | Other third-party dependencies: spdlog, linalg.h, earcut.hpp, doctest, Triangle, asio, SQLite3 |
 
 **Note:** SQLite3 is compiled into `libge.a` (from the vendored amalgamation `vendor/src/sqlite3.c`). Do not add `-lsqlite3` to link lines — it's already included.
@@ -582,14 +572,28 @@ Server → player:        MessageHeader{kAspectLockMagic} + AspectLock (optional
 | `kSdlEventMagic` | `0x53503249` | "SP2I" — player → server: SDL input event |
 | `kSessionEndMagic` | `0x5350324D` | "SP2M" — relay → player: server disconnected |
 | `kServerAssignedMagic` | `0x5350324E` | "SP2N" — relay → player: assigned server name |
+| `kCommandStreamMagic` | `0x53503253` | "SP2S" — server → player: cmdstream ops (T128) |
 | `kSqlpipeMsgMagic` | `0x53503254` | "SP2T" — bidirectional sqlpipe messages |
 | `kVideoStreamMagic` | `0x53503256` | "SP2V" — server → player: H.264 NAL units |
 | `kStreamStartMagic` | `0x53503257` | "SP2W" — relay → player: start streaming |
 | `kStreamStopMagic` | `0x53503258` | "SP2X" — relay → player: stop streaming |
 | `kSafeAreaMagic` | `0x53503245` | "SP2E" — player → server: safe area update |
+| `kLifecycleMagic` | `0x5350324C` | "SP2L" — player → server: viewer lifecycle |
 | `kAspectLockMagic` | `0x53503260` | "SP2`" — server → player: lock aspect ratio |
+| `kSessionConfigMagic` | `0x53503243` | "SP2C" — server → player: session requirements |
+| `kArmStateMagic` | `0x53503241` | "SP2A" — server → primary glass: AccelSynth arm state (🎯T158) |
+| `kFrameMetaMagic` | `0x53503246` | "SP2F" — server → player: per-frame emit metadata (🎯T159) |
+| `kPlayerCapsMagic` | `0x5350324B` | "SP2K" — player → server: graphics/transport capability record (🎯T128.9.1) |
+| `kBlobInventoryMagic` | `0x53503248` | "SP2H" — player → server: content hashes the player's durable cache holds (🎯T204.9) |
+| `kBlobResendMagic` | `0x53503252` | "SP2R" — player → server: BlobRef misses to resend (🎯T204.9) |
+| `kPerfReportMagic` | `0x5350325A` | "SP2Z" — server → player: per-second production stats + clock echo (🎯T220) |
+| `kPerfPingMagic` | `0x5350327A` | "SP2z" — player → server: clock-offset probe (🎯T220) |
 | `kAudioMagic` | `0x5350324F` | "SP2O" — server → player: Opus game audio (🎯T218; only to players advertising `kStreamFeatAudio`) |
 | `kMotionSampleMagic` | `0x53503251` | "SP2Q" — player → server: gyroscope / attitude sample (🎯T219.1; gated on `kStreamFeatMotion`) |
+| `kGlassEffectMagic` | `0x53503255` | "SP2U" — server → player: device effect request (🎯T219.2/.5) |
+| `kGlassEffectReplyMagic` | `0x53503275` | "SP2u" — player → server: device effect reply (🎯T219.5) |
+| `kTextInputControlMagic` | `0x5350324A` | "SP2J" — server → player: text-input start/stop + area + keyboard hints (🎯T219.3) |
+| `kTextInputEventMagic` | `0x5350326A` | "SP2j" — player → server: committed / composition text (🎯T219.3) |
 | `kIapRequestMagic` | `0x53503250` | "SP2P" — server → primary glass: IAP buy / restore / cancel (🎯T219.4, gated on `kStreamFeatIap`) |
 | `kIapResultMagic` | `0x53503270` | "SP2p" — primary glass → server: IAP result for a request id (🎯T219.4) |
 
@@ -600,7 +604,8 @@ Server-mode builds dial **spyder's stream relay** (not a local ge daemon). Typic
 2. Local default when developing against a loopback spyder: `127.0.0.1:3030`
 
 Players attach through the same relay. The **spyder player** (checkout
-`marcelocantos/spyder`, `make player` → `bin/player`) is the stream glass.
+`https://github.com/marcelocantos/spyder`, `make player` there → `bin/player`)
+is the stream glass.
 ge and spyder couple **only through protocols** (stream wire + app channel),
 not by linking each other's libraries.
 
@@ -717,7 +722,7 @@ This was the takeaway of a long debugging session in v0.1.0 (see commit `e0da016
 
 **Status bar (🎯T162).** A direct iOS app shows no status bar by default — no plist key, no code. `SessionHostConfig.showStatusBar = true` keeps it (the opt-out); `immersive = true` hides it regardless. The template plist also sets `UIStatusBarHidden` so the launch screen has no bar. An app that sets `UIViewControllerBasedStatusBarAppearance = NO` in its plist has taken the bar out of ge's hands (the plist's `UIStatusBarHidden` then decides). Android's bars still follow `immersive` only.
 
-**Why three stream players (🎯T154.3).** Knob 1 is **out-of-band packaging** — it cannot be parameterized by game/engine C++ at attach time. A single "don't-care" player (all four orientations in the plist) plus SessionConfig/runtime lock is **not** enough as the sole packaging for portrait- or landscape-locked games: launch can settle in the wrong orientation class, DeviceInfo aspect disagrees with content, and the player letterboxes until (or even after) rotation. That is why ge ships **three iOS player products** with the **same code**, different plists / bundle IDs:
+**Why three stream players (🎯T154.3).** Knob 1 is **out-of-band packaging** — it cannot be parameterized by game/engine C++ at attach time. A single "don't-care" player (all four orientations in the plist) plus SessionConfig/runtime lock is **not** enough as the sole packaging for portrait- or landscape-locked games: launch can settle in the wrong orientation class, DeviceInfo aspect disagrees with content, and the player letterboxes until (or even after) rotation. That is why the spyder repo ships **three iOS player products** with the **same code**, different plists / bundle IDs (they are built and released there, not by ge):
 
 | Target | Bundle ID | Plist orientations | Use for |
 |---|---|---|---|
@@ -725,7 +730,7 @@ This was the takeaway of a long debugging session in v0.1.0 (see commit `e0da016
 | **PlayerLand** | `com.spyder.player.land` | landscape L+R only | landscape / AnyLandscape games (e.g. TiltBuggy) |
 | **PlayerPort** | `com.spyder.player.port` | portrait + upside-down only | portrait-locked games |
 
-Build: `cd tools/ios && cmake -B build/xcode -G Xcode && cmake --build build/xcode --config Debug --target PlayerLand -- -sdk iphonesimulator -arch arm64`. Match the **packaging** variant to the game's orientation class; SessionConfig still supplies knob 2 over the wire.
+Build them from the spyder checkout (`player/ios`; see its README). Match the **packaging** variant to the game's orientation class; SessionConfig still supplies knob 2 over the wire.
 
 **How games request the lock:**
 
@@ -796,7 +801,7 @@ Consumer apps require no code changes — the boost is entirely engine-internal.
 
 ### Rendering
 
-- **`ge::Pass`** (`Pass.h`, 🎯T101) — move-only RAII render pass. `Context::swapchainPass()` returns this frame's swapchain pass — its ctor acquires the drawable + opens the pass, its destructor ends the pass + commits + presents; call it once at the top of `onRender` before any draws and hold it for the frame. `ge::offscreenPass(const sg_pass&)` wraps an offscreen render-to-texture pass the same way (open it *before* the swapchain pass). Exactly one swapchain pass per frame. The old loop-driven `beginFrame`/`endFrame` bracket is gone: the host now exposes a per-frame `refreshFrame` (Context update, no pass) and the consumer owns the pass via `swapchainPass()`. **Migration:** every consumer adds `auto p = c.swapchainPass();` at the top of `onRender`. The wire/brokered host (`ServerWireBridge`) is pre-existing-dead bgfx (🎯T34) and will adopt this interface when its sokol port lands.
+- **`ge::Pass`** (`Pass.h`, 🎯T101) — move-only RAII render pass. `Context::swapchainPass()` returns this frame's swapchain pass — its ctor acquires the drawable + opens the pass, its destructor ends the pass + commits + presents; call it once at the top of `onRender` before any draws and hold it for the frame. `ge::offscreenPass(const sg_pass&)` wraps an offscreen render-to-texture pass the same way (open it *before* the swapchain pass). Exactly one swapchain pass per frame. The old loop-driven `beginFrame`/`endFrame` bracket is gone: the host now exposes a per-frame `refreshFrame` (Context update, no pass) and the consumer owns the pass via `swapchainPass()`. **Migration:** every consumer adds `auto p = c.swapchainPass();` at the top of `onRender`. The server-mode host (`ServerSession`) opens the same `swapchainPass()` path under a hidden window.
 
 ### Android renderer backend: Vulkan with GLES fallback (🎯T107)
 
@@ -1094,7 +1099,6 @@ playfield, buggy-chassis wireframe, tilt HUD); run it with `DEBUG_OVERLAY=1`.
 
 - **`ManifestSchema`** (`ManifestSchema.h`) — JSON-serializable types: `MeshRef`, `ModelDef<Meta>`, `ManifestDoc<Meta>`. Templated on application-specific metadata.
 - **`ModelFormat`** (`ModelFormat.h`) — `ge::MeshVertex` struct (x, y, z, u, v).
-- **`Model`** (`Model.h`) — not a supported surface. The header includes removed `Mesh.h` and does not compile. Removal is 🎯T182.6. Asset metadata is `ManifestSchema.h` (`ModelDef`); the 20-byte vertex record is `ModelFormat.h`.
 
 ### Animation
 
@@ -1132,7 +1136,7 @@ The spyder iOS player writes the glass clipboard local-only (`UIPasteboardOption
 ### Platform
 
 - **`Resource`** (`Resource.h`) — `ge::resource(path)` resolves asset paths. Returns the path unchanged on desktop; prepends the iOS app bundle `Resources/` directory on iOS. Header-only.
-- **`SdlContext`** (`SdlContext.h`) — RAII SDL3 window creation. Used by the player; not typically used by the server. pImpl.
+- **`SdlContext`** (`SdlContext.h`) — RAII SDL3 window creation. Only the Android implementation (`SdlContext_android.cpp`) is compiled; no desktop implementation exists. pImpl.
 - **`Signal`** (`Signal.h`) — SIGINT handler registration for graceful shutdown.
 
 ### Logging (🎯T66)
@@ -1411,7 +1415,7 @@ player code back into ge.
 
 ### Modifying the streaming protocol
 
-Protocol changes require updating both `SessionHost.mm` (server side) and `player.cpp` (player side) in lockstep. Bump `kProtocolVersion` in `Protocol.h` when making breaking changes.
+Protocol changes land in `include/ge/Protocol.h` (the single source of truth) and in the server side here (`src/bridge/ServerSession.mm` and friends); spyder's player vendors its own copy of the header, and `make protocol-parity-test` (`tools/check-protocol-parity.sh`) fails on any drift between the two. Bump `kProtocolVersion` in `Protocol.h` on a breaking change; `make docs-protocol-test` then fails until the constants tables in this file and `STABILITY.md` are updated to match.
 
 ### Adding a new public API class
 
@@ -1464,7 +1468,7 @@ ge/tools/smoke-test.sh --device platform=ios-sim,model=ipad \
 
 # Deploy Android APK
 ge/tools/smoke-test.sh --device platform=android-emu \
-    --install ge/tools/android/app/build/outputs/apk/debug/app-debug.apk
+    --install <spyder>/player/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Without `--install`, the script checks passively (is the app installed? is it in the foreground?). **Always prefer `--install`** after a rebuild to avoid debugging stale binaries.

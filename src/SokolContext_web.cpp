@@ -186,8 +186,8 @@ void SokolContext::beginFrame(const float clearColor[4]) {
     sg_begin_pass(&pass);
 }
 
-void SokolContext::endFrame() {
-    if (!sg_isvalid()) return;
+bool SokolContext::endFrame() {
+    if (!sg_isvalid()) return false;
     sg_end_pass();
     sg_commit();
 
@@ -208,6 +208,7 @@ void SokolContext::endFrame() {
         }
     }
     SDL_GL_SwapWindow(m->window);
+    return true;
 }
 
 void SokolContext::captureNextFrame(FrameCaptureSink sink) {

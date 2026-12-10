@@ -719,9 +719,12 @@ public:
     // The run loop / pumpEvents poll this to decide render-vs-idle in
     // render-on-demand mode (continuous mode never consults it).
     bool anyRenderTriggerActive() const;
-    // 🎯T131.5 Engine-internal: the render host calls this at each swapchain
-    // present to advance framesPresented().
-    void recordPresent() const;
+    // 🎯T131.5 Engine-internal: the render host calls this after each swapchain
+    // pass ends, passing whether a frame was actually presented (the result of
+    // SokolContext::endFrame). `true` advances framesPresented() and the
+    // renderWhenStateChanges baseline; `false` (nil drawable, lost surface,
+    // paused) leaves both untouched so on-demand rendering retries (🎯T182.8).
+    void recordPresent(bool presented = true) const;
 
     // 🎯T174 Engine-internal: the per-session ge::debug state slot (draw
     // queues + perf HUD config), created lazily by ge::debug. Opaque here

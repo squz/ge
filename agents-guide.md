@@ -39,21 +39,17 @@ If unsure, ask before creating: see `CLAUDE.md` §"When to change what" for the 
 | `include/ge/` | Public headers — one per class |
 | `src/` | Engine implementation (platform-neutral) |
 | `src/render/` | `DirectRenderHost` — SDL window + Metal/Vulkan surface for direct mode |
-| `src/bridge/` | `ServerWireBridge` + `PlayerWireBridge` — H.264 encode/decode pipeline |
-| `tools/` | Player binary, matrix-cell harness, smoke-test, platform init scripts |
+| `src/bridge/` | Server-mode stream host: `ServerSession`, H.264 encode (`VideoEncoder_apple.mm`), command stream, audio, wire framing. The player half is **not** here (spyder) |
+| `tools/` | Matrix-cell harness, smoke-test, cook/ship/check tooling, platform init scripts (no player: it lives in spyder) |
 | `tools/ios-template/` | iOS CMake/Xcode template (source of truth for `make ge/ios-init`) |
 | `tools/android-template/` | Android Gradle template (source of truth for `make ge/android-init`) |
-| `tools/ios/` | ge player iOS Xcode project |
-| `tools/android/` | ge player Android Gradle project |
 | `sample/tiltbuggy/` | In-tree sample app — canonical test vehicle for `make check` |
-| `vendor/github.com/bkaradzic/{bgfx,bx,bimg}/` | Former bgfx libraries (vendored; retained as historical reference — migrated to sokol_gfx in 🎯T38) |
 
 ### Key interfaces
 
 - **`RenderHost`** (`include/ge/RenderHost.h`) — abstract boundary between engine and render.
-  Concrete implementations: `DirectRenderHost` (direct mode) and `ServerWireBridge` (brokered mode).
-- **`PlayerWireBridge`** — player-side counterpart of `ServerWireBridge`. Wraps a `DirectRenderHost`,
-  intercepts events for wire transmission, and feeds decoded frames as textures.
+  Concrete implementation: `DirectRenderHost` (direct mode, and the hidden-window host under a server build).
+  Server mode streams through `ServerSession` (`src/bridge/`).
 - **`SessionHost`** / `ge::run()` — app lifecycle: sokol_gfx init (via `SokolContext`), direct host or
   optional server-mode stream via spyder relay, frame loop, graceful shutdown.
 
@@ -82,9 +78,8 @@ make                        # build app binary
 make run                    # build + run desktop direct mode
 
 # Optional server-stream modality (server-mode build + spyder relay + native player)
-make ge/player              # build desktop player binary (bin/player)
-# launch server-mode app with stream host pointing at spyder; then:
-bin/player --host 127.0.0.1 --port 3030 --name <server-name>
+make server                 # server-mode build (bin/<app>-server); the player is spyder's
+# in the spyder checkout: make player && bin/player --host 127.0.0.1 --port 3030 --name <server-name>
 
 # iOS simulator
 make ge/ios-init APP_ID=com.example.myapp APP_NAME=MyApp IOS_DEVELOPMENT_TEAM=XXXXXX
@@ -175,12 +170,14 @@ Abstract interface between engine (draw calls) and render backend. The engine se
 concrete implementations are selected at runtime:
 
 - `DirectRenderHost` — real SDL window, local input. Used for distribution builds and direct mode.
-- `ServerWireBridge` — headless framebuffer, H.264 encoder, WebSocket TX/RX. Used for brokered mode.
+- Server mode — `DirectRenderHost` with a hidden window under `GE_SERVER_BUILD`, driven by `ServerSession` (H.264 / command stream over the relay's WebSocket).
 
-### `PlayerWireBridge` / `PlayerRender` — `include/ge/PlayerWire{Bridge,Render}.h`
+### The player is not in this repo
 
-Player-side split: `PlayerWireBridge` owns the wire (WebSocket, H.264 decode) while `PlayerRender`
-owns all SDL state (window, texture, display). Not a `RenderHost` — it wraps `DirectRenderHost`.
+The stream player (wire client, H.264 / command-stream decode, display) lives in the spyder repo
+(`https://github.com/marcelocantos/spyder`, `player/`). ge and spyder couple only through
+`include/ge/Protocol.h` (spyder vendors a copy; `make protocol-parity-test` catches drift) and the
+app channel. Never add player code here.
 
 ### Headless render to PNG — `ge::renderToPng` / `ge::renderBatch` (🎯T124)
 
@@ -752,9 +749,9 @@ iOS; the Android GLES path is `glReadPixels`-based.
 
 1. Add a magic constant in `include/ge/Protocol.h` and increment `kProtocolVersion`.
 2. Add the wire struct (POD, packed) in `Protocol.h`.
-3. Implement TX in `src/bridge/ServerWireBridge.mm` (or `SessionHost.mm` for session-level messages).
-4. Implement RX in `tools/player_core.cpp` (or `src/bridge/PlayerWireBridge.cpp`).
-5. Update `CLAUDE.md`'s protocol table.
+3. Implement TX in `src/bridge/ServerSession.mm` (or a sibling in `src/bridge/` for a self-contained message family).
+4. Implement RX in spyder's player (`player/` in the spyder repo) and copy `Protocol.h` over; `make protocol-parity-test` must pass.
+5. Update the magic tables in `AGENTS.md` and `STABILITY.md`; `make docs-protocol-test` fails until they match the header.
 
 ### Adding a new public header
 
@@ -785,8 +782,7 @@ go there.
 ## Gotchas
 
 - **The bgfx fork at `squz/bgfx` is historical only.** ge migrated off bgfx in 🎯T38. The
-  vendored `vendor/github.com/bkaradzic/` tree is retained as a reference but is no longer
-  compiled into `libge.a`. Do not reintroduce bgfx dependencies.
+  vendored bgfx tree has been removed from the repository. Do not reintroduce bgfx dependencies.
 
 - **Android dual-renderer: Vulkan preferred, GLES3 fallback.** `SokolContext_android.cpp`
   runtime-selects via `ge_vk_probe`. Vulkan on emulators and capable real devices; GLES3 on

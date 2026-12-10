@@ -333,14 +333,14 @@ void SokolContext::captureNextFrame(FrameCaptureSink sink) {
     m->captureSink = std::move(sink);
 }
 
-void SokolContext::endFrame() {
-    if (!sg_isvalid()) return;
-    if (!m->nullBackend && !m->currentDrawable) return;
+bool SokolContext::endFrame() {
+    if (!sg_isvalid()) return false;
+    if (!m->nullBackend && !m->currentDrawable) return false;
 
     sg_end_pass();
     sg_commit();
 
-    if (m->nullBackend) return;
+    if (m->nullBackend) return true;
 
     // 🎯T92.6 Screenshot readback. sokol's sg_commit has committed the render
     // (and present) to its own command queue but not waited for it; we blit
@@ -391,6 +391,7 @@ void SokolContext::endFrame() {
     // internally when given a drawable in the swapchain config. So we
     // just drop our drawable ref.
     m->currentDrawable = nil;
+    return true;
 }
 
 // Apple lifecycle: the CAMetalLayer survives backgrounding, but a drawable

@@ -1,5 +1,10 @@
 # Rendering library choice
 
+> **HISTORICAL — superseded.** ge migrated off bgfx to sokol_gfx (🎯T38, completed; the
+> bgfx sources are gone from the tree). The decision text below records the 2026-04 / 2026-05
+> reasoning and is kept only as history. For the current backend design see
+> `docs/android-renderer-backend.md` and `AGENTS.md` ("Android renderer backend").
+
 **Decision:** Migrate to sokol_gfx, deferred. Reversed 2026-05-04.
 
 **Status:** bgfx remains in use. Migration deferred until esfera2, multimaze2, and yourworld2 have all shipped — mid-flight renderer migration would destabilise active release branches. See "Reversal (2026-05-04)" below for the trigger and "When to start" for the unblocking conditions.

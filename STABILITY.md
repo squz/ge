@@ -129,7 +129,7 @@ All public API lives under `include/ge/*.h`.
 - `ge::ModelDef<Meta = nlohmann::json>` — `{meshes, meta}` with `to_json`/`from_json`. **Needs review** (template default leaks nlohmann::json into consumers).
 - `ge::ManifestDoc<Meta = nlohmann::json>` — `{version, mesh_file, textures, models}`. **Needs review** (same).
 - `ge::MeshVertex` — `{x, y, z, u, v}` 20-byte static-asserted binary layout. **Stable**. Data-breaking to change.
-- `ge::Model` (`Model.h`) — includes removed `Mesh.h`, is not in `ge/SRC`, and does not compile. **Not a supported surface.** Removal is 🎯T182.6. There is no `Texture*` lifetime decision left to make. See [`docs/api-audit-2026-12.md`](docs/api-audit-2026-12.md).
+- ~~`ge::Model`~~ — **Removed** (🎯T182.6): the bgfx-era `Model.h` / `Model.cpp` were never compiled after the sokol migration. Use `MeshRef` / `ModelDef` / `MeshVertex`.
 
 ### Animation
 
@@ -155,7 +155,7 @@ All public API lives under `include/ge/*.h`.
 ### Platform
 
 - `ge::resource(const std::string&) → std::string`. Platform-specific asset path resolution. **Stable**.
-- `SdlContext` (top-level) — RAII SDL lifecycle + window + `nativeSurface()` (CAMetalLayer on Apple, ANativeWindow on Android). `addEventWatch(EventFilter)` returns `EventWatchHandle`. **Needs review** (top-level; stale doc comment about WebGPU/Dawn in the header).
+- `SdlContext` (top-level) — RAII SDL lifecycle + window + `nativeSurface()` (CAMetalLayer on Apple, ANativeWindow on Android). `addEventWatch(EventFilter)` returns `EventWatchHandle`. **Needs review** (top-level; stale doc comment about WebGPU/Dawn in the header). Only `src/SdlContext_android.cpp` is compiled; the unused desktop implementation was deleted (🎯T182.6), so a desktop link of `SdlContext` fails.
 - `EventWatchHandle` (top-level) — move-only RAII SDL event-watch remover. **Stable**.
 - `ge::installSignalHandlers() → void`. **Stable**.
 - `ge::shouldQuit() → bool`. **Stable**.
@@ -173,7 +173,10 @@ All public API lives under `include/ge/*.h`.
 
 ### Player subsystem
 
-The stream player is spyder's. `ge::PlayerRender` and `ge::PlayerWireBridge` are not in `include/ge/` or `src/` at v0.92.0. They are not public types. Wire structs the player speaks are in `Protocol.h`.
+**Not in ge.** The stream player (window, wire client, H.264 / command-stream decode) lives in the
+spyder repo (`https://github.com/marcelocantos/spyder`, `player/`). The former SDL-window and wire-half player
+classes no longer exist here; ge and the player couple only through the wire
+contract in `include/ge/Protocol.h` (`make protocol-parity-test` guards the copy spyder vendors).
 
 ### Utilities
 
@@ -235,7 +238,7 @@ All namespaced `ge/`; read-only from the consumer.
 | | `ge/BOX2D_OBJ` | **Stable** |
 | | `ge/TRIANGLE_OBJ` | **Fluid** |
 | Shaders | `ge/SHADER_DIR`, sokol-shdc outputs under `$(BUILD_DIR)/…/shaders` | **Stable** / **Needs review** |
-| Binaries | `ge/PLAYER` (`bin/player`) | **Stable** |
+| Binaries | ~~stream-player binary~~ | **Removed** — the stream player is built in the spyder repo (`make player` there); ge's `player` target exits 1 |
 | | `ge/IMGDIFF` (`bin/imgdiff`) | **Fluid** |
 | Test matrix | `ge/CELLS`, `ge/CHECK_CELLS` | **Stable** |
 | | `ge/CHECK_EXCLUDE_PATTERNS` | **Fluid** (internal) |
@@ -249,13 +252,13 @@ All namespaced `ge/`; read-only from the consumer.
 |---|---|---|
 | `all`, `run`, `clean` | Standard lifecycle. | **Stable** |
 | `ge/debug` | Debug-variant binary (`bin/$(APP_NAME)-debug`). | **Stable** |
-| `ge/player`, `ge/imgdiff` | Engine tools. | **Stable** / **Fluid** |
+| `ge/imgdiff` | Engine tool. | **Fluid** |
 | `ge/init`, `compile_commands.json` | Dev setup + clangd DB. | **Stable** |
 | `depgraph`, `clean-depgraph` | Dependency-graph SVG. | **Fluid** |
 | ~~`ged`, `ged-test`, `web`~~ | **Removed** (Plateau P / T145). Use spyder. | **Removed** |
 | `ge/ios-init`, `ge/ios`, `ge/ios-release`, `ge/ios-device-release` | iOS app build targets. | **Stable** |
 | `ge/android-init`, `ge/android`, `ge/android-release` | Android app build targets. | **Stable** |
-| `ge/player-ios*`, `ge/player-android*` | Engine-side mobile player builds. | **Needs review** (marked broken in CLAUDE.md, being rebuilt) |
+| ~~`ge/player-ios*`, `ge/player-android*`~~ | **Removed.** Mobile player builds live in the spyder repo. | **Removed** |
 | `check`, `matrix-test`, `check-list` | Test-matrix entry points. | **Stable** |
 | `cell.<name>` | One `.PHONY` rule per canonical cell (24 total). | **Stable** |
 
@@ -290,7 +293,7 @@ desktop-{dist,player}
 
 ### Wire protocol version
 
-- `wire::kProtocolVersion = 12` (stream relay is spyder; protocol version is owned by ge `Protocol.h`). **Stable** within 0.x; bumped on breaking structural change. v7 added `DeviceInfo.capabilities`, `SessionConfig.transport`, and `kCommandStreamMagic` (`SP2S`); v8–v12 added player capabilities (SP2K), streamed audio (SP2O), motion samples (SP2Q), glass effects (SP2U), text input (SP2J / SP2j) and IAP (SP2P / SP2p). The authoritative list is the magic table in `AGENTS.md` and `include/ge/Protocol.h`; the table below predates v8.
+- `wire::kProtocolVersion = 12` (stream relay is spyder; protocol version is owned by ge `Protocol.h`). **Stable** within 0.x; bumped on breaking structural change. v7 added `DeviceInfo.capabilities`, `SessionConfig.transport`, and `kCommandStreamMagic` (`SP2S`); v8–v12 added player capabilities (SP2K), streamed audio (SP2O), motion samples (SP2Q), glass effects (SP2U), text input (SP2J / SP2j) and IAP (SP2P / SP2p). The authoritative list is the magic table in `AGENTS.md` and `include/ge/Protocol.h`.
 - Little-endian byte order (static-asserted).
 - Max frame: `kMaxMessageSize = 512 MB` (ge `kMaxMessageSize` is the wire limit).
 
@@ -301,17 +304,33 @@ All share the ASCII prefix `SP2` (`0x535032xx`).
 | Constant | Value | ASCII | Direction | Purpose | Stability |
 |---|---|---|---|---|---|
 | `kDeviceInfoMagic` | 0x53503244 | `SP2D` | player → server | Device dims, class, pixel ratio, safe area, orientation | **Stable** |
-| `kSafeAreaMagic` | 0x53503245 | `SP2E` | player → server | Safe-area update on orientation change | **Stable** |
 | `kSdlEventMagic` | 0x53503249 | `SP2I` | player → server | Raw SDL input event | **Stable** |
 | `kSessionEndMagic` | 0x5350324D | `SP2M` | relay → player | Server disconnected | **Stable** |
 | `kServerAssignedMagic` | 0x5350324E | `SP2N` | relay → player | Server name for this session | **Stable** |
-| `kSqlpipeMsgMagic` | 0x53503254 | `SP2T` | bidirectional | sqlpipe channel messages | **Needs review** |
 | `kCommandStreamMagic` | 0x53503253 | `SP2S` | server → player | cmdstream ops (T128) | **Fluid** |
+| `kSqlpipeMsgMagic` | 0x53503254 | `SP2T` | bidirectional | sqlpipe channel messages | **Needs review** |
 | `kVideoStreamMagic` | 0x53503256 | `SP2V` | server → relay / player → relay | H.264 NAL frames | **Stable** |
 | `kStreamStartMagic` | 0x53503257 | `SP2W` | relay → player | Begin H.264 upload | **Stable** |
 | `kStreamStopMagic` | 0x53503258 | `SP2X` | relay → player | Stop H.264 upload | **Stable** |
+| `kSafeAreaMagic` | 0x53503245 | `SP2E` | player → server | Safe-area update on orientation change | **Stable** |
+| `kLifecycleMagic` | 0x5350324C | `SP2L` | player → server | viewer lifecycle | **Fluid** |
 | `kAspectLockMagic` | 0x53503260 | `` SP2` `` | server → player | Lock aspect ratio | **Stable** |
 | `kSessionConfigMagic` | 0x53503243 | `SP2C` | server → player | Session requirements (sensors, orientation) | **Stable** |
+| `kArmStateMagic` | 0x53503241 | `SP2A` | server → primary glass | AccelSynth arm state (🎯T158) | **Fluid** |
+| `kFrameMetaMagic` | 0x53503246 | `SP2F` | server → player | per-frame emit metadata (🎯T159) | **Fluid** |
+| `kPlayerCapsMagic` | 0x5350324B | `SP2K` | player → server | graphics/transport capability record (🎯T128.9.1) | **Fluid** |
+| `kBlobInventoryMagic` | 0x53503248 | `SP2H` | player → server | content hashes the player's durable cache holds (🎯T204.9) | **Fluid** |
+| `kBlobResendMagic` | 0x53503252 | `SP2R` | player → server | BlobRef misses to resend (🎯T204.9) | **Fluid** |
+| `kPerfReportMagic` | 0x5350325A | `SP2Z` | server → player | per-second production stats + clock echo (🎯T220) | **Fluid** |
+| `kPerfPingMagic` | 0x5350327A | `SP2z` | player → server | clock-offset probe (🎯T220) | **Fluid** |
+| `kAudioMagic` | 0x5350324F | `SP2O` | server → player | game audio stream (🎯T218) | **Fluid** |
+| `kMotionSampleMagic` | 0x53503251 | `SP2Q` | player → server | gyroscope / attitude sample (🎯T219.1) | **Fluid** |
+| `kGlassEffectMagic` | 0x53503255 | `SP2U` | server → player | device effect request (🎯T219.2/.5) | **Fluid** |
+| `kGlassEffectReplyMagic` | 0x53503275 | `SP2u` | player → server | device effect reply (🎯T219.5) | **Fluid** |
+| `kTextInputControlMagic` | 0x5350324A | `SP2J` | server → player | text-input start/stop + area + keyboard hints (🎯T219.3) | **Fluid** |
+| `kTextInputEventMagic` | 0x5350326A | `SP2j` | player → server | committed / composition text (🎯T219.3) | **Fluid** |
+| `kIapRequestMagic` | 0x53503250 | `SP2P` | server → primary glass | IAP buy / restore / cancel (🎯T219.4) | **Fluid** |
+| `kIapResultMagic` | 0x53503270 | `SP2p` | primary glass → server | IAP result for a request id (🎯T219.4) | **Fluid** |
 
 ### Wire payload structs
 
@@ -516,7 +535,6 @@ contract:
 - [ ] **`ge/SDL_LIBS` arch pinning**: currently hardcoded to `macos-arm64`. Multi-arch / Linux support requires restructuring.
 - [ ] **Android tablet AVD variable**: the current `GE_ANDROID_TABLET_AVD` default `Pixel_Tablet` is a naming convention, not an auto-detect. Consider detecting tablet-class AVDs by geometry.
 - [ ] **`GE_IOS_TABLET_DEVICE` default `Pippa`**: project-specific leak into the public default. Should be empty.
-- [ ] **`ge/player-*` mobile targets**: currently marked broken in CLAUDE.md; reach feature parity with the consuming-app build targets before 1.0.
 
 ### Shaders / assets
 
