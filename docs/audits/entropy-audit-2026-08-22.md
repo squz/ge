@@ -29,7 +29,7 @@ ge is a C++20 rendering engine (sokol_gfx + SDL3) consumed as a git submodule. A
 
 - **ENT-001 (P1):** Engine/vendor/test `.d` files are emitted (`-MMD -MP`) but never `-include`d. Incremental header edits skew `libge.a` vs app objects (ODR/ABI). False comment in `Module.mk` claims GNU Make tracks them implicitly.
 - **ENT-002 (P1):** Competing truths on protocol version (code **9**, STABILITY **7**, AGENTS **6**) and on where the stream player lives (spyder vs `player.cpp` / `ge/PLAYER` / `tools/ios`).
-- **ENT-003 (P1):** The only live GitHub workflow on PRs/master is prebuilt-hash verify. `make unit-test`, `dispatch-null-safety-test`, and `release-surface-test` are local-only.
+- **ENT-003 (P1) — CLOSED (🎯T182.3, `.github/workflows/ci.yml`):** The only live GitHub workflow on PRs/master was prebuilt-hash verify. `make unit-test`, `dispatch-null-safety-test`, and `release-surface-test` were local-only. They now run on every PR and push to master; see the Resolution under ENT-003.
 
 **Unverified residue (owner judgment, not mechanical work):**
 
@@ -233,6 +233,12 @@ No scalar. Change-from-baseline is vs the 2026-07 Fable-5 audit + Plateau P, not
 - **Smallest coherent remediation:** Add a GHA job on ubuntu or macos that runs `python3 tools/test_verify_prebuilds.py`, `make dispatch-null-safety-test`, and (macos) `make unit-test`. Leave `release.yml` disabled until T181/ship, but do not leave correctness un-gated.
 - **Verification:** A PR that breaks `nullsafe_test.c` must fail CI; today it would not if prebuilt hashes are unchanged (that file is under `tools/sokol-dispatch/`, **not** in verify-prebuilds `paths:`).
 - **Ratchet candidate:** `ci_job: verify-prebuilds.yml#…` plus a new `unit-test` job; hygiene `ci_job` once declared.
+- **Resolution (CLOSED, 🎯T182.3):** `.github/workflows/ci.yml` runs on every `pull_request` and every push to `master`. It does not add logic of its own; each job invokes the Makefile target a developer runs locally:
+  - `oracles` (ubuntu): `make -k python-test dispatch-null-safety-test parity-oracle-test`. `dispatch-null-safety-test` compiles and runs `tools/sokol-dispatch/nullsafe_test.c` against the generated dispatch shim, so a PR that breaks that file (or the shim it exercises) fails here even when the prebuilt hashes are unchanged. `python-test` now also runs the oracle suites listed under 🎯T210.
+  - `ruby-test` (ubuntu): `make ruby-test`.
+  - `macos-unit-test` (macOS): `make -k unit-test release-surface-test release-surface-oracle-test ndk-discovery-test matrix-check-test`, with the desktop SDL archives cached on the submodule SHAs.
+  - `release.yml` stays a disabled template (T181 / ship); `verify-prebuilds.yml` is unchanged.
+  - The evidence cited above no longer reproduces: "only live workflow … is `python3 tools/verify-prebuilds.py`" is false; a PR that breaks `nullsafe_test.c` fails the `oracles` job. Reproduction (run under `act` against a clone, nothing pushed): the unmodified tree passes the `oracles` job; the same tree with `nullsafe_test.c` made to fail makes it exit non-zero with `FAIL: deliberately broken for CI red-case`.
 
 ### ENT-004: Android SokolContext lifecycle is implemented and never called
 
