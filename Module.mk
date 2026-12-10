@@ -40,7 +40,9 @@ CC        ?= clang
 # make controls
 # ────────────────────────────────────────────────
 
-MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
+# Parallelism: a default, not a command (🎯T196). Honours -j / MAKEFLAGS and
+# `ge/JOBS`; see tools/jobs.mk and AGENTS.md ("Build parallelism").
+include $(ge)/tools/jobs.mk
 
 # ────────────────────────────────────────────────
 # Variables exported to parent
@@ -433,6 +435,11 @@ APP_LIBS    ?= $(ge/BOX2D_OBJ)
 # Player glass: spyder repo (`make player`), not here.
 .PHONY: all game server run run-server
 all: game
+
+# Which parallelism decision is in force (🎯T196): see tools/jobs.mk.
+.PHONY: ge/jobs
+ge/jobs:
+	@echo "ge/JOBS=$(ge/JOBS) (ncpu $(ge/NCPU)); -j chosen by caller: $(if $(strip $(ge/JOBS_CHOSEN)),yes - ge adds none,no - $(if $(strip $(ge/JOBS)),ge adds -j$(strip $(ge/JOBS)),ge/JOBS is empty: ge adds none))"
 game: $(APP)
 
 # Console stream host — totally different build (build-server/, -DGE_SERVER_BUILD,

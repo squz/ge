@@ -12,8 +12,21 @@
 # Always cooks *every* archive in the tree together (vendor + libge). There is
 # no partial refresh: a mixed cook (new libge + old libliteparser) caused the
 # 2026-07 Android sqldeep SIGSEGV. Output goes to prebuilt/<platform>/ or
-# prebuilt/<platform>-debug/ plus manifest.json + cook.json (hashes of every
-# .a). Consumers refuse to link if cook.json does not match the archives.
+# prebuilt/<platform>-debug/ plus two identity files with different owners
+# (🎯T187):
+#   cook.json     LOCAL, gitignored: flags, toolchain, the hash of every .a and
+#                 of the manifest they answer to. Consumers refuse to link if
+#                 it does not match the archives.
+#   manifest.json TRACKED, tree-derived: script/submodule/input hashes. A cook
+#                 of a clean checkout rewrites it byte-for-byte (tree stays
+#                 clean); if a cook changes it, commit it with the change that
+#                 caused it (the pre-commit hook and CI enforce that).
+#
+# --identity-only compiles nothing: it runs every compile in -fsyntax-only
+# mode to collect the dependency files, then writes manifest.json alone. It is
+# how a committer on a machine with the SDK/NDK refreshes the tracked identity
+# (including newly-read headers) without paying for a cook; the archives and
+# cook.json are left untouched.
 #
 # --debug builds *every* archive in that tree with DWARF + the same -O2 as
 # release (plus -fno-omit-frame-pointer). O0 is intentionally NOT used: it
@@ -42,6 +55,7 @@ set -euo pipefail
 export ZERO_AR_DATE=1
 
 DEBUG=0
+IDENTITY_ONLY=0
 ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -52,11 +66,13 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --debug) DEBUG=1; shift ;;
+    --identity-only) IDENTITY_ONLY=1; shift ;;
     -h|--help)
-      echo "usage: $0 [--debug] <platform>" >&2
+      echo "usage: $0 [--debug] [--identity-only] <platform>" >&2
       echo "  platform: ios-arm64 | ios-arm64-simulator | android-arm64 | web-wasm" >&2
       echo "  Always rebuilds every archive in the tree (no partial cooks)." >&2
       echo "  --debug:  write prebuilt/<platform>-debug/ with -g -O2 (symbols+opt)" >&2
+      echo "  --identity-only: refresh the tracked manifest.json only (no archives)" >&2
       echo "            GE_PREBUILD_OPT=0|1|2|3|s|g|fast  (default 2)" >&2
       exit 0
       ;;
@@ -69,7 +85,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ ${#ARGS[@]} -ne 1 ]]; then
-  echo "usage: $0 [--debug] <platform>" >&2
+  echo "usage: $0 [--debug] [--identity-only] <platform>" >&2
   echo "  platform: ios-arm64 | ios-arm64-simulator | android-arm64 | web-wasm" >&2
   exit 1
 fi
@@ -104,6 +120,8 @@ mkdir -p "$OUT_DIR" "$OBJ_DIR"
 # cook.json: single co-build identity for every .a in this tree. Consumers
 # refuse to link unless every archive hash matches (tools/verify-cook.py —
 # used by cmake/android-arm64.cmake, iOS Xcode script phase, ensure-prebuilt).
+# Machine-local and gitignored (🎯T187); write-manifest.py --bind-cook adds the
+# toolchain and the hash of the manifest these archives answer to.
 write_cook_json() {
   local flags_joined="$1"
   python3 - "$OUT_DIR/cook.json" "$PREBUILT_KEY" "$DEBUG" "$OPT_FLAG" "$flags_joined" <<'PY'
@@ -342,29 +360,41 @@ done
 
 # ─── build helpers ────────────────────────────────────────────────────────
 
+# What "compile" means: a real object, or (--identity-only) a syntax check that
+# still writes the dependency file -- the only thing the manifest needs.
+run_compiler() {
+  local cc="$1" src="$2" obj="$3"; shift 3
+  if [[ "$IDENTITY_ONLY" -eq 1 ]]; then
+    "$cc" "$@" -fsyntax-only "$src"
+  else
+    "$cc" "$@" -c "$src" -o "$obj"
+  fi
+}
+
 compile_c() {
   local out="$1" src="$2"; shift 2
   mkdir -p "$(dirname "$out")"
-  "$CC" "${COMMON_FLAGS[@]}" "${C_STD[@]}" "${DEPFLAGS[@]}" -MF "$out.d" \
-    "$@" -c "$src" -o "$out"
+  run_compiler "$CC" "$src" "$out" \
+    "${COMMON_FLAGS[@]}" "${C_STD[@]}" "${DEPFLAGS[@]}" -MF "$out.d" "$@"
 }
 
 compile_cxx() {
   local out="$1" src="$2"; shift 2
   mkdir -p "$(dirname "$out")"
-  "$CXX" "${COMMON_FLAGS[@]}" "${CXX_STD[@]}" "${DEPFLAGS[@]}" -MF "$out.d" \
-    "$@" -c "$src" -o "$out"
+  run_compiler "$CXX" "$src" "$out" \
+    "${COMMON_FLAGS[@]}" "${CXX_STD[@]}" "${DEPFLAGS[@]}" -MF "$out.d" "$@"
 }
 
 compile_cxx17() {
   local out="$1" src="$2"; shift 2
   mkdir -p "$(dirname "$out")"
-  "$CXX" "${COMMON_FLAGS[@]}" "${CXX17_STD[@]}" "${DEPFLAGS[@]}" -MF "$out.d" \
-    "$@" -c "$src" -o "$out"
+  run_compiler "$CXX" "$src" "$out" \
+    "${COMMON_FLAGS[@]}" "${CXX17_STD[@]}" "${DEPFLAGS[@]}" -MF "$out.d" "$@"
 }
 
 archive() {
   local out="$1"; shift
+  [[ "$IDENTITY_ONLY" -eq 1 ]] && return 0
   rm -f "$out"
   "$AR" "${AR_FLAGS[@]}" "$out" "$@"
 }
@@ -556,14 +586,14 @@ compile_ge_source() {
         # throw/try, which -fno-exceptions rejects.
         lang_flag+=(-fno-exceptions -DSPDLOG_NO_EXCEPTIONS)
       fi
-      "$CXX" "${COMMON_FLAGS[@]}" "${CXX_STD[@]}" "${DEPFLAGS[@]}" -MF "$obj.d" \
-        "${lang_flag[@]}" "${GE_INCLUDES[@]}" "${GE_DEFINES[@]}" \
-        -c "$src" -o "$obj"
+      run_compiler "$CXX" "$src" "$obj" \
+        "${COMMON_FLAGS[@]}" "${CXX_STD[@]}" "${DEPFLAGS[@]}" -MF "$obj.d" \
+        "${lang_flag[@]}" "${GE_INCLUDES[@]}" "${GE_DEFINES[@]}"
       ;;
     c)
-      "$CC" "${COMMON_FLAGS[@]}" "${C_STD[@]}" "${DEPFLAGS[@]}" -MF "$obj.d" \
-        "${GE_INCLUDES[@]}" "${GE_DEFINES[@]}" \
-        -c "$src" -o "$obj"
+      run_compiler "$CC" "$src" "$obj" \
+        "${COMMON_FLAGS[@]}" "${C_STD[@]}" "${DEPFLAGS[@]}" -MF "$obj.d" \
+        "${GE_INCLUDES[@]}" "${GE_DEFINES[@]}"
       ;;
     *)
       echo "error: unhandled source extension: $src" >&2
@@ -594,8 +624,17 @@ archive "$OUT_DIR/libge.a" "${GE_OBJS[@]}"
 # ─── manifest + cook identity ─────────────────────────────────────────────
 echo ""
 echo "── manifest ──"
-python3 tools/write-manifest.py --platform "$PREBUILT_KEY"
+if [[ "$IDENTITY_ONLY" -eq 1 ]]; then
+  # Tracked identity only: archives and the local cook.json stay as they are.
+  python3 tools/write-manifest.py --platform "$PREBUILT_KEY"
+  echo ""
+  echo "ge: refreshed prebuilt/$PREBUILT_KEY/manifest.json (identity only; archives untouched)"
+  exit 0
+fi
+# cook.json first (archive hashes, flags), then the manifest, which also binds
+# the cook to the manifest it was cooked against (toolchain + manifest hash).
 write_cook_json "${COMMON_FLAGS[*]}"
+python3 tools/write-manifest.py --platform "$PREBUILT_KEY" --bind-cook
 
 # ─── summary ──────────────────────────────────────────────────────────────
 echo ""

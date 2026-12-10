@@ -2,7 +2,8 @@
 """Verify prebuilt/<platform>/cook.json matches every archive on disk.
 
 Hard co-cook gate: every .a must match the SHA-256 recorded when
-tools/prebuild.sh last cooked the *whole* tree. Prevents linking a
+tools/prebuild.sh last cooked the *whole* tree, and that cook must answer to
+the manifest.json currently beside it. Prevents linking a
 fresh libge against a stale libliteparser (2026-07 Android sqldeep
 SIGSEGV). Used by:
 
@@ -93,6 +94,20 @@ def verify_cook(prebuilt_dir: Path) -> list[str]:
                 f"Archives were mixed from different cooks."
             )
 
+    # The cook must have been made against the manifest that is here now
+    # (🎯T187): a pull or branch switch that changed the tracked identity
+    # leaves archives that answer to the old one. Records written before the
+    # cook-identity split carry no hash; ensure-prebuilt.sh (verify-manifest
+    # --bound) is what rejects those.
+    bound = cook.get("manifest_sha256")
+    manifest_path = root / "manifest.json"
+    if bound and manifest_path.is_file() and sha256_file(manifest_path) != bound:
+        errors.append(
+            "archives were cooked against a different manifest.json than the one "
+            f"on disk ({manifest_path}): the tracked cook identity changed since "
+            "this cook (new commit, branch switch, or a refresh)."
+        )
+
     # Extra .a on disk not in cook (or cook entry with no file) is also
     # a co-cook violation — refuse to silently ignore orphans.
     on_disk = {p.stem.removeprefix("lib") for p in root.glob("*.a")}
@@ -122,6 +137,7 @@ def main(argv: list[str]) -> int:
         print(f"  {e}", file=sys.stderr)
     print(
         "  Run a full co-cook (partial cooks are disabled):\n"
+        "    tools/ensure-prebuilt.sh <platform>       # cooks only when stale\n"
         "    tools/prebuild.sh <platform>\n"
         "    tools/prebuild.sh --debug android-arm64   # debug tree",
         file=sys.stderr,

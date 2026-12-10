@@ -68,7 +68,10 @@ cd "$GE_ROOT"
 # now?" NOT tools/verify-prebuilds.py, which after the Phase 1 LFS exit
 # answers the unrelated "are binaries tracked in git?" and takes no
 # arguments -- passing --platform to it made this gate a silent no-op.
-VERIFY=(python3 "$GE_ROOT/tools/verify-manifest.py" --platform "$PREBUILT_KEY")
+# --bound also demands that the local cook.json names this exact manifest, so
+# archives cooked before a manifest change (a pull, a branch switch) are stale
+# even when no individual input moved (🎯T187).
+VERIFY=(python3 "$GE_ROOT/tools/verify-manifest.py" --platform "$PREBUILT_KEY" --bound)
 
 if "${VERIFY[@]}" >/dev/null 2>&1 \
    && python3 "$GE_ROOT/tools/verify-cook.py" "prebuilt/$PREBUILT_KEY" >/dev/null 2>&1; then
@@ -120,4 +123,14 @@ if ! python3 "$GE_ROOT/tools/verify-cook.py" "prebuilt/$PREBUILT_KEY"; then
   exit 1
 fi
 echo "ge: prebuilt/$PREBUILT_KEY refreshed (full cook)"
+
+# The cook rewrites the tracked manifest from the tree it just compiled. On a
+# clean checkout that is byte-identical (nothing to commit). If it is not, the
+# committed identity did not describe this tree: say so rather than leave a
+# silent modification behind (🎯T187 / 🎯T194).
+if ! git -C "$GE_ROOT" diff --quiet -- "prebuilt/$PREBUILT_KEY/manifest.json" 2>/dev/null; then
+  echo "ge: note: prebuilt/$PREBUILT_KEY/manifest.json changed — the committed cook" >&2
+  echo "    identity did not match this tree. Commit it with the change that caused it" >&2
+  echo "    (make cook-identity re-hashes every platform without a cook)." >&2
+fi
 exit 0

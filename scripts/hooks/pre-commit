@@ -5,6 +5,8 @@
 # Phase 1 LFS exit:
 # 1) Reject staging prebuilt/vendor binary cook outputs (do not commit archives).
 # 1b) Refuse a commit that leaves an unlanded bullseye.yaml filing behind (🎯T200).
+# 1c) Refuse a commit that changes a cook input without refreshing the committed
+#     cook identity (prebuilt/*/manifest.json) (🎯T194).
 # 2) When relevant paths change, run tools/verify-prebuilds.py tip-tree gate.
 #
 # Bypass for an unrelated change:  git commit --no-verify
@@ -82,6 +84,26 @@ if [[ -x "$REPO_ROOT/tools/check-ledger-parity.sh" ]] \
       echo ""
       echo "  Include it:  git add bullseye.yaml"
       echo "  Or land it:  make ledger-land"
+    } >&2
+    exit 1
+  fi
+fi
+
+# ── 1c. Cook identity must describe the tree being committed (🎯T194) ─────
+# prebuilt/*/manifest.json records the hash of every source, header, script and
+# submodule pointer a cook read. A commit that changes one of those and leaves
+# the manifest alone ships an identity that no longer describes its own tree, so
+# every consumer's freshness check disagrees with the tree it just checked out.
+# Judged on the STAGED tree, and only when the commit touches something the
+# manifests record (or a manifest itself), so unrelated work is never blocked.
+# Cheap: it reads git objects, no cook and no toolchain.
+if [[ -f "$REPO_ROOT/tools/verify-manifest.py" ]]; then
+  if ! python3 "$REPO_ROOT/tools/verify-manifest.py" --index --staged-only; then
+    {
+      echo ""
+      echo "This commit changes a cook input without refreshing prebuilt/*/manifest.json."
+      echo "Refresh and stage it:   make cook-identity && git add prebuilt/*/manifest.json"
+      echo "Bypass (unrelated):     git commit --no-verify"
     } >&2
     exit 1
   fi

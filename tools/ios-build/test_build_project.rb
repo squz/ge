@@ -338,6 +338,25 @@ class BuildProjectTest < Minitest::Test
     assert_match(/PLATFORM_NAME/, script)
   end
 
+  # 🎯T192: a raw xcodebuild on a never-cooked tree must cook, not just verify.
+  def test_prebuilt_cook_phase_cooks_before_it_verifies
+    project = build(resources: [], engine_mode: :prebuilt)
+    script = project.targets.first.build_phases.first.shell_script
+    ensure_at = script.index('"$ENSURE" "$KEY"')
+    sdl_at = script.index('"$ENSURE_SDL" "$KEY"')
+    verify_at = script.index('python3 "$VERIFY"')
+    refute_nil ensure_at, 'phase must run ensure-prebuilt.sh for the slice being built'
+    refute_nil sdl_at, 'phase must run ensure-sdl.sh for the slice being built'
+    refute_nil verify_at
+    assert_operator ensure_at, :<, verify_at
+    assert_operator sdl_at, :<, verify_at
+    assert_match(/GE_SKIP_ENSURE_PREBUILT/, script, 'the opt-out must exist')
+    assert_match(/GE_SKIP_ENSURE_PREBUILT=1 — not cooking/, script, 'and be visible in the log')
+    assert_match(/ENSURE="[^"]*ensure-prebuilt\.sh"/, script)
+    assert_match(/Cook it with:\s+\$\{ENSURE\} \$\{KEY\}/, script,
+                 'a failed gate must name ensure-prebuilt.sh and the exact command')
+  end
+
   def test_source_engine_mode_compiles_ge_sources_and_drops_libge_link
     project = build(resources: [], engine_mode: :source)
     target = project.targets.first

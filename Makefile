@@ -12,15 +12,15 @@
 SAMPLE ?= sample/tiltbuggy
 
 # Default to parallel build for any meta-target that has multiple
-# independent dependencies (prebuild, for one). Module.mk sets the same
-# flag for consumer-side builds; setting it here covers ge-developer
-# targets in this file.
-MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
+# independent dependencies (prebuild, for one). Module.mk includes the same
+# file for consumer-side builds; including it here covers ge-developer
+# targets in this file. -j on the command line wins (🎯T196).
+include tools/jobs.mk
 
 # Specific targets the delegator should proxy. `check` is the big one:
 # runs the 24-cell e2e matrix via the sample's Module.mk integration.
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
-        ledger-check ledger-land \
+        ledger-check ledger-land cook-identity cook-identity-check incremental-deps-test \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
         protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
@@ -69,6 +69,32 @@ bullseye: ruby-test python-test dispatch-null-safety-test release-surface-test n
 	    echo "$$untracked" | sed 's/^/    /'; \
 	  fi
 
+# 🎯T194: the committed cook identity (prebuilt/*/manifest.json) must describe
+# the committed tree. This reads git, not the working tree, so it judges what a
+# commit (or a consumer's submodule pin) actually contains and is unaffected by
+# local edits. The same check runs in scripts/hooks/pre-commit (staged tree,
+# only when the commit touches a cook input) and in CI (verify-prebuilds.yml).
+# A new include is only found by compiling; see tools/verify-manifest.py's hint.
+cook-identity-check:
+	@python3 tools/verify-manifest.py --rev HEAD
+
+# Repair: re-hash every manifest against the working tree (no cook). Per
+# platform, `tools/prebuild.sh --identity-only <platform>` additionally finds
+# headers a source newly reads.
+cook-identity:
+	@python3 tools/write-manifest.py --refresh
+
+bullseye: cook-identity-check
+
+# 🎯T100 / 🎯T182.1 (ENT-001): a changed engine header must rebuild the engine
+# objects that include it and relink libge.a. Asked of `make -n`, so it compiles
+# nothing. Ordered after unit-test, which builds the tree whose .d files this
+# exercises (and would race it under -j otherwise).
+incremental-deps-test: unit-test
+	@tools/check-incremental-deps.sh
+
+bullseye: incremental-deps-test
+
 # Ruby-side regression tests for ge tooling (build_project.rb etc.).
 # Fast — runs in well under a second; safe to wire into `bullseye` so
 # every /cv invocation guards against regressions.
@@ -81,6 +107,8 @@ ruby-test:
 python-test:
 	@python3 tools/test_verify_manifest.py
 	@python3 tools/test_verify_prebuilds.py
+	@python3 tools/test_verify_cook.py
+	@python3 tools/test_cook_identity.py
 
 # 🎯T140/T141: the sokol dispatch shim's teardown forwarders (sg_isvalid /
 # sg_shutdown) must be NULL-safe when no backend is bound (the Android VK->GLES
