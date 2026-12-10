@@ -11,6 +11,7 @@
 
 #include "ge_sokol_dispatch.h"
 #include "ge_sokol_record_hooks.h"
+#include "render/Etc2Decode.h"
 
 #include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_surface.h>
@@ -26,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -152,6 +154,7 @@ struct RecorderState {
     uint64_t frameUnsupported = 0;
     std::string frameFirstUnsupported;
     std::string frameMissingShaderReason;
+    std::string frameMissingTextureReason;
 
     std::atomic<uint64_t> totalUnsupported{0};
     std::atomic<bool> strictUnsupported{false};
@@ -319,21 +322,97 @@ bool isGetex(const std::string& p) {
     return p.size() >= 6 && p.compare(p.size() - 6, 6, ".getex") == 0;
 }
 
-bool playerSupportsPixelFormat(sg_pixel_format fmt, const PlayerTextureCaps& tc) {
+// ASTC block edge for an ASTC pixel format, 0 for anything else.
+int astcBlockEdge(sg_pixel_format fmt) {
     switch (fmt) {
-    case SG_PIXELFORMAT_ASTC_4x4_RGBA: return tc.astc;
-    case SG_PIXELFORMAT_ETC2_RGBA8:    return tc.etc2;
-    case SG_PIXELFORMAT_EAC_R11:       return tc.eacR11;
-    default:                           return true;
+    case SG_PIXELFORMAT_ASTC_4x4_RGBA:   case SG_PIXELFORMAT_ASTC_4x4_SRGBA:   return 4;
+    case SG_PIXELFORMAT_ASTC_5x5_RGBA:   case SG_PIXELFORMAT_ASTC_5x5_SRGBA:   return 5;
+    case SG_PIXELFORMAT_ASTC_6x6_RGBA:   case SG_PIXELFORMAT_ASTC_6x6_SRGBA:   return 6;
+    case SG_PIXELFORMAT_ASTC_8x8_RGBA:   case SG_PIXELFORMAT_ASTC_8x8_SRGBA:   return 8;
+    case SG_PIXELFORMAT_ASTC_10x10_RGBA: case SG_PIXELFORMAT_ASTC_10x10_SRGBA: return 10;
+    case SG_PIXELFORMAT_ASTC_12x12_RGBA: case SG_PIXELFORMAT_ASTC_12x12_SRGBA: return 12;
+    default: return 0;
     }
 }
 
+bool isSrgbCompressed(sg_pixel_format fmt) {
+    switch (fmt) {
+    case SG_PIXELFORMAT_ASTC_4x4_SRGBA:   case SG_PIXELFORMAT_ASTC_5x5_SRGBA:
+    case SG_PIXELFORMAT_ASTC_6x6_SRGBA:   case SG_PIXELFORMAT_ASTC_8x8_SRGBA:
+    case SG_PIXELFORMAT_ASTC_10x10_SRGBA: case SG_PIXELFORMAT_ASTC_12x12_SRGBA:
+    case SG_PIXELFORMAT_ETC2_SRGB8:       case SG_PIXELFORMAT_ETC2_SRGB8A8:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Can the player sample `fmt`? The capability record has one bit per
+// family, and every API ge's players run on grants a family whole: Vulkan's
+// textureCompressionASTC_LDR / textureCompressionETC2, GLES 3's mandatory
+// ETC2/EAC plus KHR_texture_compression_astc_ldr, and Metal's Apple GPU
+// families cover every ASTC block size and every ETC2/EAC variant together.
+// So kTexFmtAstc (reported from ASTC 4x4) stands for all ASTC LDR sizes.
+// Compressed formats the record cannot express (BC*) count as unsampleable.
+bool playerSupportsPixelFormat(sg_pixel_format fmt, const PlayerTextureCaps& tc) {
+    if (astcBlockEdge(fmt) != 0) return tc.astc;
+    switch (fmt) {
+    case SG_PIXELFORMAT_ETC2_RGB8:
+    case SG_PIXELFORMAT_ETC2_SRGB8:
+    case SG_PIXELFORMAT_ETC2_RGB8A1:
+    case SG_PIXELFORMAT_ETC2_RGBA8:
+    case SG_PIXELFORMAT_ETC2_SRGB8A8:
+        return tc.etc2;
+    case SG_PIXELFORMAT_EAC_R11:
+    case SG_PIXELFORMAT_EAC_R11SN:
+    case SG_PIXELFORMAT_EAC_RG11:
+    case SG_PIXELFORMAT_EAC_RG11SN:
+        return tc.eacR11;
+    case SG_PIXELFORMAT_BC1_RGBA:  case SG_PIXELFORMAT_BC2_RGBA:
+    case SG_PIXELFORMAT_BC3_RGBA:  case SG_PIXELFORMAT_BC3_SRGBA:
+    case SG_PIXELFORMAT_BC4_R:     case SG_PIXELFORMAT_BC4_RSN:
+    case SG_PIXELFORMAT_BC5_RG:    case SG_PIXELFORMAT_BC5_RGSN:
+    case SG_PIXELFORMAT_BC6H_RGBF: case SG_PIXELFORMAT_BC6H_RGBUF:
+    case SG_PIXELFORMAT_BC7_RGBA:  case SG_PIXELFORMAT_BC7_SRGBA:
+        return false;
+    default:
+        return true;
+    }
+}
+
+// sokol pixel format for a .getex block encoding (NONE for PNG / unknown).
+sg_pixel_format pixelFormatForGetex(uint16_t enc) {
+    switch (static_cast<ge::GeTexEncoding>(enc)) {
+    case ge::GeTexEncoding::Astc4x4:   return SG_PIXELFORMAT_ASTC_4x4_RGBA;
+    case ge::GeTexEncoding::Astc5x5:   return SG_PIXELFORMAT_ASTC_5x5_RGBA;
+    case ge::GeTexEncoding::Astc6x6:   return SG_PIXELFORMAT_ASTC_6x6_RGBA;
+    case ge::GeTexEncoding::Astc8x8:   return SG_PIXELFORMAT_ASTC_8x8_RGBA;
+    case ge::GeTexEncoding::Astc10x10: return SG_PIXELFORMAT_ASTC_10x10_RGBA;
+    case ge::GeTexEncoding::Astc12x12: return SG_PIXELFORMAT_ASTC_12x12_RGBA;
+    case ge::GeTexEncoding::Etc2Rgba8: return SG_PIXELFORMAT_ETC2_RGBA8;
+    case ge::GeTexEncoding::Png:       return SG_PIXELFORMAT_NONE;
+    }
+    return SG_PIXELFORMAT_NONE;
+}
+
+// 🎯T204.3 The glass's texture formats for the session being served, so
+// sg_query_pixelformat answers for the player as well as the host (see
+// ge_sokol_rec_filter_sg_query_pixelformat). -1 = no command-stream session;
+// otherwise the wire::kTexFmt* mask. Atomic: set by the session's network
+// thread, read on the game thread.
+std::atomic<int64_t>& sessionTextureFormats() {
+    static std::atomic<int64_t> v{-1};
+    return v;
+}
+
 #ifdef GE_HAS_ASTCENC
-bool decodeAstc4x4Mip(const uint8_t* comp, size_t compBytes, int w, int h,
-                      std::vector<uint8_t>& outRgba) {
+bool decodeAstcMip(const uint8_t* comp, size_t compBytes, int w, int h,
+                   int blockEdge, bool srgb, std::vector<uint8_t>& outRgba) {
     astcenc_config cfg{};
-    if (astcenc_config_init(ASTCENC_PRF_LDR, 4, 4, 1, ASTCENC_PRE_MEDIUM,
-                            ASTCENC_FLG_DECOMPRESS_ONLY, &cfg) != ASTCENC_SUCCESS) {
+    const unsigned be = static_cast<unsigned>(blockEdge);
+    if (astcenc_config_init(srgb ? ASTCENC_PRF_LDR_SRGB : ASTCENC_PRF_LDR, be, be, 1,
+                            ASTCENC_PRE_MEDIUM, ASTCENC_FLG_DECOMPRESS_ONLY,
+                            &cfg) != ASTCENC_SUCCESS) {
         return false;
     }
     astcenc_context* ctx = nullptr;
@@ -483,7 +562,7 @@ bool buildPlayerCompatibleImage(RecorderState& st, const SavedImage& img,
         const bool chosenIsEtc2 = chosen0.size() >= 11 &&
             chosen0.compare(chosen0.size() - 11, 11, ".etc2.getex") == 0;
         const bool wantFmt =
-            (chosenIsAstc && tc.astc) ? (img.desc.pixel_format == SG_PIXELFORMAT_ASTC_4x4_RGBA) :
+            (chosenIsAstc && tc.astc) ? (astcBlockEdge(img.desc.pixel_format) != 0) :
             (chosenIsEtc2 && tc.etc2) ? (img.desc.pixel_format == SG_PIXELFORMAT_ETC2_RGBA8) :
             (!chosenIsAstc && !chosenIsEtc2 && img.desc.pixel_format == SG_PIXELFORMAT_RGBA8);
 
@@ -497,14 +576,9 @@ bool buildPlayerCompatibleImage(RecorderState& st, const SavedImage& img,
                 if (isGetex(chosen0)) {
                     ge::GeTexHeader hdr{};
                     if (loadGetexMips(chosen0, hdr, ti.mips)) {
-                        if (static_cast<ge::GeTexEncoding>(hdr.encoding) == ge::GeTexEncoding::Astc4x4) {
-                            ti.desc.pixel_format = SG_PIXELFORMAT_ASTC_4x4_RGBA;
-                            ti.desc.width = hdr.width;
-                            ti.desc.height = hdr.height;
-                            ti.desc.num_mipmaps = hdr.mipCount;
-                            ok = true;
-                        } else if (static_cast<ge::GeTexEncoding>(hdr.encoding) == ge::GeTexEncoding::Etc2Rgba8) {
-                            ti.desc.pixel_format = SG_PIXELFORMAT_ETC2_RGBA8;
+                        const sg_pixel_format pf = pixelFormatForGetex(hdr.encoding);
+                        if (pf != SG_PIXELFORMAT_NONE && playerSupportsPixelFormat(pf, tc)) {
+                            ti.desc.pixel_format = pf;
                             ti.desc.width = hdr.width;
                             ti.desc.height = hdr.height;
                             ti.desc.num_mipmaps = hdr.mipCount;
@@ -565,11 +639,10 @@ bool buildPlayerCompatibleImage(RecorderState& st, const SavedImage& img,
                         if (!loadGetexMips(facePaths[f], hdrs[f], fmips[f])) { ok = false; break; }
                     }
                     if (ok) {
-                        const auto enc = static_cast<ge::GeTexEncoding>(hdrs[0].encoding);
-                        if (enc == ge::GeTexEncoding::Astc4x4 || enc == ge::GeTexEncoding::Etc2Rgba8) {
+                        const sg_pixel_format pf = pixelFormatForGetex(hdrs[0].encoding);
+                        if (pf != SG_PIXELFORMAT_NONE && playerSupportsPixelFormat(pf, tc)) {
                             ti.desc.type = SG_IMAGETYPE_CUBE;
-                            ti.desc.pixel_format = (enc == ge::GeTexEncoding::Astc4x4)
-                                ? SG_PIXELFORMAT_ASTC_4x4_RGBA : SG_PIXELFORMAT_ETC2_RGBA8;
+                            ti.desc.pixel_format = pf;
                             ti.desc.width = hdrs[0].width;
                             ti.desc.height = hdrs[0].height;
                             ti.desc.num_slices = 6;
@@ -620,58 +693,89 @@ bool buildPlayerCompatibleImage(RecorderState& st, const SavedImage& img,
                     int(img.desc.pixel_format), tc.astc, tc.etc2, tc.eacR11);
     }
 
-    outDesc = img.desc;
-    outDesc.data = {};
-    outMips.clear();
-    const int slices = std::max(1, img.desc.num_slices);
-
-#ifdef GE_HAS_ASTCENC
-    if (img.desc.pixel_format == SG_PIXELFORMAT_ASTC_4x4_RGBA) {
-        outDesc.pixel_format = SG_PIXELFORMAT_RGBA8;
-        outMips.resize(img.mips.size());
-        int mw = img.desc.width, mh = img.desc.height;
-        for (size_t m = 0; m < img.mips.size(); ++m) {
-            const size_t sliceComp = img.mips[m].size() / size_t(slices);
-            const size_t sliceRgba = size_t(mw) * size_t(mh) * 4u;
-            outMips[m].resize(sliceRgba * size_t(slices));
-            for (int s = 0; s < slices; ++s) {
-                std::vector<uint8_t> dec;
-                if (decodeAstc4x4Mip(img.mips[m].data() + size_t(s) * sliceComp,
-                                     sliceComp, mw, mh, dec)) {
-                    std::memcpy(outMips[m].data() + size_t(s) * sliceRgba,
-                                dec.data(), sliceRgba);
-                }
-            }
-            outDesc.data.mip_levels[m] = {outMips[m].data(), outMips[m].size()};
-            mw = std::max(1, mw / 2);
-            mh = std::max(1, mh / 2);
+    // A decoded image is reused by later cold re-emissions (reconnect, 🎯T204.9
+    // resync) instead of decoding again.
+    const std::string decodeKey = "dec|" + std::to_string(img.id) + "|" +
+        std::to_string(int(img.desc.pixel_format)) + "|" + std::to_string(img.order);
+    if (auto cit = st.transcodeCache.find(decodeKey); cit != st.transcodeCache.end()) {
+        outDesc = cit->second.desc;
+        outMips = cit->second.mips;
+        for (size_t i = 0; i < outMips.size() && i < SG_MAX_MIPMAPS; ++i) {
+            outDesc.data.mip_levels[i] = {outMips[i].data(), outMips[i].size()};
         }
         return true;
+    }
+
+    TranscodedImage dec;
+    dec.desc = img.desc;
+    dec.desc.data = {};
+    const int slices = std::max(1, img.desc.num_slices);
+    const sg_pixel_format fmt = img.desc.pixel_format;
+    const int astcEdge = astcBlockEdge(fmt);
+    const bool etc2Rgba = fmt == SG_PIXELFORMAT_ETC2_RGBA8 || fmt == SG_PIXELFORMAT_ETC2_SRGB8A8;
+    const bool etc2Rgb = fmt == SG_PIXELFORMAT_ETC2_RGB8 || fmt == SG_PIXELFORMAT_ETC2_SRGB8;
+
+    // Per-slice decoder: compressed slice bytes → tightly packed texels.
+    std::function<bool(const uint8_t*, size_t, int, int, std::vector<uint8_t>&)> decodeSlice;
+    size_t bytesPerTexel = 4;
+#ifdef GE_HAS_ASTCENC
+    if (astcEdge != 0) {
+        const bool srgb = isSrgbCompressed(fmt);
+        decodeSlice = [astcEdge, srgb](const uint8_t* c, size_t n, int w, int h,
+                                       std::vector<uint8_t>& out) {
+            return decodeAstcMip(c, n, w, h, astcEdge, srgb, out);
+        };
     }
 #endif
-    if (img.desc.pixel_format == SG_PIXELFORMAT_EAC_R11) {
-        outDesc.pixel_format = SG_PIXELFORMAT_R8;
-        outMips.resize(img.mips.size());
-        int mw = img.desc.width, mh = img.desc.height;
-        for (size_t m = 0; m < img.mips.size(); ++m) {
-            const size_t sliceComp = img.mips[m].size() / size_t(slices);
-            const size_t sliceR8 = size_t(mw) * size_t(mh);
-            outMips[m].resize(sliceR8 * size_t(slices));
-            for (int s = 0; s < slices; ++s) {
-                std::vector<uint8_t> dec;
-                decodeEacR11Mip(img.mips[m].data() + size_t(s) * sliceComp,
-                                sliceComp, mw, mh, dec);
-                std::memcpy(outMips[m].data() + size_t(s) * sliceR8,
-                            dec.data(), sliceR8);
-            }
-            outDesc.data.mip_levels[m] = {outMips[m].data(), outMips[m].size()};
-            mw = std::max(1, mw / 2);
-            mh = std::max(1, mh / 2);
-        }
-        return true;
+    if (etc2Rgba || etc2Rgb) {
+        decodeSlice = [etc2Rgba](const uint8_t* c, size_t n, int w, int h,
+                                 std::vector<uint8_t>& out) {
+            return ge::texdecode::decodeEtc2Mip(c, n, w, h, etc2Rgba, out);
+        };
+    } else if (fmt == SG_PIXELFORMAT_EAC_R11) {
+        bytesPerTexel = 1;
+        decodeSlice = [](const uint8_t* c, size_t n, int w, int h, std::vector<uint8_t>& out) {
+            decodeEacR11Mip(c, n, w, h, out);
+            return out.size() >= size_t(w) * size_t(h);
+        };
     }
+    if (!decodeSlice) {
+        // No decoder: the caller reports the session's missing format and
+        // falls back to H.264 rather than send bytes the glass cannot use.
+        return false;
+    }
+    dec.desc.pixel_format = bytesPerTexel == 1 ? SG_PIXELFORMAT_R8
+        : isSrgbCompressed(fmt) ? SG_PIXELFORMAT_SRGB8A8 : SG_PIXELFORMAT_RGBA8;
 
-    return false;
+    dec.mips.resize(img.mips.size());
+    int mw = img.desc.width, mh = img.desc.height;
+    for (size_t m = 0; m < img.mips.size(); ++m) {
+        const size_t sliceComp = img.mips[m].size() / size_t(slices);
+        const size_t sliceOut = size_t(mw) * size_t(mh) * bytesPerTexel;
+        dec.mips[m].assign(sliceOut * size_t(slices), 0);
+        for (int s = 0; s < slices; ++s) {
+            std::vector<uint8_t> texels;
+            if (!img.mips[m].empty() &&
+                decodeSlice(img.mips[m].data() + size_t(s) * sliceComp, sliceComp, mw, mh, texels) &&
+                texels.size() >= sliceOut) {
+                std::memcpy(dec.mips[m].data() + size_t(s) * sliceOut, texels.data(), sliceOut);
+            } else if (!img.mips[m].empty()) {
+                SPDLOG_WARN("cmdstream texture fallback (🎯T204.3): decode failed for image {} "
+                            "mip {} slice {} (pixel_format={}); sending zeros",
+                            img.id, m, s, int(fmt));
+            }
+        }
+        mw = std::max(1, mw / 2);
+        mh = std::max(1, mh / 2);
+    }
+    auto& stored = st.transcodeCache[decodeKey];
+    stored = std::move(dec);
+    outDesc = stored.desc;
+    outMips = stored.mips;
+    for (size_t i = 0; i < outMips.size() && i < SG_MAX_MIPMAPS; ++i) {
+        outDesc.data.mip_levels[i] = {outMips[i].data(), outMips[i].size()};
+    }
+    return true;
 }
 
 void emitImageLocked(RecorderState& st, const SavedImage& img) {
@@ -701,6 +805,18 @@ void emitImageLocked(RecorderState& st, const SavedImage& img) {
     if (buildPlayerCompatibleImage(st, img, tc, transDesc, transMips)) {
         writeSgMakeImage(*st.writer, img.id, transDesc);
     } else {
+        if (!playerSupportsPixelFormat(img.desc.pixel_format, tc)) {
+            // 🎯T204.3 Neither a sampleable encoding on disk nor a decoder:
+            // the session cannot be served as a command stream.
+            if (st.frameMissingTextureReason.empty()) {
+                st.frameMissingTextureReason =
+                    "image " + std::to_string(img.id) + " has pixel_format " +
+                    std::to_string(int(img.desc.pixel_format)) +
+                    ", which the player cannot sample and the server cannot decode";
+            }
+            SPDLOG_WARN("cmdstream (🎯T204.3): {}", st.frameMissingTextureReason);
+            return;
+        }
         sg_image_desc d = img.desc;
         for (size_t i = 0; i < img.mips.size() && i < SG_MAX_MIPMAPS; ++i) {
             d.data.mip_levels[i] = img.mips[i].empty()
@@ -860,6 +976,7 @@ void beginFrame(uint32_t seq, uint16_t contentW, uint16_t contentH,
     st.frameUnsupported = 0;
     st.frameFirstUnsupported.clear();
     st.frameMissingShaderReason.clear();
+    st.frameMissingTextureReason.clear();
 
     st.writer->frameBegin(seq, st.needColdStart, contentW, contentH);
     st.needColdStart = false;
@@ -883,6 +1000,7 @@ FrameResult endFrame() {
     res.unsupportedCalls = st.frameUnsupported;
     res.firstUnsupportedCall = st.frameFirstUnsupported;
     res.missingShaderReason = st.frameMissingShaderReason;
+    res.missingTextureReason = st.frameMissingTextureReason;
     res.drawCalls = st.frameDrawCalls;
     res.passCount = st.framePassCount;
     res.coldFrame = st.frameWasCold;
@@ -902,6 +1020,27 @@ void resetSession() {
     st.frameActive = false;
     st.writer.reset();
     st.clearSessionLocked();
+}
+
+void setSessionPlayerCaps(bool active, const wire::PlayerCapabilities& caps) {
+    sessionTextureFormats().store(active ? int64_t(caps.textureFormats) : int64_t(-1),
+                                  std::memory_order_relaxed);
+    if (active) {
+        SPDLOG_INFO("cmdstream (🎯T204.3): sg_query_pixelformat now answers for the glass "
+                    "(astc={} etc2={} eacR11={})",
+                    (caps.textureFormats & wire::kTexFmtAstc) != 0,
+                    (caps.textureFormats & wire::kTexFmtEtc2) != 0,
+                    (caps.textureFormats & wire::kTexFmtEacR11) != 0);
+    }
+}
+
+sg_pixelformat_info filterPixelFormatForSession(sg_pixelformat_info hostInfo, sg_pixel_format fmt) {
+    const int64_t mask = sessionTextureFormats().load(std::memory_order_relaxed);
+    if (mask < 0) return hostInfo;
+    wire::PlayerCapabilities caps{};
+    caps.textureFormats = static_cast<uint32_t>(mask);
+    if (playerSupportsPixelFormat(fmt, textureCapsFromPlayer(caps))) return hostInfo;
+    return sg_pixelformat_info{};
 }
 
 void registerTextureSource(uint32_t imageId, std::string pathOrStem, bool isCube) {
@@ -970,6 +1109,11 @@ void ge_sokol_record_unsupported(const char* fn_name) {
     if (ge::cmdstream::sokol::strictModeEnabled()) {
         std::abort();
     }
+}
+
+sg_pixelformat_info ge_sokol_rec_filter_sg_query_pixelformat(sg_pixelformat_info res,
+                                                             sg_pixel_format fmt) {
+    return ge::cmdstream::sokol::filterPixelFormatForSession(res, fmt);
 }
 
 void ge_sokol_rec_sg_setup(const sg_desc* /*desc*/) {
@@ -1147,6 +1291,16 @@ void ge_sokol_rec_sg_destroy_image(sg_image img) {
     std::lock_guard<std::mutex> lk(st.mu);
     st.images.erase(img.id);
     st.textureSources.erase(img.id);
+    // Drop this image's player-format copies (keys "<id>|…" and "dec|<id>|…").
+    const std::string idKey = std::to_string(img.id) + "|";
+    const std::string decKey = "dec|" + idKey;
+    for (auto it = st.transcodeCache.begin(); it != st.transcodeCache.end();) {
+        if (it->first.rfind(idKey, 0) == 0 || it->first.rfind(decKey, 0) == 0) {
+            it = st.transcodeCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
     if (st.frameActive && st.writer && st.emittedImages.erase(img.id) > 0) {
         ge::cmdstream::writeSgDestroyImage(*st.writer, img.id);
     }

@@ -718,6 +718,7 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
                     ? kStreamPlayerAssumedRamBytes
                     : 0ull;
             detail::setStreamPlayerTierOverride(true, pAstc, pEtc2, ramOverride);
+            cmdstream::sokol::setSessionPlayerCaps(true, playerCaps);  // 🎯T204.3
         }
         {
             std::lock_guard<std::mutex> hlk(handshakeMu);
@@ -1003,11 +1004,13 @@ void ServerSession::Impl::negotiateTransport() {
                 ? (4ull * 1024 * 1024 * 1024)
                 : 0ull;
         detail::setStreamPlayerTierOverride(true, pAstc, pEtc2, ramOverride);
+        cmdstream::sokol::setSessionPlayerCaps(true, playerCaps);  // 🎯T204.3
         cmdstream::sokol::resetSession();
         SPDLOG_INFO("ServerSession: full sokol dispatch cmdstream armed (backend={})",
                     sokolBackendName(playerCaps.sokolBackend));
     } else {
         detail::setStreamPlayerTierOverride(false, false, false, 0);
+        cmdstream::sokol::setSessionPlayerCaps(false, {});
     }
 }
 
@@ -1066,6 +1069,7 @@ void ServerSession::Impl::fallbackToH264(const std::string& reason) {
     capturePixels.store(true);
     viewerNativeSize.store(false);
     detail::setStreamPlayerTierOverride(false, false, false, 0);
+    cmdstream::sokol::setSessionPlayerCaps(false, {});
     cmdstream::sokol::resetSession();
     sendWire(wire::kSessionConfigMagic, &sessionConfig, sizeof(sessionConfig));
 }
@@ -1549,6 +1553,11 @@ void ServerSession::onFrameEnd() {
     if (!res.missingShaderReason.empty()) {
         // 🎯T128.2.4: player's shader format cannot be supplied → fall back to H.264.
         i_->fallbackToH264(res.missingShaderReason);
+        return;
+    }
+    if (!res.missingTextureReason.empty()) {
+        // 🎯T204.3: an image the player cannot sample and the server cannot decode.
+        i_->fallbackToH264(res.missingTextureReason);
         return;
     }
     if (res.payload.empty() && res.prePackets.empty()) return;

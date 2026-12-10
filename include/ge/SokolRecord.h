@@ -46,6 +46,9 @@ struct FrameResult {
     uint64_t unsupportedCalls = 0;
     std::string firstUnsupportedCall;
     std::string missingShaderReason;
+    // 🎯T204.3 Non-empty when an image's format is one the player cannot
+    // sample and the server cannot decode; the session falls back to H.264.
+    std::string missingTextureReason;
     size_t drawCalls = 0;
     size_t passCount = 0;
     bool coldFrame = false;
@@ -70,6 +73,20 @@ bool active();
 
 // Clear per-session emitted-resource tracking (next frame is a cold frame).
 void resetSession();
+
+// 🎯T204.3 While a command-stream session is being served (active), make
+// sg_query_pixelformat answer for the glass as well as the host: a format the
+// player cannot sample (per caps.textureFormats) reports as unsupported, so
+// game code that picks an encoding by querying sokol — ge::loadTexture /
+// loadCube, yourworld2's cubemap pack choice — picks one the player can use.
+// Call before the game's factory runs (textures load there). Inactive: the
+// host's answer passes through unchanged.
+void setSessionPlayerCaps(bool active, const wire::PlayerCapabilities& caps);
+
+// The filter behind the recording table's sg_query_pixelformat (exposed for
+// tests): hostInfo when no session is active or the player can sample fmt,
+// otherwise an all-false sg_pixelformat_info.
+sg_pixelformat_info filterPixelFormatForSession(sg_pixelformat_info hostInfo, sg_pixel_format fmt);
 
 // Record the asset stem/prefix for a texture loaded via ge::loadTexture or
 // ge::loadCube so cold/warm emit selects the player-compatible encoding.

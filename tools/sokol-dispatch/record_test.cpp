@@ -369,7 +369,168 @@ int main() {
     CHECK(res4.firstUnsupportedCall == "sg_dispatch");
     CHECK(sokol::totalUnsupportedCalls() >= 1);
 
+    // 5. 🎯T204.3 sg_query_pixelformat answers for the glass during a session.
+    {
+        wire::PlayerCapabilities noCompress{};
+        noCompress.sokolBackend = wire::kSokolBackendVulkan;
+        noCompress.textureFormats = wire::kTexFmtNone;
+        // The headless dummy backend reports ASTC only up to 4x4: larger
+        // blocks have no value on the v12 wire (spyder's player sokol ends at
+        // ASTC 4x4; 🎯T204.9, ce362cf), whatever the glass says.
+        CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_RGBA).sample);
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
+        sokol::setSessionPlayerCaps(true, noCompress);
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_RGBA).sample);
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ETC2_RGBA8).sample);
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_EAC_R11).sample);
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_BC1_RGBA).sample);
+        CHECK(sg_query_pixelformat(SG_PIXELFORMAT_RGBA8).sample);
+        wire::PlayerCapabilities astcOnly = noCompress;
+        astcOnly.textureFormats = wire::kTexFmtAstc;
+        sokol::setSessionPlayerCaps(true, astcOnly);
+        CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_RGBA).sample);
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);   // host bound
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_12x12_SRGBA).sample); // host bound
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ETC2_RGBA8).sample);
+        sokol::setSessionPlayerCaps(false, {});
+        CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ETC2_RGBA8).sample);
+    }
+
+    // 6. 🎯T204.3 Decoded fallbacks for a glass that samples no compressed
+    // format: ASTC 8x8 → RGBA8, ETC2 RGBA8 → RGBA8; BC1 (no decoder) →
+    // missingTextureReason, which ServerSession turns into H.264 fallback.
+    {
+        // ASTC void-extent (constant colour) block: opaque red.
+        const uint8_t astcRed[16] = {0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                                     0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF};
+        std::vector<uint8_t> astcBytes;
+        for (int i = 0; i < 4; ++i) astcBytes.insert(astcBytes.end(), astcRed, astcRed + 16);
+        sg_image_desc astcD{};
+        astcD.usage.immutable = true;
+        astcD.width = 16;
+        astcD.height = 16;
+        astcD.pixel_format = SG_PIXELFORMAT_ASTC_8x8_RGBA;
+        astcD.data.mip_levels[0] = {astcBytes.data(), astcBytes.size()};
+        sg_image astcImg = sg_make_image(&astcD);
+        CHECK(astcImg.id != SG_INVALID_ID);
+
+        // ETC2 RGBA8 block: EAC alpha base 200 (multiplier 0), then an
+        // individual-mode RGB block with every base 0x8 (→136), table 0,
+        // indices 0 (+2) → (138, 138, 138, 200).
+        const uint8_t etc2Block[16] = {200, 0x00, 0, 0, 0, 0, 0, 0,
+                                       0x88, 0x88, 0x88, 0x00, 0, 0, 0, 0};
+        sg_image_desc etcD{};
+        etcD.usage.immutable = true;
+        etcD.width = 4;
+        etcD.height = 4;
+        etcD.pixel_format = SG_PIXELFORMAT_ETC2_RGBA8;
+        etcD.data.mip_levels[0] = {etc2Block, sizeof(etc2Block)};
+        sg_image etcImg = sg_make_image(&etcD);
+        CHECK(etcImg.id != SG_INVALID_ID);
+
+        const uint8_t bc1Block[8] = {0};
+        sg_image_desc bcD{};
+        bcD.usage.immutable = true;
+        bcD.width = 4;
+        bcD.height = 4;
+        bcD.pixel_format = SG_PIXELFORMAT_BC1_RGBA;
+        bcD.data.mip_levels[0] = {bc1Block, sizeof(bc1Block)};
+        sg_image bcImg = sg_make_image(&bcD);
+        CHECK(bcImg.id != SG_INVALID_ID);
+
+        wire::PlayerCapabilities plain{};
+        plain.sokolBackend = wire::kSokolBackendVulkan;
+        plain.transports = wire::kTransportBitCommandStream | wire::kTransportBitH264;
+        plain.shaderFormats = wire::kShaderFmtSpirvVk;
+        plain.textureFormats = wire::kTexFmtNone;
+
+        struct ImgAudit {
+            Cache* cache;
+            uint32_t astcId, etcId, bcId;
+            bool astcRgba = false, etcRgba = false, sawBc = false;
+        };
+        auto decodeImages = [](const std::vector<uint8_t>& payload, ImgAudit& a) {
+            Reader rd(a.cache);
+            return rd.decode(payload, [](Op op, Reader::Cursor& c, void* u) -> bool {
+                auto* au = static_cast<ImgAudit*>(u);
+                switch (op) {
+                case Op::Blob: case Op::BlobRef: case Op::BlobChunk: case Op::FrameEnd: case Op::SgEndPass:
+                case Op::SgCommit: case Op::SgResetStateCache:
+                    return true;
+                case Op::FrameBegin:
+                    (void)c.u32(); (void)c.u8(); (void)c.u16(); (void)c.u16();
+                    return c.ok;
+                case Op::SgMakeBuffer: {
+                    uint32_t id = 0; sg_buffer_desc d{}; std::vector<uint8_t> data;
+                    return readSgMakeBuffer(c, *au->cache, id, d, data);
+                }
+                case Op::SgMakeImage: {
+                    uint32_t id = 0; sg_image_desc d{}; std::vector<std::vector<uint8_t>> mips;
+                    if (!readSgMakeImage(c, *au->cache, id, d, mips)) return false;
+                    if (id == au->astcId && d.pixel_format == SG_PIXELFORMAT_RGBA8 &&
+                        mips.size() == 1 && mips[0].size() == 16u * 16u * 4u &&
+                        mips[0][0] == 255 && mips[0][1] == 0 && mips[0][2] == 0 &&
+                        mips[0][3] == 255 && mips[0][16 * 16 * 4 - 4] == 255) {
+                        au->astcRgba = true;
+                    }
+                    if (id == au->etcId && d.pixel_format == SG_PIXELFORMAT_RGBA8 &&
+                        mips.size() == 1 && mips[0].size() == 64 && mips[0][0] == 138 &&
+                        mips[0][1] == 138 && mips[0][2] == 138 && mips[0][3] == 200) {
+                        au->etcRgba = true;
+                    }
+                    if (id == au->bcId) au->sawBc = true;
+                    return true;
+                }
+                case Op::SgUpdateBuffer: {
+                    uint32_t id = 0; std::span<const uint8_t> data;
+                    return readSgUpdateBuffer(c, id, data);
+                }
+                case Op::SgAppendBuffer: {
+                    uint32_t id = 0; int32_t off = 0; std::span<const uint8_t> data;
+                    return readSgAppendBuffer(c, id, off, data);
+                }
+                case Op::SgUpdateImage: { uint32_t id = 0; sg_image_data d{}; return readSgUpdateImage(c, id, d); }
+                case Op::SgMakeSampler: { uint32_t id = 0; sg_sampler_desc d{}; return readSgMakeSampler(c, id, d); }
+                case Op::SgMakeView: { uint32_t id = 0; sg_view_desc d{}; return readSgMakeView(c, id, d); }
+                case Op::SgMakeShader: {
+                    uint32_t id = 0; uint8_t wb = 0; OwnedShaderDesc owned;
+                    return readSgMakeShader(c, *au->cache, id, wb, owned);
+                }
+                case Op::SgMakePipeline: { uint32_t id = 0; sg_pipeline_desc d{}; return readSgMakePipeline(c, id, d); }
+                default:
+                    return false;
+                }
+            }, &a);
+        };
+
+        // A fresh server cache: this section decodes with a fresh player
+        // cache, and a BlobRef to a blob an earlier section sent would be a
+        // miss, which parks the reader until a cold resync (🎯T204.9).
+        Cache serverCache6;
+        sokol::resetSession();
+        sokol::beginFrame(6, 640, 480, &serverCache6, plain);
+        auto res6 = sokol::endFrame();
+        CHECK(!res6.missingTextureReason.empty());  // BC1: no decoder
+        Cache cache6;
+        ImgAudit a6{&cache6, astcImg.id, etcImg.id, bcImg.id};
+        for (const auto& pre : res6.prePackets) CHECK(decodeImages(pre, a6));
+        CHECK(decodeImages(res6.payload, a6));
+        CHECK(a6.astcRgba);
+        CHECK(a6.etcRgba);
+        CHECK(!a6.sawBc);  // never sent raw to a glass that cannot sample it
+
+        sg_destroy_image(bcImg);
+        sokol::resetSession();
+        sokol::beginFrame(7, 640, 480, &serverCache6, plain);
+        auto res7 = sokol::endFrame();
+        CHECK(res7.missingTextureReason.empty());
+        sg_destroy_image(astcImg);
+        sg_destroy_image(etcImg);
+    }
+
     sg_shutdown();
-    std::printf("PASS: sokol-record-test (dispatch capture, SPIR-V shader pick, EAC->R8 fallback, missing-shader detect, unsupported guard)\n");
+    std::printf("PASS: sokol-record-test (dispatch capture, SPIR-V shader pick, EAC->R8 / ASTC8x8 / ETC2 "
+                "fallbacks, player-cap pixelformat queries, missing-shader/texture detect, unsupported guard)\n");
     return 0;
 }
