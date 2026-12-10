@@ -1,0 +1,110 @@
+# CI — the test oracles the Makefile already has (🎯T182.3 / ENT-003).
+#
+# Until this file existed the only workflow on PRs was verify-prebuilds.yml
+# (are binaries committed?). A change to the C++ engine, the sokol dispatch
+# shim or the python/ruby tooling could merge with every test red, because
+# prebuilt-hash equality is necessary but says nothing about whether the code
+# is correct. Each job here runs the Makefile target a developer runs locally
+# — the workflow adds no logic of its own, so a green local `make bullseye`
+# and a green CI mean the same thing.
+#
+#   oracles          ubuntu   make python-test dispatch-null-safety-test
+#                              ndk-discovery-test parity-oracle-test
+#   ruby-test        ubuntu   make ruby-test
+#                              A PR that breaks tools/sokol-dispatch/nullsafe_test.c
+#                              (or the generated dispatch it exercises) fails here.
+#   macos-unit-test  macos    make unit-test release-surface-test
+#                              release-surface-oracle-test  (the doctest suite)
+#
+# release.yml stays a disabled template (T181 / ship); this file is the
+# correctness gate, not the ship path.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  oracles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # No submodules: none of these targets reads one. (vendor/github.com/
+      # floooh/sokol, which the dispatch test includes, is vendored in-tree.)
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          lfs: false
+
+      # One `make` invocation, so any failing target fails the step and the
+      # step's log names it. `-k` keeps going after the first failure so one
+      # run reports every red target instead of the first.
+      - name: Oracles
+        run: >
+          make -k
+          python-test
+          dispatch-null-safety-test
+          ndk-discovery-test
+          parity-oracle-test
+
+  ruby-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          lfs: false
+
+      - name: Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+
+      - name: iOS build-project tests
+        run: make ruby-test
+
+  macos-unit-test:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout (submodules)
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          lfs: false
+
+      - name: Homebrew prerequisites
+        run: brew install pkg-config cmake ninja || true
+
+      # `make unit-test` links the desktop SDL3 archives, which are cooked from
+      # source on first use (vendor/sdl3/lib/macos-arm64, ~10 min, gitignored).
+      # Key the cache on everything that decides their content.
+      - name: SDL cache key
+        id: sdlkey
+        run: echo "submodules=$(git submodule status | shasum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache SDL archives
+        uses: actions/cache@v4
+        with:
+          path: vendor/sdl3/lib
+          key: sdl3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/rebuild-sdl-prebuilts.sh', 'tools/ensure-sdl.sh') }}-${{ steps.sdlkey.outputs.submodules }}
+
+      - name: Unit tests and release surface
+        run: >
+          make -k
+          unit-test
+          release-surface-test
+          release-surface-oracle-test

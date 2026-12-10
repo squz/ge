@@ -20,7 +20,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 # Specific targets the delegator should proxy. `check` is the big one:
 # runs the 24-cell e2e matrix via the sample's Module.mk integration.
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
-        ledger-check ledger-land render-test \
+        ledger-check ledger-land render-test release-surface-oracle-test \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
         protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
@@ -64,7 +64,7 @@ cell.%:
 # render-test`. It never rewrites goldens; re-blessing stays the separate
 # `update-render-goldens` target.
 bullseye: ruby-test python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-          protocol-parity-test sokol-record-test parity-oracle-test unit-test render-test
+          protocol-parity-test sokol-record-test parity-oracle-test unit-test render-test release-surface-oracle-test
 	@git diff --quiet && git diff --cached --quiet \
 	  && echo "✓ no uncommitted changes to tracked files" \
 	  || { echo "✗ uncommitted changes to tracked files"; \
@@ -87,7 +87,8 @@ ruby-test:
 #
 # 🎯T210: also the cook verifier's suite, the iOS orientation-path structural
 # check, and tools/test_oracles.py (red cases for scripts/judge, the t156 and
-# t163 oracles, the orientation-path check and check-release-surface.sh).
+# t163 oracles and the orientation-path check). Pure Python: runs on a bare CI
+# runner, no compiler or submodules.
 python-test:
 	@python3 tools/test_verify_manifest.py
 	@python3 tools/test_verify_prebuilds.py
@@ -118,6 +119,11 @@ dispatch-null-safety-test:
 # sample link dead-strips stream/encode symbols.
 release-surface-test:
 	@tools/check-release-surface.sh
+
+# 🎯T210: the release-surface oracle must fail when `nm` fails. Needs clang++
+# and the vendored headers, so it is not part of the bare-Python python-test.
+release-surface-oracle-test:
+	@python3 tools/test_release_surface.py
 
 # 🎯T200: the intent ledger must not live only in a working copy.
 #

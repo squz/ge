@@ -9,7 +9,10 @@ plus a green control so a red result cannot come from a broken harness.
   scripts/t163_analyze.py            committed evidence under verdicts/T163/
   scripts/t156_compare.py            committed evidence under verdicts/T156.6/
   tools/check-ios-orientation-path.py  mutated copies of the real sources
-  tools/check-release-surface.sh     stub `nm` on PATH
+
+(tools/check-release-surface.sh has its own file, tools/test_release_surface.py:
+it needs a C++ compiler and the vendored headers, so it cannot ride a bare
+Python job.)
 
 The evidence directories under verdicts/ are committed outputs of real runs;
 nothing here asks an oracle to produce its own fixture.
@@ -297,70 +300,6 @@ class OrientationPathTests(unittest.TestCase):
         self.assertIn(matched, self.mm)
         mm = self.mm.replace(matched, '// freeze ON\n    SPDLOG_INFO("frozen",')
         self.assertTrue(any("freeze ON" in n for n in self.failures(mm)))
-
-
-# ── tools/check-release-surface.sh ──────────────────────────────────
-
-class ReleaseSurfaceTests(TmpCase):
-    def setUp(self) -> None:
-        super().setUp()
-        self.bin = self.tmp / "bin"
-        self.bin.mkdir()
-        real_nm = shutil.which("nm")
-        self.assertIsNotNone(real_nm)
-        self.real_nm = real_nm
-        # Stand-in sample binary: no stream/encode symbols.
-        src = self.tmp / "s.c"
-        src.write_text("int main(void){return 0;}\n")
-        self.sample = self.tmp / "sample-bin"
-        subprocess.run(["clang", str(src), "-o", str(self.sample)], check=True)
-
-    def run_script(self, nm_stub: str | None):
-        env = {**os.environ, "GE_SAMPLE_BIN": str(self.sample), "TMPDIR": str(self.tmp)}
-        if nm_stub is not None:
-            write_exe(self.bin / "nm", nm_stub)
-            env["PATH"] = f"{self.bin}:{os.environ['PATH']}"
-        return subprocess.run(
-            ["bash", str(ROOT / "tools/check-release-surface.sh")],
-            cwd=ROOT, env=env, capture_output=True, text=True,
-        )
-
-    def test_control_with_real_nm_passes(self) -> None:
-        r = self.run_script(None)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_nm_failing_on_sample_binary_fails(self) -> None:
-        # nm works on the appchannel objects, dies on the sample binary: the
-        # old `nm ... 2>/dev/null | grep` form read that as "no forbidden
-        # symbols".
-        stub = textwrap.dedent(
-            f"""\
-            #!/bin/sh
-            for a in "$@"; do
-              if [ "$a" = "-gU" ]; then echo "nm: simulated failure" >&2; exit 1; fi
-            done
-            exec {self.real_nm} "$@"
-            """
-        )
-        r = self.run_script(stub)
-        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("nm", r.stderr)
-
-    def test_nm_failing_on_release_object_fails(self) -> None:
-        # nm fine on the debug object, dies on the release one: the old
-        # `|| true` made REL_CH = 0, i.e. "stripped".
-        stub = textwrap.dedent(
-            f"""\
-            #!/bin/sh
-            for a in "$@"; do
-              case "$a" in *appchannel-release.o) echo "nm: simulated failure" >&2; exit 1;; esac
-            done
-            exec {self.real_nm} "$@"
-            """
-        )
-        r = self.run_script(stub)
-        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("nm", r.stderr)
 
 
 if __name__ == "__main__":
