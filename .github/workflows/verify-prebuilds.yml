@@ -2,21 +2,20 @@
 #
 # Phase 1 LFS exit: archives are local-only (make prebuild / ensure-prebuilt).
 # This gate fails if any prebuilt/**/*.a (or related binary patterns) is
-# tracked in the tree. cook.json / manifest.json may remain as plain text.
+# tracked in the tree. prebuilt/*/manifest.json (the tree-derived cook identity)
+# stays as plain text; cook.json is machine-local and gitignored (🎯T187).
 #
 # Pairs with scripts/hooks/pre-commit (rejects staging those paths).
 
 name: Verify prebuilts
 
+# 🎯T194: no `paths:` filter on pull_request. The cook-identity check below is
+# about SOURCE changes (any header, source, script or submodule pointer the
+# manifests record), so a path list would have to restate those manifests and
+# would silently miss the next new include. The job is a few seconds of git and
+# python, so it runs on every PR.
 on:
   pull_request:
-    paths:
-      - 'prebuilt/**'
-      - '.gitattributes'
-      - '.gitignore'
-      - 'tools/verify-prebuilds.py'
-      - 'scripts/hooks/pre-commit'
-      - '.github/workflows/verify-prebuilds.yml'
   push:
     branches: [master]
 
@@ -33,3 +32,15 @@ jobs:
 
       - name: Reject committed prebuilt binaries
         run: python3 tools/verify-prebuilds.py
+
+      # 🎯T194: the committed cook identity (prebuilt/*/manifest.json) must
+      # describe the committed tree. Reads git objects only, so this needs
+      # neither submodules nor a toolchain. Fails a commit that changed a cook
+      # input without refreshing the identity; the message names the repair.
+      - name: Cook identity matches the committed tree
+        run: python3 tools/verify-manifest.py --rev HEAD
+
+      - name: Cook-identity and verifier unit tests
+        run: |
+          python3 tools/test_verify_manifest.py
+          python3 tools/test_verify_cook.py

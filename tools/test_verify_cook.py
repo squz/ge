@@ -83,6 +83,43 @@ class VerifyCookTests(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("libextra.a", r.stderr)
 
+    # 🎯T187: the cook must answer to the manifest.json beside it.
+
+    def _bind(self, root: Path, manifest: bytes, recorded: str | None) -> None:
+        (root / "manifest.json").write_bytes(manifest)
+        cook = json.loads((root / "cook.json").read_text())
+        if recorded is not None:
+            cook["manifest_sha256"] = recorded
+        (root / "cook.json").write_text(json.dumps(cook))
+
+    def test_bound_to_current_manifest_ok(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_tree(root)
+            m = b'{"version": 3}\n'
+            self._bind(root, m, hashlib.sha256(m).hexdigest())
+            self.assertEqual(run_verify(root).returncode, 0)
+
+    def test_bound_to_a_different_manifest_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_tree(root)
+            self._bind(root, b'{"version": 3, "x": 1}\n', hashlib.sha256(b"old").hexdigest())
+            r = run_verify(root)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("different manifest.json", r.stderr)
+            self.assertIn("ensure-prebuilt.sh", r.stderr)
+
+    def test_cook_without_binding_is_left_to_ensure_prebuilt(self) -> None:
+        # A record written before the split names no manifest; verify-cook
+        # (link time) checks integrity only, and verify-manifest --bound is
+        # what turns such a record away.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_tree(root)
+            (root / "manifest.json").write_text("{}")
+            self.assertEqual(run_verify(root).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

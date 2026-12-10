@@ -1,4 +1,4 @@
 # Prebuilt archives are local-only (not committed). See docs/vendor-prebuilds.md.
-# cook.json / manifest.json remain plain git if present under prebuilt/.
-prebuilt/**/cook.json text
+# manifest.json (tree-derived cook identity) stays plain git under prebuilt/;
+# cook.json is machine-local and gitignored (🎯T187).
 prebuilt/**/manifest.json text

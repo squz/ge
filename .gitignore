@@ -51,6 +51,9 @@ web/
 
 # Local GE/vendor static libs — cook with make prebuild; do not commit
 prebuilt/**/*.a
+# 🎯T187: machine-local cook record (flags, toolchain, archive hashes). The
+# tracked, tree-derived half of the identity is prebuilt/**/manifest.json.
+prebuilt/**/cook.json
 prebuilt/**/*.so
 prebuilt/**/*.dylib
 prebuilt/**/*.o

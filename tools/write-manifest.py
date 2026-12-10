@@ -1,25 +1,41 @@
 #!/usr/bin/env python3
-"""Write prebuilt/<platform>/manifest.json from depfiles emitted by the
-prebuild script.
+"""Write prebuilt/<platform>/manifest.json -- the tree-derived cook identity.
 
 Called at the end of `tools/prebuild.sh <platform>`. Aggregates the `.d`
 files clang wrote next to each `.o`, filters paths to the ge repo root
-(drops system headers + paths inside submodules), hashes each input,
-and writes a JSON manifest committed alongside the prebuilt .a files.
+(drops system headers + paths inside submodules), hashes each input, and
+writes a JSON manifest that is committed alongside the sources.
+
+The manifest holds only what is a property of the *tree*: controlling
+script hashes, submodule pointers and input hashes (🎯T187). Everything
+that depends on the machine that cooked -- toolchain, SDK path, flags,
+archive hashes, cook time -- lives in the gitignored cook.json beside the
+archives. That is what lets a cook on a clean checkout leave the tree clean:
+the same tree always produces the same manifest bytes.
 
 Usage:
-    python3 tools/write-manifest.py --platform ios-arm64
-    python3 tools/write-manifest.py --platform ios-arm64-simulator
-    python3 tools/write-manifest.py --platform android-arm64
-    python3 tools/write-manifest.py --platform ios-arm64 --merge-existing-inputs
+    python3 tools/write-manifest.py --platform ios-arm64          # from depfiles
+    python3 tools/write-manifest.py --platform ios-arm64 --bind-cook
+    python3 tools/write-manifest.py --refresh                     # every manifest
+    python3 tools/write-manifest.py --refresh --platform web-wasm
+
+`--bind-cook` (prebuild.sh) additionally records `toolchain` and the SHA-256
+of the manifest just written into cook.json, so the local archives are tied
+to exactly this identity.
+
+`--refresh` re-hashes the recorded inputs, scripts and submodule pointers
+without compiling -- the cheap repair after editing a cook input. Inputs the
+local depfiles (build/prebuilt/<platform>/, present after any cook or
+`prebuild.sh --identity-only`) name that the manifest did not are added; a
+header no source read before is only discovered by compiling, so a refresh
+of a platform whose depfiles are absent or old cannot find it.
 
 Default platform is `ios-arm64` for backward compatibility with the
 original T71 caller.
 
-The manifest's purpose is to let `tools/verify-prebuilds.py` (on dev
-laptops via pre-commit hook + in CI on Linux runners) detect when the
-prebuilts are stale relative to the source tree, without requiring the
-verifier to actually re-compile.
+The manifest's purpose is to let tools/verify-manifest.py detect when the
+prebuilts are stale relative to the source tree (locally, on commit via
+the pre-commit hook, and in CI) without re-compiling.
 
 Submodule contents are captured by `submodule_shas` (the commit pointer
 recorded in the superproject's tree) rather than file hashes — that's
@@ -32,7 +48,6 @@ SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -40,8 +55,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cook_identity as ci  # noqa: E402
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(
+    os.environ.get("GE_REPO_ROOT") or Path(__file__).resolve().parent.parent
+).resolve()
 
 # Only scripts whose contents can change the *archive bytes* belong here.
 # A change to one of these makes every cooked .a suspect, so the manifest
@@ -69,12 +88,7 @@ SUPPORTED_PLATFORMS = (
 )
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+sha256_file = ci.sha256_file
 
 
 def parse_depfile(path: Path) -> list[str]:
@@ -208,27 +222,111 @@ def get_toolchain_web() -> dict[str, str]:
     return {"emcc": emcc_line}
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    parser.add_argument(
-        "--platform",
-        default="ios-arm64",
-        choices=SUPPORTED_PLATFORMS,
-        help="Platform directory under prebuilt/ to manifest (default: ios-arm64).",
-    )
-    parser.add_argument(
-        "--merge-existing-inputs",
-        action="store_true",
-        help=(
-            "Preserve input hashes from an existing manifest when this run did "
-            "not emit depfiles for them. Used by libge-only prebuilds so "
-            "unchanged vendor archive inputs remain verified without rebuilding "
-            "vendor libraries."
-        ),
-    )
-    args = parser.parse_args()
-    platform = args.platform
+def discover_inputs(
+    depfile_root: Path, submodule_paths: list[str]
+) -> tuple[dict[str, str], dict[str, int]]:
+    """Hash every repo-internal, non-submodule, non-generated file the
+    compiler read, per the depfiles under depfile_root."""
+    inputs: dict[str, str] = {}
+    skipped = {"system": 0, "submodule": 0, "generated": 0}
+    for abs_p in sorted(aggregate_depfile_paths(depfile_root)):
+        try:
+            rel = abs_p.relative_to(REPO_ROOT).as_posix()
+        except ValueError:
+            skipped["system"] += 1
+            continue
+        if is_submodule_path(rel, submodule_paths):
+            skipped["submodule"] += 1
+            continue
+        # Anything under build/ is a build-time intermediate that won't
+        # exist on a fresh clone, so it would fail the verifier there.
+        if rel.startswith("build/"):
+            skipped["generated"] += 1
+            continue
+        if not abs_p.exists():
+            print(f"warning: depfile referenced missing file: {rel}", file=sys.stderr)
+            continue
+        inputs[rel] = sha256_file(abs_p)
+    return inputs, skipped
 
+
+def require_tracked(inputs: dict[str, str]) -> None:
+    """The manifest is committed, so every input in it must be a committed
+    file. An untracked or ignored input (a generated header under vendor/, say)
+    is a function of this machine, not of the tree: the committed identity
+    could never be reproduced elsewhere and CI would report it missing."""
+    out = subprocess.check_output(["git", "ls-files", "-z"], cwd=REPO_ROOT)
+    tracked = {p.decode() for p in out.split(b"\0") if p}
+    bad = sorted(rel for rel in inputs if rel not in tracked)
+    if bad:
+        print(
+            "error: cook inputs that git does not track -- the manifest would "
+            "describe this machine, not the tree:",
+            file=sys.stderr,
+        )
+        for rel in bad:
+            print(f"  {rel}", file=sys.stderr)
+        print(
+            "Track them (git add), or have the cook generate them under build/.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
+
+def hash_scripts() -> dict[str, str]:
+    # After tools/prebuild.sh consolidation there is a single unified script
+    # driving every platform — a change to it invalidates every platform's
+    # manifest, which is the right behaviour given the case-statement inside.
+    scripts: dict[str, str] = {}
+    for script_rel in SCRIPTS_TO_HASH_COMMON:
+        script_path = REPO_ROOT / script_rel
+        if script_path.exists():
+            scripts[script_rel] = sha256_file(script_path)
+    return dict(sorted(scripts.items()))
+
+
+def build_manifest(platform: str, inputs: dict[str, str], submodule_shas: dict[str, str]) -> dict:
+    base_platform = platform.removesuffix("-debug")
+    return {
+        "version": ci.MANIFEST_VERSION,
+        "platform": platform,
+        "base_platform": base_platform,
+        "config": "debug" if platform.endswith("-debug") else "release",
+        "scripts": hash_scripts(),
+        "submodule_shas": dict(sorted(submodule_shas.items())),
+        "inputs": dict(sorted(inputs.items())),
+    }
+
+
+def write_json(path: Path, doc: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(doc, f, indent=2)
+        f.write("\n")
+
+
+def bind_cook(prebuilt_dir: Path, manifest_path: Path, platform: str) -> None:
+    """Record the machine-local half of the identity in cook.json: the
+    toolchain, and the hash of the manifest these archives answer to."""
+    cook_path = prebuilt_dir / "cook.json"
+    if not cook_path.is_file():
+        print(f"error: --bind-cook needs {cook_path} (written by prebuild.sh)", file=sys.stderr)
+        raise SystemExit(1)
+    cook = json.loads(cook_path.read_text())
+    base_platform = platform.removesuffix("-debug")
+    if base_platform.startswith("ios-"):
+        toolchain = get_toolchain_ios(base_platform)
+    elif base_platform == "web-wasm":
+        toolchain = get_toolchain_web()
+    else:
+        toolchain = get_toolchain_android()
+    cook["version"] = ci.COOK_VERSION
+    cook["toolchain"] = toolchain
+    cook["manifest_sha256"] = sha256_file(manifest_path)
+    write_json(cook_path, cook)
+
+
+def cook_manifest(platform: str, merge_existing: bool, bind: bool) -> int:
     depfile_root = REPO_ROOT / f"build/prebuilt/{platform}"
     prebuilt_dir = REPO_ROOT / f"prebuilt/{platform}"
     manifest_path = prebuilt_dir / "manifest.json"
@@ -242,86 +340,118 @@ def main() -> int:
         return 1
 
     submodule_shas, submodule_paths = get_submodule_info()
+    inputs, skipped = discover_inputs(depfile_root, submodule_paths)
 
-    # Aggregate depfile paths, filter to repo-internal + non-submodule
-    # + non-generated (anything under build/ is a build-time intermediate
-    # that won't exist on a fresh clone, so it'd fail verify-prebuilds).
-    inputs: dict[str, str] = {}
-    skipped_system = 0
-    skipped_submodule = 0
-    skipped_generated = 0
-    for abs_p in sorted(aggregate_depfile_paths(depfile_root)):
-        try:
-            rel = abs_p.relative_to(REPO_ROOT).as_posix()
-        except ValueError:
-            skipped_system += 1
-            continue
-        if is_submodule_path(rel, submodule_paths):
-            skipped_submodule += 1
-            continue
-        if rel.startswith("build/"):
-            skipped_generated += 1
-            continue
-        if not abs_p.exists():
-            print(f"warning: depfile referenced missing file: {rel}", file=sys.stderr)
-            continue
-        inputs[rel] = sha256_file(abs_p)
-
-    if args.merge_existing_inputs and manifest_path.exists():
+    if merge_existing and manifest_path.exists():
         with open(manifest_path) as f:
             old_manifest = json.load(f)
         for rel, expected in old_manifest.get("inputs", {}).items():
             inputs.setdefault(rel, expected)
 
-    # Hash the controlling scripts. After tools/prebuild.sh consolidation
-    # there is a single unified script driving every platform — a change
-    # to it invalidates every platform's manifest, which is the right
-    # behaviour given the case-statement inside.
-    scripts: dict[str, str] = {}
-    for script_rel in SCRIPTS_TO_HASH_COMMON:
-        script_path = REPO_ROOT / script_rel
-        if script_path.exists():
-            scripts[script_rel] = sha256_file(script_path)
-
-    # Hash the prebuilt .a files themselves.
-    prebuilts: dict[str, str] = {}
-    for a in sorted(prebuilt_dir.glob("*.a")):
-        prebuilts[a.relative_to(REPO_ROOT).as_posix()] = sha256_file(a)
-
-    base_platform = platform.removesuffix("-debug")
-    is_debug = platform.endswith("-debug")
-    if base_platform.startswith("ios-"):
-        toolchain = get_toolchain_ios(base_platform)
-    elif base_platform == "web-wasm":
-        toolchain = get_toolchain_web()
-    else:
-        toolchain = get_toolchain_android()
-
-    manifest = {
-        "version": 2,
-        "platform": platform,
-        "base_platform": base_platform,
-        "config": "debug" if is_debug else "release",
-        "toolchain": toolchain,
-        "scripts": dict(sorted(scripts.items())),
-        "submodule_shas": dict(sorted(submodule_shas.items())),
-        "prebuilts": dict(sorted(prebuilts.items())),
-        "inputs": dict(sorted(inputs.items())),
-    }
-
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(manifest_path, "w") as f:
-        json.dump(manifest, f, indent=2)
-        f.write("\n")
+    require_tracked(inputs)
+    manifest = build_manifest(platform, inputs, submodule_shas)
+    write_json(manifest_path, manifest)
+    if bind:
+        bind_cook(prebuilt_dir, manifest_path, platform)
 
     print(f"wrote {manifest_path.relative_to(REPO_ROOT)}")
-    print(f"  toolchain: {toolchain.get('clang') or toolchain.get('emcc') or '<unavailable>'}")
-    print(f"  scripts:        {len(scripts):4d}")
+    print(f"  scripts:        {len(manifest['scripts']):4d}")
     print(f"  submodules:     {len(submodule_shas):4d}")
-    print(f"  prebuilts:      {len(prebuilts):4d}")
     print(f"  inputs:         {len(inputs):4d}")
-    print(f"  filtered:       {skipped_system} system, {skipped_submodule} submodule, {skipped_generated} generated")
+    print(
+        f"  filtered:       {skipped['system']} system, "
+        f"{skipped['submodule']} submodule, {skipped['generated']} generated"
+    )
     return 0
+
+
+def refresh_manifest(platform: str) -> int:
+    """Re-hash the recorded identity against the working tree, no compile."""
+    manifest_path = REPO_ROOT / f"prebuilt/{platform}/manifest.json"
+    old = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
+    submodule_shas, submodule_paths = get_submodule_info()
+
+    names = set(old.get("inputs", {}))
+    depfile_root = REPO_ROOT / f"build/prebuilt/{platform}"
+    discovered = 0
+    if depfile_root.exists():
+        found, _ = discover_inputs(depfile_root, submodule_paths)
+        discovered = len(set(found) - names)
+        names |= set(found)
+
+    inputs: dict[str, str] = {}
+    dropped = []
+    for rel in sorted(names):
+        p = REPO_ROOT / rel
+        if p.is_file():
+            inputs[rel] = sha256_file(p)
+        else:
+            dropped.append(rel)
+
+    require_tracked(inputs)
+    manifest = build_manifest(platform, inputs, submodule_shas)
+    if manifest == old:
+        print(f"unchanged {manifest_path.relative_to(REPO_ROOT)}")
+        return 0
+    write_json(manifest_path, manifest)
+    changed = sum(1 for k, v in inputs.items() if old.get("inputs", {}).get(k) != v)
+    print(
+        f"refreshed {manifest_path.relative_to(REPO_ROOT)}: "
+        f"{changed} input(s) re-hashed/added ({discovered} newly discovered from "
+        f"local depfiles), {len(dropped)} dropped"
+    )
+    for rel in dropped:
+        print(f"  dropped (no longer exists): {rel}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    parser.add_argument(
+        "--platform",
+        default=None,
+        choices=SUPPORTED_PLATFORMS,
+        help="Platform directory under prebuilt/ to manifest "
+             "(default: ios-arm64; with --refresh, every platform that has a manifest).",
+    )
+    parser.add_argument(
+        "--bind-cook",
+        action="store_true",
+        help="Also record toolchain + manifest hash in the local cook.json.",
+    )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Re-hash the recorded identity against the tree instead of "
+             "reading depfiles. No compile.",
+    )
+    parser.add_argument(
+        "--merge-existing-inputs",
+        action="store_true",
+        help=(
+            "Preserve input hashes from an existing manifest when this run did "
+            "not emit depfiles for them. Used by libge-only prebuilds so "
+            "unchanged vendor archive inputs remain verified without rebuilding "
+            "vendor libraries."
+        ),
+    )
+    args = parser.parse_args()
+
+    if args.refresh:
+        if args.bind_cook:
+            parser.error("--refresh does not cook; there is nothing to bind")
+        if args.platform:
+            platforms = [args.platform]
+        else:
+            platforms = sorted(
+                d.parent.name for d in (REPO_ROOT / "prebuilt").glob("*/manifest.json")
+            )
+        rc = 0
+        for plat in platforms:
+            rc |= refresh_manifest(plat)
+        return rc
+
+    return cook_manifest(args.platform or "ios-arm64", args.merge_existing_inputs, args.bind_cook)
 
 
 if __name__ == "__main__":

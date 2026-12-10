@@ -158,6 +158,8 @@ No scalar. Change-from-baseline is vs the 2026-07 Fable-5 audit + Plateau P, not
 
 ### ENT-001: Engine `.d` files are written and then ignored (🎯T100 still open)
 
+> **CLOSED 2026-12-10 (🎯T182.1 / 🎯T100).** Fixed by `2cb07b7` (v0.92.0, "Rebuild engine and test objects when their headers change"): `Module.mk` now ends with `-include $(shell find $(BUILD_DIR) -name '*.d' -type f)`, which covers every object that passes `-MMD -MP` (engine, tests, vendor, tools, app) rather than listing object variables. The evidence below describes the tree as audited on 2026-08-22 and no longer reproduces. Regression, standing: `tools/check-incremental-deps.sh` (`make incremental-deps-test`, a `make bullseye` prerequisite) touches `include/ge/sprite.h` and asks `make -n` what it would do; it fails unless `build/ge/src/sprite.o` is recompiled and `libge.a` relinked. Verified on the shipped path (`sample/tiltbuggy`, `touch include/ge/sprite.h && make`): see the 🎯T182.1 evidence in the commit that closed this.
+
 - **Priority:** P1
 - **Dimensions:** Change amplification; Correctness / verification; Build / release / operations
 - **Status:** observed fact

@@ -616,28 +616,68 @@ module GE
         @app_target.build_phases.unshift(phase)
       end
 
-      # Hard co-cook gate for iOS (parity with cmake/android-arm64.cmake).
-      # Every prebuilt .a must match prebuilt/<platform>/cook.json from a
-      # single full tools/prebuild.sh cook. Runs every Xcode build, even if
-      # the user opened the .xcodeproj without going through make.
+      # Cook-then-verify gate for iOS (parity with cmake/android-arm64.cmake).
+      #
+      # First build phase of every generated project. It makes a raw
+      # `xcodebuild` (no prior `make ge/ios`) work on a tree that has never
+      # cooked (🎯T192): it runs tools/ensure-prebuilt.sh and tools/ensure-sdl.sh
+      # for the slice being built, exactly as the Module.mk `ge/ios*` targets
+      # do, and only then runs the hard co-cook gate -- every prebuilt .a must
+      # match prebuilt/<platform>/cook.json from a single full cook. Both
+      # ensure scripts fast-exit when the tree is already fresh, so a build
+      # after `make ge/ios` pays only the freshness check.
+      #
+      # GE_SKIP_ENSURE_PREBUILT=1 (the same opt-out Module.mk honours, and
+      # equally visible in the build log) skips the cook and leaves only the
+      # gate: a stale or absent cook then fails it, naming the command to run.
       def add_prebuilt_cook_verify_phase!
         ge_rel = relative_to_ios(@ge_root)
         script = <<~SH
           set -euo pipefail
           GE_ROOT="${SRCROOT}/#{ge_rel}"
           VERIFY="${GE_ROOT}/tools/verify-cook.py"
-          if [ ! -f "$VERIFY" ]; then
-            echo "error: missing $VERIFY" >&2
-            exit 1
-          fi
+          ENSURE="${GE_ROOT}/tools/ensure-prebuilt.sh"
+          ENSURE_SDL="${GE_ROOT}/tools/ensure-sdl.sh"
+          for f in "$VERIFY" "$ENSURE" "$ENSURE_SDL"; do
+            if [ ! -f "$f" ]; then
+              echo "error: missing $f (is the ge checkout complete?)" >&2
+              exit 1
+            fi
+          done
           # PLATFORM_NAME is iphoneos | iphonesimulator (set by Xcode).
           case "${PLATFORM_NAME:-}" in
             iphonesimulator) KEY=ios-arm64-simulator ;;
             iphoneos|*)      KEY=ios-arm64 ;;
           esac
           PREBUILT="${GE_ROOT}/prebuilt/${KEY}"
+
+          if [ "${GE_SKIP_ENSURE_PREBUILT:-}" = "1" ]; then
+            echo "ge: GE_SKIP_ENSURE_PREBUILT=1 — not cooking ${KEY}; verifying only"
+          else
+            # Xcode exports every build setting to this phase. These three
+            # steer clang away from the explicit flags prebuild.sh passes.
+            CLEAN_ENV=(env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET -u MACOSX_DEPLOYMENT_TARGET)
+            echo "ge: ensuring prebuilt cook for ${KEY} (cooks only when stale)…"
+            if ! "${CLEAN_ENV[@]}" "$ENSURE" "$KEY"; then
+              echo "error: could not cook ${PREBUILT}." >&2
+              echo "  Run it by hand to see the full output:" >&2
+              echo "    ${ENSURE} ${KEY}" >&2
+              exit 1
+            fi
+            if ! "${CLEAN_ENV[@]}" "$ENSURE_SDL" "$KEY"; then
+              echo "error: could not cook ${GE_ROOT}/vendor/sdl3/lib/${KEY}." >&2
+              echo "  Run it by hand to see the full output:" >&2
+              echo "    ${ENSURE_SDL} ${KEY}" >&2
+              exit 1
+            fi
+          fi
+
           echo "ge: verifying prebuilt cook for ${KEY}…"
-          python3 "$VERIFY" "$PREBUILT"
+          if ! python3 "$VERIFY" "$PREBUILT"; then
+            echo "error: ${PREBUILT} is not a valid cook." >&2
+            echo "  Cook it with:  ${ENSURE} ${KEY}" >&2
+            exit 1
+          fi
         SH
 
         phase = @app_target.new_shell_script_build_phase('Verify prebuilt cook')

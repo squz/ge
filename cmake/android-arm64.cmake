@@ -81,19 +81,70 @@ if(GE_ANDROID_DEBUG_PREBUILT)
 else()
     set(GE_PREBUILT_DIR "${GE_ROOT}/prebuilt/android-arm64")
 endif()
+# ── Cook gate (🎯T193) ───────────────────────────────────────────────
+# `make ge/android` cooks the prebuilts (tools/ensure-prebuilt.sh) before it
+# runs Gradle. A hand-rolled `./gradlew` skips the Makefile and so skipped the
+# cook: it either died on missing archives or, worse, linked archives that no
+# longer matched the ge sources. This file is the one thing every ge consumer's
+# android/ CMakeLists includes, so the guard lives here and a consumer inherits
+# it by bumping the ge pin.
+#
+# It does what the make target does: ensure-prebuilt.sh, which exits in a second
+# when the tree is fresh and otherwise runs the full co-cook. Same script, same
+# result, whichever entry point started the build. The shader half needs no
+# guard: the consumer CMakeLists generates its sokol-shdc headers as a build
+# dependency of `main`, and libge's own were compiled in by the cook above.
+#
+# Opt-out, deliberately loud: GE_SKIP_ENSURE_PREBUILT=1 in the environment, or
+# -DGE_SKIP_ENSURE_PREBUILT=ON. The cook is then NOT checked against the
+# sources (verify-cook.py below still checks archive integrity), and the build
+# log says so.
+if(GE_ANDROID_DEBUG_PREBUILT)
+    set(_GE_ENSURE_ARGS --debug android-arm64)
+    set(_GE_MAKE_TARGET "make ge/android")
+else()
+    set(_GE_ENSURE_ARGS android-arm64)
+    set(_GE_MAKE_TARGET "make ge/android-release   (or ge/android-bundle)")
+endif()
+string(REPLACE ";" " " _GE_ENSURE_CMDLINE "${GE_ROOT}/tools/ensure-prebuilt.sh ${_GE_ENSURE_ARGS}")
+if(GE_SKIP_ENSURE_PREBUILT OR "$ENV{GE_SKIP_ENSURE_PREBUILT}" STREQUAL "1")
+    message(WARNING
+        "ge: GE_SKIP_ENSURE_PREBUILT is set -- NOT checking that\n"
+        "  ${GE_PREBUILT_DIR}\n"
+        "was cooked from the current ge sources. This build may link stale engine\n"
+        "archives. Unset it (or drop -DGE_SKIP_ENSURE_PREBUILT=ON) to cook when stale.")
+else()
+    find_program(_GE_BASH NAMES bash REQUIRED)
+    message(STATUS "ge: ensuring prebuilt cook (cooks only when stale): ${_GE_ENSURE_CMDLINE}")
+    execute_process(
+        COMMAND "${_GE_BASH}" "${GE_ROOT}/tools/ensure-prebuilt.sh" ${_GE_ENSURE_ARGS}
+        WORKING_DIRECTORY "${GE_ROOT}"
+        RESULT_VARIABLE _GE_ENSURE_RC
+    )
+    if(NOT _GE_ENSURE_RC EQUAL 0)
+        message(FATAL_ERROR
+            "cmake/android-arm64.cmake: could not cook ${GE_PREBUILT_DIR}\n"
+            "  (exit ${_GE_ENSURE_RC}; its output is above).\n"
+            "Cook it with:  ${_GE_ENSURE_CMDLINE}\n"
+            "or build through the make target that does it for you:  ${_GE_MAKE_TARGET}\n"
+            "A deliberate bare-Gradle build can opt out with GE_SKIP_ENSURE_PREBUILT=1.")
+    endif()
+endif()
+
 if(NOT EXISTS "${GE_PREBUILT_DIR}/libge.a")
     if(GE_ANDROID_DEBUG_PREBUILT)
         message(FATAL_ERROR
             "cmake/android-arm64.cmake: missing debug prebuilts at\n"
             "  ${GE_PREBUILT_DIR}\n"
             "Cook them with:\n"
-            "  tools/prebuild.sh --debug android-arm64\n"
-            "(or: make prebuild-android-arm64-debug)")
+            "  ${GE_ROOT}/tools/ensure-prebuilt.sh --debug android-arm64\n"
+            "(or build with: make ge/android)")
     else()
         message(FATAL_ERROR
             "cmake/android-arm64.cmake: missing prebuilts at\n"
             "  ${GE_PREBUILT_DIR}\n"
-            "Cook them with: tools/prebuild.sh android-arm64")
+            "Cook them with: ${GE_ROOT}/tools/ensure-prebuilt.sh android-arm64\n"
+            "(or build with: make ge/android-release)")
     endif()
 endif()
 
@@ -102,9 +153,9 @@ endif()
 # linking a fresh libge against a stale libliteparser (2026-07 Android
 # sqldeep SIGSEGV). No human guideline can substitute.
 if(GE_ANDROID_DEBUG_PREBUILT)
-    set(_GE_PREBUILD_HINT "tools/prebuild.sh --debug android-arm64")
+    set(_GE_PREBUILD_HINT "${GE_ROOT}/tools/ensure-prebuilt.sh --debug android-arm64")
 else()
-    set(_GE_PREBUILD_HINT "tools/prebuild.sh android-arm64")
+    set(_GE_PREBUILD_HINT "${GE_ROOT}/tools/ensure-prebuilt.sh android-arm64")
 endif()
 find_program(_GE_PYTHON3 NAMES python3 python REQUIRED)
 execute_process(

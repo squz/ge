@@ -468,24 +468,27 @@ items:
 
   - id: build.cook-manifest
     dim: build
-    desc: Each prebuilt platform ships cook.json + manifest.json identity files
+    desc: >-
+      Each prebuilt platform ships a tree-derived manifest.json (tracked); the
+      machine-local cook.json is gitignored. The committed manifest must match
+      the committed tree (pre-commit hook, CI, make cook-identity-check).
     state: present
     cadence: once-must-hold
     enforce: warning
     tier: 2
-    evidence: {file: {path: prebuilt/ios-arm64/cook.json}}
+    evidence: {file: {path: prebuilt/ios-arm64/manifest.json}}
 
   - id: build.incremental-deps
     dim: build
     desc: Engine object .d files are -include'd so header edits rebuild dependents
-    state: planned
+    state: present
     cadence: continuous
     enforce: warning
     tier: 3
-    reason: >-
-      Module.mk -includes APP_OBJ .d files only. Engine/test/vendor .d include
-      is the entropy-audit ENT-001 gap (🎯T100 set-aside).
-    evidence: {absent: {file: {path: Module.mk, matches: '-include \$\(ge/OBJ:\.o=\.d\)'}}}
+    # ENT-001 closed (🎯T100 / 🎯T182.1): Module.mk -includes every .d under
+    # $(BUILD_DIR); tools/check-incremental-deps.sh asks `make -n` what touching
+    # include/ge/sprite.h would rebuild and fails unless sprite.o and libge.a.
+    evidence: {make_target: incremental-deps-test}
 
   # ============================ DOCUMENTATION ============================
   - id: docs.readme
