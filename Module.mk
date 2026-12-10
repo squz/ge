@@ -1009,6 +1009,23 @@ ge/ios-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	    -derivedDataPath build \
 	    build
 
+# ── iOS device project, ready to archive (🎯T202) ─────────────────────
+# Cooks the ios-arm64 prebuilt + SDL archives and writes the device
+# (App Store–signed) Xcode project, without building it. A fresh checkout —
+# the tagged worktree a versioned ship lane builds in — has neither archive
+# tree, so a codegen step that only runs project.rb leaves gym to fail the
+# "Verify prebuilt cook" phase. Ship lanes can use it as their codegen:
+#   SHIP_CODEGEN_TARGET := ge/ios-project
+.PHONY: ge/ios-project
+ge/ios-project: $(APP_SHADERS) $(ge/RENDER_SHADERS)
+	@if [ ! -d ios ]; then \
+	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
+	    exit 1; \
+	fi
+	$(call ge/ensure-prebuilt,ios-arm64)
+	$(call ge/ensure-sdl,ios-arm64)
+	bundle exec ruby ios/project.rb
+
 # ── iOS physical-device release build ─────────────────────────────────
 # `make ge/ios-device-release` builds the consuming app's iOS .app targeting
 # iphoneos (physical device) with Release configuration. Uses the same
@@ -1359,6 +1376,8 @@ endef
 #   SHIP_BUILD_DIR     — Where worktrees and IPAs land. Default: build/ship.
 #   SHIP_CLEAN_DAYS    — Prune worktrees older than N days. Default: 14.
 #   SHIP_CODEGEN_TARGET — Make target that generates SHIP_PROJECT. Default: ios.
+#                        ge/ios-project cooks the archives a fresh tagged
+#                        worktree lacks and writes the device project.
 #   GHA_WORKFLOW_DEST  — Where ge/ci-init copies the workflow. Default: .github/workflows.
 
 STUDIO          ?= squz
