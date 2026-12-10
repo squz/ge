@@ -100,6 +100,17 @@ int main() {
     sg_setup(&sgd);
     CHECK(sg_isvalid());
 
+    // ge 🎯T204.9: the impersonated Metal caps stop at the last format the
+    // command-stream wire can name. ASTC 4x4 / ETC2 / EAC are sampleable;
+    // ASTC 5x5..12x12 are not (spyder's player aborts on them).
+    CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_RGBA).sample);
+    CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_SRGBA).sample);
+    CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ETC2_RGBA8).sample);
+    CHECK(sg_query_pixelformat(SG_PIXELFORMAT_EAC_R11).sample);
+    CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_5x5_RGBA).sample);
+    CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
+    CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_12x12_SRGBA).sample);
+
     // Create resources BEFORE beginFrame (like game init / factory(ctx)).
     const float verts[9] = {0.f, 0.5f, 0.f, -0.5f, -0.5f, 0.f, 0.5f, -0.5f, 0.f};
     sg_buffer_desc bd{};
