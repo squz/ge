@@ -748,5 +748,74 @@ connect with the same store.
   SP2R and one resync cold frame (the cubemap resent as 71.5 MB). The glass
   rendered the full globe at 60 fps within ~6 s, with no sokol validation errors.
 
-Not measured yet: Jevons and the Pixel Tablet (the target's device rows), and
-an actual bandwidth-limited link.
+### Device measurements (2026-12-10, yourworld2, Pixel Tablet and Jevons)
+
+Glasses: the Pixel Tablet (`3419105H80658D`, Android 17, Mali-G710, Vulkan)
+running spyder master `99a43232`'s debug APK, and Jevons (iPad mini A17 Pro,
+iOS 27.2.1) running the PlayerPort build of 2026-12-04 from spyder master.
+Server: yourworld2 `239d34e` built against ge `ce362cf` (`make server`).
+Relay: the installed spyder daemon on 127.0.0.1:3030. Link: USB, by `adb
+reverse` on Android and `ios-usbmux-relay` (🎯T257) on iOS. The macOS firewall
+blocks an unsigned LAN forwarder, and the daemon listens on loopback only, so
+no Wi-Fi run was possible without changing either.
+
+Each run starts the server, waits for the mother process to construct its
+world, launches the glass, and records for 600 s. "Cold" wipes the store
+(Android: deletes `files/blobs`; iOS: reinstalls the app), and "warm" relaunches
+the glass process against the store the cold run left. "Before" runs the same
+server with `GE_CMDSTREAM_BASELINE=1`, which masks
+`kStreamFeatCompressedBlobs | kStreamFeatBlobInventory` from the glass's
+record: raw bodies and no inventory, the v10 blob wire. The relay column is the
+spyder relay's own `bytes_s2p` for the session, not ge's count. Server
+columns come from the `SP2S COLD` line and the `since_cold=` field of the
+steady lines. "Loading done" is the first steady window whose average frame is
+back under 100 KB. Scripts and raw logs: `measure.sh`, `summarise.py`,
+`compare.py` (kept with the run directories outside the repo).
+
+| Glass | Run | cold frame (raw → wire) | first 30 s on wire | loading done (seq, bytes) | relay, whole session | first frame on glass |
+|---|---|---|---|---|---|---|
+| Pixel Tablet | before | 258.4 → 258.5 MB | 430.9 MB | seq 70, 685.1 MB | 847.7 MB | +101 s |
+| Pixel Tablet | cold | 258.4 → 152.4 MB (121 LZ4) | 197.0 MB | seq 42, 353.4 MB | 427.7 MB | +187 s |
+| Pixel Tablet | warm | 0.10 MB (88 refs) | 0.38 MB | — | 111.2 MB | +123 s |
+| Jevons | before | 258.5 → 258.5 MB | 484.8 MB | seq 316, 722.6 MB | 788.8 MB | +164 s |
+| Jevons | cold | 258.5 → 152.3 MB (116 LZ4) | 196.2 MB | seq 48, 354.3 MB | 402.4 MB | +254 s |
+| Jevons | warm | 0.12 MB (83 refs) | 0.60 MB | — | 170.3 MB | +101 s |
+
+- **Warm/cold, the target's ≤ 5 %.** Over the first 30 s after the cold
+  frame: Pixel 0.38 / 197.0 MB = **0.18 %**, Jevons 0.60 / 196.2 MB =
+  **0.31 %**. At equal frame count (bytes until the warm run reaches the
+  frame at which the cold run's loading finished): Pixel 1.52 / 353.4 MB =
+  **0.43 %**, Jevons 2.45 / 354.3 MB = **0.69 %**.
+- **The warm stores.** The Pixel's store opened with 1,793 blobs, 340 MB of
+  its 512 MB budget; Jevons's with 1,288 blobs, 340 MB. Inventory on the wire:
+  28.7 KB and 20.6 KB. No evictions, no SP2R, no player errors in any of the
+  six runs.
+- **Compression** cut the cold frame by 41 % on both glasses and the bytes up
+  to loading-done by 48 % (Pixel) and 51 % (Jevons). Before, the first 30 s carried 431–485 MB;
+  compressed, 196–197 MB.
+- **Whole-session relay bytes are not a cache measure.** After loading, every
+  frame costs about 30 KB (uniforms and per-frame buffer updates, which
+  neither the store nor LZ4 removes). A warm session draws more frames in its
+  600 s than a cold one that spends minutes loading, so its total (111–170 MB)
+  is mostly frames, not assets.
+- **Times are host-bound, not link-bound.** The Mac ran these at a load
+  average of 500–950 (other work), so a session's child process took 40–90 s
+  to build its world and the server produced 2–15 frames per second. The
+  compressed cold runs reached the glass later than the uncompressed ones
+  because the starved server took longer to produce and compress the cold
+  frame (4 min on Jevons), not because the link was slower. The warm first
+  frame (+101–123 s) is the same start-up cost with no asset transfer. A
+  quiet host is needed for meaningful time figures; the byte figures do not
+  depend on it.
+- **A crash found on the way.** The first Pixel attempt aborted the player
+  (`_sg_is_valid_attachment_depth_format` assertion in `sg_make_image`). The
+  headless server's dummy backend reported ASTC 5x5–12x12 as sampleable, so
+  yourworld2 chose its ASTC 8x8 cubemap pack, and the player's sokol has no
+  such enum (it ends at ASTC 4x4). Formats after ASTC 4x4 sRGB are now
+  unsampleable on a headless server (`GE_CMDSTREAM_LAST_PIXEL_FORMAT` in
+  `src/render/SokolBackendDummy.c`, checked by `make sokol-record-test`), and
+  yourworld2 picks its ASTC 4x4 cubemap. Shipping ASTC 8x8 needs a wire
+  capability bit and a sokol update in the player.
+
+Not measured: a Wi-Fi or other bandwidth-limited link, and glass times on a
+quiet host.
