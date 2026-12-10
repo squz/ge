@@ -82,6 +82,33 @@ locked to landscape:
 Spyder drives all of this on the AVD: `posture` (folded / unfolded /
 half_open) and `rotate`.
 
+### Sensor framing on every screen (🎯T232)
+
+**The rule.** Android reports accelerometer, gyroscope and rotation-vector
+axes in the device's *natural* orientation, the same for every display of a
+foldable. A screen whose `Display.getRotation()` is `r` quarter turns sees
+those axes turned back by `r`: screen = (x, y, z) for 0, (−y, x, z) for 1,
+(−x, −y, z) for 2, (y, −x, z) for 3. This is the mapping
+`SensorManager.remapCoordinateSystem` documents for `getRotation()`
+(developer.android.com, "Sensor coordinate system" and
+`SensorManager.remapCoordinateSystem`). ge applies it per frame from the
+display the app is on (`androidDisplayRotation()` → `sensorOrientation` →
+`rotateAccelToScreen` in `src/render/DirectRenderHost.mm`), so the cover and
+inner screens of a book foldable, and a landscape-natural tablet, use the
+same rule with their own rotation. It is not inferred from one emulator.
+
+**What has been checked (2026-12-11).** `tools/tilt-cell.py` compares each
+`sensor_frame` sample with the rule:
+
+| Device | Steps | Framing (rule) | "Gravity down the frame" |
+|---|---|---|---|
+| Fold emulator `ge_fold_10pro`, folded and unfolded, rotated by spyder | 6 | all match | not judgeable: the emulator's display rotation and its virtual accelerometer disagree after `rotate` (rotation 1 with the sensor reading portrait upright) |
+| Pixel Tablet (landscape-natural, Android 17), lying flat | 2 | all match | not judgeable: gravity is along z |
+
+Still owed, by hand: a real book foldable (cover screen portrait, inner
+screen both ways) and the Pixel Tablet held upright, each giving tiltbuggy
+gravity straight down its frame.
+
 ## iOS (iPhone Duo)
 
 **What the SDK offers (27.1).** `UIHingeInteraction` reports the hinge's
