@@ -60,19 +60,10 @@ def is_forbidden(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
     if name == "shaderc" and path.startswith("bin/"):
         return True
-    lower = path.lower()
-    if lower.endswith(FORBIDDEN_SUFFIXES):
-        # Focus on prebuilt/vendor cook outputs + stray root libs; also
-        # catch any remaining LFS-era jars (e.g. formal/tla2tools.jar).
-        if (
-            path.startswith("prebuilt/")
-            or path.startswith("vendor/")
-            or name == "libge.a"
-            or lower.endswith(".jar")
-            or path.startswith("bin/")
-        ):
-            return True
-    return False
+    # 🎯T210: the suffix alone decides. The old rule only looked under
+    # prebuilt/, vendor/, bin/ (plus libge.a and *.jar anywhere), so a
+    # stray tools/foo.so, src/x.o or tools/helper.exe sailed through.
+    return path.lower().endswith(FORBIDDEN_SUFFIXES)
 
 
 def main() -> int:

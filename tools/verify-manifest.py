@@ -81,8 +81,19 @@ def verify_manifest(manifest_path: Path) -> list[str]:
             f" (verifier accepts {sorted(SUPPORTED_MANIFEST_VERSIONS)})"
         ]
 
+    # 0) 🎯T210: an empty or absent `scripts` / `inputs` table checks
+    # nothing, so a manifest with neither would pass whatever the working
+    # tree holds. Fail closed: both tables must be non-empty objects.
+    for table in ("scripts", "inputs"):
+        entries = manifest.get(table)
+        if not isinstance(entries, dict) or not entries:
+            errors.append(
+                f"manifest has no `{table}` entries (missing or empty): "
+                f"nothing would be verified. Re-cook with tools/prebuild.sh."
+            )
+
     # 1) Controlling shell + python scripts.
-    for rel, expected in manifest.get("scripts", {}).items():
+    for rel, expected in (manifest.get("scripts") or {}).items():
         p = REPO_ROOT / rel
         if not p.exists():
             errors.append(f"missing script: {rel}")
@@ -110,7 +121,7 @@ def verify_manifest(manifest_path: Path) -> list[str]:
             errors.append(f"submodule not in manifest: {rel}")
 
     # 3) Source inputs.
-    for rel, expected in manifest.get("inputs", {}).items():
+    for rel, expected in (manifest.get("inputs") or {}).items():
         p = REPO_ROOT / rel
         if not p.exists():
             errors.append(f"missing input: {rel}")

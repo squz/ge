@@ -24,6 +24,19 @@ trap 'rm -rf "$OUT"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "PASS: $*"; }
 
+# 🎯T210: `nm` failing must fail the check. The counts below used to read
+# `nm ... 2>/dev/null | grep -c ... || true`, so a missing or broken nm made
+# every symbol count 0 — the "NDEBUG object has no Channel symbols" and
+# "sample has no stream symbols" passes then held vacuously.
+# Usage: nm_to <outfile> <nm args...>
+nm_to() {
+  local out="$1"; shift
+  if ! nm "$@" >"$out" 2>"$out.err"; then
+    cat "$out.err" >&2
+    fail "nm $* exited non-zero — cannot read symbols"
+  fi
+}
+
 # ── 1. appchannel under NDEBUG ─────────────────────────────────────
 INCLUDES=(
   -std=c++20 -c
@@ -48,8 +61,12 @@ fi
 DBG_SZ=$(wc -c <"$OUT/appchannel-debug.o" | tr -d ' ')
 REL_SZ=$(wc -c <"$OUT/appchannel-release.o" | tr -d ' ')
 # Local (non-export) Channel class is the live implementation; stubs have none.
-DBG_CH=$(nm "$OUT/appchannel-debug.o" 2>/dev/null | grep -c 'appchannel.*Channel' || true)
-REL_CH=$(nm "$OUT/appchannel-release.o" 2>/dev/null | grep -c 'appchannel.*Channel' || true)
+nm_to "$OUT/appchannel-debug.syms" "$OUT/appchannel-debug.o"
+nm_to "$OUT/appchannel-release.syms" "$OUT/appchannel-release.o"
+# grep -c exits 1 on a zero count; that is a legitimate count, nm's exit is
+# what was checked above.
+DBG_CH=$(grep -c 'appchannel.*Channel' "$OUT/appchannel-debug.syms" || true)
+REL_CH=$(grep -c 'appchannel.*Channel' "$OUT/appchannel-release.syms" || true)
 
 # Debug TU is megabytes (full msgpack channel); NDEBUG stubs are a few KB.
 if [[ "$DBG_SZ" -lt 100000 ]]; then
@@ -67,17 +84,20 @@ fi
 pass "appchannel is empty under NDEBUG (debug=${DBG_SZ}B/${DBG_CH} Channel → release=${REL_SZ}B/${REL_CH} Channel)"
 
 # ── 2. default (direct) sample link has no stream/encode symbols ───
-SAMPLE_BIN="sample/tiltbuggy/bin/tiltbuggy"
-if [[ ! -x "$SAMPLE_BIN" ]]; then
+# GE_SAMPLE_BIN overrides the binary to scan (tools/test_oracles.py feeds it a
+# stand-in so the nm-failure path is testable without a sample build).
+SAMPLE_BIN="${GE_SAMPLE_BIN:-sample/tiltbuggy/bin/tiltbuggy}"
+if [[ -z "${GE_SAMPLE_BIN:-}" && ! -x "$SAMPLE_BIN" ]]; then
   echo "  (building sample/tiltbuggy for symbol scan…)"
   make -C sample/tiltbuggy -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)" >/dev/null
 fi
 [[ -x "$SAMPLE_BIN" ]] || fail "no sample binary at $SAMPLE_BIN"
 
 FORBIDDEN_RE='VideoEncoder|ServerSession|runServer'
-if nm -gU "$SAMPLE_BIN" 2>/dev/null | grep -E ' [TSDBtsdb] ' | grep -Eq "$FORBIDDEN_RE"; then
+nm_to "$OUT/sample.syms" -gU "$SAMPLE_BIN"
+if grep -E ' [TSDBtsdb] ' "$OUT/sample.syms" | grep -Eq "$FORBIDDEN_RE"; then
   echo "--- defined stream/encode symbols in $SAMPLE_BIN ---" >&2
-  nm -gU "$SAMPLE_BIN" 2>/dev/null | grep -E ' [TSDBtsdb] ' | grep -E "$FORBIDDEN_RE" >&2 || true
+  grep -E ' [TSDBtsdb] ' "$OUT/sample.syms" | grep -E "$FORBIDDEN_RE" >&2 || true
   fail "default (non-GE_SERVER) binary retains stream/encode symbols"
 fi
 pass "default sample binary has no defined ServerSession/VideoEncoder/runServer symbols"
