@@ -11,7 +11,9 @@ APP_NAME    := tiltbuggy
 APP_DISPLAY_NAME := TiltBuggy
 APP_ID      := com.squz.tiltbuggy
 APP_SRC     := src/main.cpp src/Scene.cpp src/Renderer.cpp src/AvPulse.cpp src/GlassFx.cpp src/TextFieldDemo.cpp src/IapDemo.cpp
-APP_SHADERS := build/shaders/simple.h
+# `=`, not `:=`: Module.mk sets BUILD_DIR (build, or build-server for
+# `make server`), so the path must expand per build (🎯T221).
+APP_SHADERS  = $(BUILD_DIR)/shaders/simple.h
 
 -include $(ge)/Module.mk
 $(ge)/Module.mk:

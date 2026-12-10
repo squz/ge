@@ -6,7 +6,7 @@
 #   ge          := ge
 #   APP_NAME    := mygame
 #   APP_SRC     := src/main.cpp src/Scene.cpp
-#   APP_SHADERS := build/shaders/simple_vs.bin build/shaders/simple_fs.bin
+#   APP_SHADERS  = $(BUILD_DIR)/shaders/simple.h   # `=`: Module.mk sets BUILD_DIR
 #
 #   -include $(ge)/Module.mk
 #   $(ge)/Module.mk:
@@ -406,6 +406,18 @@ FRAMEWORKS ?= $(ge/FRAMEWORKS)
 APP         ?= bin/$(APP_NAME)$(if $(GE_SERVER),-server)
 APP_OBJ     ?= $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(APP_SRC))
 
+# 🎯T221: every generated shader header lives under $(BUILD_DIR), because
+# that is where the pattern rules below write them and where the compile
+# line's -I$(BUILD_DIR)/$(ge/SHADER_DIR) looks. A literal `build/shaders/x.h`
+# works for the desktop build only: `make server` sets BUILD_DIR=build-server,
+# finds no rule for build/shaders/x.h and stops ("No rule to make target").
+# Write the entries as $(BUILD_DIR)/shaders/<name>.h, assigned with `=` (or
+# after BUILD_DIR is set) so the reference expands per build.
+ge/APP_SHADERS_OUTSIDE_BUILD_DIR = $(filter-out $(BUILD_DIR)/%,$(APP_SHADERS))
+ifneq ($(strip $(ge/APP_SHADERS_OUTSIDE_BUILD_DIR)),)
+$(error APP_SHADERS entries outside BUILD_DIR=$(BUILD_DIR): $(ge/APP_SHADERS_OUTSIDE_BUILD_DIR). Write them as $$(BUILD_DIR)/shaders/<name>.h (🎯T221))
+endif
+
 # Display name used for iOS / Android bundles and Xcode targets/schemes.
 # Defaults to APP_NAME; set to a Pascal-cased variant if you want a pretty
 # string on the home screen while keeping a lowercase binary name.
@@ -459,6 +471,16 @@ $(APP): $(APP_OBJ) $(APP_SHADERS) $(ge/RENDER_SHADERS) $(ge/LIB) $(APP_LIBS) $(g
 $(BUILD_DIR)/src/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+
+# 🎯T221: an app object may #include a generated shader header (its own from
+# APP_SHADERS, or ge's), so the headers are made before any app object
+# compiles; a prerequisite on the link rule alone orders nothing in a parallel
+# clean build. Order-only, as for $(ge/OBJ) below: the -MMD .d files carry the
+# real header dependency for incremental builds. This is a recipe-less rule on
+# the object list, not a change to the pattern rule above, so a consumer's own
+# $(BUILD_DIR)/src/%.o rule still wins. It covers the app's objects when
+# APP_SRC is set before the include (the documented convention).
+$(APP_OBJ): | $(APP_SHADERS) $(ge/RENDER_SHADERS)
 
 # Convenience: build and run.
 run: $(APP)
@@ -939,6 +961,11 @@ ge/storekit-init:
 clean:
 	rm -rf $(CLEAN)
 
+# Print a variable as this build sees it (`make ge/print-APP_OBJ`), for tools
+# that need the derived lists, e.g. tools/server-clean-tree-check.sh (🎯T221).
+ge/print-%:
+	@echo '$($*)'
+
 # Generate compile_commands.json for IDE support (clangd, VS Code).
 # compiledb captures all sub-make commands,
 # so we filter to only project entries afterward.
@@ -989,6 +1016,8 @@ $(APP_DEBUG): $(APP_DEBUG_OBJ) $(APP_SHADERS) $(ge/RENDER_SHADERS) $(ge/LIB) $(A
 $(BUILD_DIR)/debug/src/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(ge/CXXFLAGS_DEBUG) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+
+$(APP_DEBUG_OBJ): | $(APP_SHADERS) $(ge/RENDER_SHADERS)
 
 # ── iOS release build ──────────────────────────────────────────────────
 # `make ge/ios-release` builds the consuming app's iOS .app with

@@ -23,6 +23,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
         ledger-check ledger-land ship-test render-test release-surface-oracle-test matrix-check-test \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test tool-scripts-test \
         protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
+        server-clean-tree-check stream-matrix \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
         prebuild-libge prebuild-libge-ios-arm64 prebuild-libge-ios-arm64-simulator \
         prebuild-libge-android-arm64 \
@@ -241,6 +242,27 @@ sokol-record-test:
 # 🎯T204.7: parity oracle self-test (clean pass + dropped draw / swapped texture / wrong viewport fail).
 parity-oracle-test:
 	@python3 tools/parity-oracle.py --self-test
+
+# 🎯T221: the sample's server build resolves and its objects compile from an
+# empty BUILD_DIR, with the shader headers made as prerequisites of the objects
+# (no hand-run `make build/shaders/simple.h`). Seconds: app objects only, plus
+# a dry run of the full link. FULL=1 links the whole server from clean.
+# Declared on its own line, like ledger-check, to leave the recipe above alone.
+bullseye: server-clean-tree-check
+
+server-clean-tree-check:
+	@tools/server-clean-tree-check.sh $(SAMPLE)
+
+# 🎯T204.8: the four-game sokol-stream device matrix. One cv workflow
+# (tools/stream-matrix.cv): the four servers build in parallel, then each
+# game × device cell runs as its own lab-pool recipe under a spyder
+# reservation, and the dated table lands in build/stream-matrix/<stamp>/.
+# Never part of `bullseye` — it drives real devices for ~30–60 minutes.
+#   make stream-matrix                       (all cells)
+#   make stream-matrix GAMES=tiltbuggy CELLS="iphone android-phone"
+STREAM_MATRIX_ARGS = $(if $(GAMES),games="$(GAMES)") $(if $(CELLS),cells="$(CELLS)")
+stream-matrix:
+	@tools/stream-matrix.py run-workflow $(STREAM_MATRIX_ARGS)
 
 # ── Prebuilt static libs (🎯T73) ───────────────────────────────────
 #
