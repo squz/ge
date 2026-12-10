@@ -1,0 +1,37 @@
+# stream-matrix.cv — the four-game sokol-stream device matrix (🎯T204.8).
+#
+# Run it through `make stream-matrix` (ge root), which picks a dated output
+# directory and starts this as one detached cv job:
+#
+#   cv -d -wait -label 'stream-matrix <stamp>' -f tools/stream-matrix.cv \
+#      out=build/stream-matrix/<stamp> stream-matrix
+#
+# Graph: each game's server builds (CPU, admitted on free capacity), then each
+# game × cell runs as its own recipe in the machine-wide `lab` pool — one cell
+# at a time across every cv user, under a spyder reservation the cell takes
+# and releases itself. A cell records PASS / FAIL / ERROR / SKIP in its JSON
+# and exits 0, so one bad cell does not stop the rest; `stream-matrix` writes
+# the dated table and fails if any cell did not pass or skip.
+#
+# Narrow a run with games="…" and cells="…" (space-separated):
+#   make stream-matrix GAMES=tiltbuggy CELLS="iphone android-phone"
+
+games ?= tiltbuggy yourworld2 multimaze2 esfera2
+cells ?= iphone ipad android-phone android-tablet fold-emu-folded fold-emu-unfolded fold-real
+out ?= build/stream-matrix/adhoc
+
+lazy servers = $[shell for g in $games; do echo $out/$$g.server.txt; done]
+lazy cellfiles = $[shell for g in $games; do for c in $cells; do echo $out/$$g.$$c.json; done; done]
+
+# One capture per rule, read back as $stem: cv v0.21.0 leaves named captures
+# ($game, $cell) unset in recipes. A cell's stem is "<game>.<cell>", and every
+# cell waits for all the servers in the run (a cell's prerequisites cannot
+# name its own game's server through a two-part stem).
+$out/{game}.server.txt [needs: cpu=4 mem=4G]:
+    tools/stream-matrix.py build-server $stem > $target
+
+$out/{id}.json [pool: lab]: $servers
+    tools/stream-matrix.py cell $stem --out $out
+
+!stream-matrix: $cellfiles
+    tools/stream-matrix.py report $out

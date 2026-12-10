@@ -177,6 +177,10 @@ struct ServerSession::Impl {
     bool hasPlayerCaps = false;
     wire::PlayerCapabilities playerCaps{};
     bool forcedFallbackH264 = false; // 🎯T128.2.4 missing shader variant fallback
+    // 🎯T204.8 Presses (finger / mouse-button down) accepted from the glass and
+    // pushed to the game. Each one is logged so a device matrix can prove that
+    // a tap on the device reached the server, whatever the game does with it.
+    std::atomic<uint32_t> glassPresses{0};
     // 🎯T128.6 This process has no GPU: no H.264 encode is possible.
     std::atomic<bool> headless{false};
     std::atomic<int64_t> firstDeviceInfoUs{0}; // grace window for SP2K after DeviceInfo
@@ -630,6 +634,11 @@ void ServerSession::Impl::dispatchPlayerMessage(const std::vector<char>& data,
         // memory — meaningless here. Text arrives as SP2j instead.
         if (textwire::sdlEventCarriesPointer(ev.type)) return;
         SDL_PushEvent(&ev);
+        if (ev.type == SDL_EVENT_FINGER_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            SPDLOG_INFO("ServerSession: glass press #{} reached server ({})",
+                        ++glassPresses,
+                        ev.type == SDL_EVENT_FINGER_DOWN ? "finger" : "mouse");
+        }
     } else if (magic == wire::kTextInputEventMagic) {
         // 🎯T219.3 SP2j: committed / composition text from the primary glass.
         if (!seats.isPrimary(from)) return;  // spectators do not type
