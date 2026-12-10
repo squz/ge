@@ -2,7 +2,7 @@
 
 **Pre-1.0 stability tracking for the `ge` engine.**
 
-Snapshot as of: **v0.92.0** (foldables layout pass + rotated presentation 🎯T227/🎯T231, headless stream server 🎯T128.6, glass-side device effects / audio / motion / IAP / text input 🎯T218–🎯T219, protocol v12).
+Snapshot as of: **v0.93.0** (stream pacing to the glass 🎯T224 / PerfPing v2, decoded fallbacks for textures a glass cannot sample 🎯T204.3, status bar hidden by default and plist-driven orientation on iOS 🎯T162/🎯T120, store-ready templates 🎯T225/🎯T228, cook identity 🎯T187/🎯T194, YourWorld's drawn hint hand 🎯T230, protocol v12).
 
 ---
 
@@ -87,6 +87,7 @@ All public API lives under `include/ge/*.h`.
   - `std::string schemaDdl` — **Needs review**
   - `uint8_t sensors`, `uint8_t orientation` — **Needs review** (raw bytes)
   - `bool disableScreenSaver`, `parallaxFactor`, `metricsReportThreshold`, `crashDiagnostics` — **Needs review**
+  - `bool showStatusBar` — keep the iOS status bar in a direct build; hidden by default (🎯T162). New in v0.93.0. **Fluid**.
   - `largeScreenOrientation` (`Lock` / `Free` / `Rotate`), `rotateMinAspect` (🎯T227 / 🎯T231), `motionHz` (🎯T219.1). New in v0.92.0. **Fluid**.
 - `ge::renderToPng` / `ge::renderBatch` — headless one-shot PNG (🎯T124). **Stable**.
 
@@ -100,6 +101,8 @@ All public API lives under `include/ge/*.h`.
 - `<ge/SensorEvent.h>` (`ge::sensorEventType`), `<ge/MotionStream.h>` (gyroscope / attitude over SP2Q, 🎯T219.1). **Fluid**.
 - `<ge/MemoryFootprint.h>` — `physicalFootprintBytes` / `physicalFootprintPeakBytes` / `publishMemoryFootprint`. **Stable**.
 - `<ge/PlayerCaps.h>`, `<ge/CmdStream.h>`, `<ge/CmdStreamSg.h>`, `<ge/SokolRecord.h>` — command-stream capture and player capabilities (🎯T128, 🎯T204). Engine-internal in practice. **Fluid**.
+- v0.93.0 additions: `ge::premultiplyRgba8InPlace` (`<ge/png.h>`), `ge::parseBuildManifestJson` (`<ge/manifest.h>`), `SokolContext::endFrame()` now returns whether a frame was presented (🎯T182.8). **Needs review**.
+- App-channel engine slices `system_ui` (🎯T162), `sensor_frame` (🎯T232) and method `gfx_stats` (🎯T205.1). Dev-only (compiled out under `NDEBUG`). **Fluid**.
 
 ### Rendering
 
@@ -108,7 +111,7 @@ All public API lives under `include/ge/*.h`.
 - `ge::Sprite` — move-only owning textured quad (🎯T135). **Stable**.
 - `ge::drawSolid` — unlit solid-color indexed mesh fill (`<ge/solid.h>`). MVP × position + flat colour. **Needs review**. One caller (yourworld2 carousel silhouettes). The pipeline is fixed at `MeshVertex`'s 20-byte stride; the stride argument is ignored (`src/solid.cpp`). Not the mesh-material contract — [`docs/api-audit-2026-12.md`](docs/api-audit-2026-12.md).
 - `ge::sprite` / `svg` / `png` / `text` / `debug` factories — **Stable** / **Needs review** collectively.
-- `ge::hint` — gesture-hint timelines (`Player`, `makeClip`, tags) + `drawHand` SDF renderer (`<ge/hint.h>`, `<ge/hint_hand.h>`, 🎯T170). New in v0.87.0. **Fluid** (device-pose track for 🎯T170.1 will extend the clip payload).
+- `ge::hint` — gesture-hint timelines (`Player`, `makeClip`, tags) + `drawHand` renderer (`<ge/hint.h>`, `<ge/hint_hand.h>`, 🎯T170). New in v0.87.0. **Fluid** (device-pose track for 🎯T170.1 will extend the clip payload). v0.93.0: the single-pointer hand is YourWorld's drawn SVG hand (🎯T230); pinch keeps the SDF hand. Same API; tweak `hint.art_height_pt` added.
 - `ge::spriteFromRgba` — public RGBA8 pixels→Sprite upload (game-thread-only; 🎯T176). New in v0.90.0. **Stable**.
 - `ge::hint::InputDriver` — opt-in synthetic-touch sink over hint timelines (`<ge/hint_input.h>`, 🎯T177). New in v0.90.0. **Fluid** (scenario layer 🎯T178 will build on it).
 - `ge::debug` perf HUD strip — `hudEnabled` / `setHudEnabled` / `setHudPlacement` / `setHudProvider` / `hudLabel` (🎯T173). New in v0.87.0. **Fluid**.
@@ -322,7 +325,7 @@ All share the ASCII prefix `SP2` (`0x535032xx`).
 | `kBlobInventoryMagic` | 0x53503248 | `SP2H` | player → server | content hashes the player's durable cache holds (🎯T204.9) | **Fluid** |
 | `kBlobResendMagic` | 0x53503252 | `SP2R` | player → server | BlobRef misses to resend (🎯T204.9) | **Fluid** |
 | `kPerfReportMagic` | 0x5350325A | `SP2Z` | server → player | per-second production stats + clock echo (🎯T220) | **Fluid** |
-| `kPerfPingMagic` | 0x5350327A | `SP2z` | player → server | clock-offset probe (🎯T220) | **Fluid** |
+| `kPerfPingMagic` | 0x5350327A | `SP2z` | player → server | clock-offset probe (🎯T220); v2 (v0.93.0) adds the glass pacing report (🎯T224) | **Fluid** |
 | `kAudioMagic` | 0x5350324F | `SP2O` | server → player | game audio stream (🎯T218) | **Fluid** |
 | `kMotionSampleMagic` | 0x53503251 | `SP2Q` | player → server | gyroscope / attitude sample (🎯T219.1) | **Fluid** |
 | `kGlassEffectMagic` | 0x53503255 | `SP2U` | server → player | device effect request (🎯T219.2/.5) | **Fluid** |
@@ -518,7 +521,7 @@ contract:
 - [ ] **Replace raw bytes with named types**: `SessionHostConfig::sensors` and `orientation` should be `wire::SensorFlags` (bitflag enum) and `wire::Orientation` (enum class) rather than `uint8_t`.
 - [ ] **`Context::db()` return type**: decide whether to expose `sqlpipe::Database` directly or wrap in a ge-owned facade. Locking this in post-1.0 requires either a stable sqlpipe 1.0 or a non-trivial refactor.
 - [ ] **`ModelDef<Meta>` default**: the default `nlohmann::json` meta type leaks a heavy dependency. Consider requiring explicit `Meta` or providing a ge-native opaque-bag alternative.
-- [ ] **`Model.h` does not compile** (`Mesh.h` is gone; 🎯T182.6). Remove the header and `src/Model.cpp`. Do not design a `Texture*` lifetime for a type the library does not build.
+- [x] **`Model.h` does not compile** (`Mesh.h` is gone; 🎯T182.6). Removed in v0.93.0 with `src/Model.cpp`.
 - [ ] **Platform guards on Video{Encoder,Decoder}**: headers declare them unconditionally even though implementations are Apple-only. Either guard the headers or supply cross-platform stubs.
 - [ ] **Remove stale doc comments**: `SdlContext::nativeSurface()` still references WebGPU/Dawn.
 - [ ] **Add C++-level version macros**: `GE_VERSION_MAJOR/MINOR/PATCH` + `GE_VERSION_STRING` in a public header. Not present today; important for the 1.0 contract.
