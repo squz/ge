@@ -142,6 +142,14 @@ PASSTHROUGH_PREFIXES = (
     "sg_gl_",
 )
 
+# Read-only queries whose answer must describe the *player* during a
+# command-stream session (🎯T204.3): the backend's answer is passed through a
+# hook that may narrow it. sg_query_pixelformat: the server host can sample
+# ASTC/ETC2/EAC, but the game must pick encodings the glass can sample too.
+FILTERED = {
+    "sg_query_pixelformat",
+}
+
 def is_passthrough(name):
     return name in PASSTHROUGH_EXACT or name.startswith(PASSTHROUGH_PREFIXES)
 
@@ -247,6 +255,13 @@ for ret, name, params_src, arg_names in FnT:
         else:
             rec_c.append(f"    if (g_ge_rec_next) {fwd_call};")
             rec_c.append(f"    ge_sokol_rec_{name}({args_call});")
+        rec_c.append("}")
+    elif name in FILTERED:
+        hook_params = f"{ret} _res" if params_src == "void" else f"{ret} _res, {params_src}"
+        rec_hdr.append(f"{ret} ge_sokol_rec_filter_{name}({hook_params});")
+        hook_args = "_res" if not arg_names else f"_res, {args_call}"
+        rec_c.append(f"static {ret} _rec_{name}({params_src}) {{")
+        rec_c.append(f"    return ge_sokol_rec_filter_{name}({hook_args.replace('_res', fwd_call, 1)});")
         rec_c.append("}")
     elif is_passthrough(name):
         if name == "sg_isvalid":

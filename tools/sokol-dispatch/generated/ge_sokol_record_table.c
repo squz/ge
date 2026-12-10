@@ -146,7 +146,9 @@ static sg_desc _rec_sg_query_desc(void) { return g_ge_rec_next->sg_query_desc();
 static sg_backend _rec_sg_query_backend(void) { return g_ge_rec_next->sg_query_backend(); }
 static sg_features _rec_sg_query_features(void) { return g_ge_rec_next->sg_query_features(); }
 static sg_limits _rec_sg_query_limits(void) { return g_ge_rec_next->sg_query_limits(); }
-static sg_pixelformat_info _rec_sg_query_pixelformat(sg_pixel_format fmt) { return g_ge_rec_next->sg_query_pixelformat(fmt); }
+static sg_pixelformat_info _rec_sg_query_pixelformat(sg_pixel_format fmt) {
+    return ge_sokol_rec_filter_sg_query_pixelformat(g_ge_rec_next->sg_query_pixelformat(fmt), fmt);
+}
 static int _rec_sg_query_row_pitch(sg_pixel_format fmt, int width, int row_align_bytes) { return g_ge_rec_next->sg_query_row_pitch(fmt, width, row_align_bytes); }
 static int _rec_sg_query_surface_pitch(sg_pixel_format fmt, int width, int height, int row_align_bytes) { return g_ge_rec_next->sg_query_surface_pitch(fmt, width, height, row_align_bytes); }
 static sg_resource_state _rec_sg_query_buffer_state(sg_buffer buf) { return g_ge_rec_next->sg_query_buffer_state(buf); }

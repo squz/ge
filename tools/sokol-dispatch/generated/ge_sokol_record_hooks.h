@@ -43,6 +43,7 @@ void ge_sokol_rec_sg_apply_uniforms(int ub_slot, const sg_range* data);
 void ge_sokol_rec_sg_draw(int base_element, int num_elements, int num_instances);
 void ge_sokol_rec_sg_end_pass(void);
 void ge_sokol_rec_sg_commit(void);
+sg_pixelformat_info ge_sokol_rec_filter_sg_query_pixelformat(sg_pixelformat_info _res, sg_pixel_format fmt);
 #ifdef __cplusplus
 }
 #endif
