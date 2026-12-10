@@ -9,10 +9,15 @@
 #              (MAX-of-two-sources pattern: rev-list vs Transporter SQLite).
 #
 #   beta    — derive tag v{VERSION}-beta.{N} (auto-incremented from existing
-#              beta tags), build, upload to TestFlight external, push the tag.
+#              beta tags), push the tag, build, upload to TestFlight external.
 #
-#   release — confirm CONFIRM=1, build v{VERSION}, upload, submit for review,
-#              tag v{VERSION}, push the tag.
+#   release — confirm CONFIRM=1, tag v{VERSION}, push the tag, build, upload,
+#              submit for review.
+#
+# Beta and release build from a worktree at the tag (build/ship/worktrees/
+# <TAG>/): the Xcode project is generated there and fastlane runs there
+# (🎯T202). The manifest and IPA land in build/ship/<TAG>/, which outlives
+# the worktree. Alpha builds the working copy at HEAD.
 #
 # Usage:
 #   tools/ship/release.sh --lane alpha
@@ -227,19 +232,9 @@ if [ "${lane}" = "beta" ]; then
 
     ship_manifest_write "${beta_tag}" "beta" "${SHIP_WORKTREE_DIR}"
 
-    ipa_dir="${REPO_ROOT}/build/ship/${beta_tag}"
-    mkdir -p "${ipa_dir}"
-
-    (
-        cd "${REPO_ROOT}"
-        PATH="${PATH}:/usr/bin:/bin:/usr/sbin:/sbin" \
-        SHIP_OUTPUT_DIR="${ipa_dir}" \
-        ship_fastlane build_ipa \
-            project:"${SHIP_PROJECT:-ios/build/xcode/${SHIP_SCHEME}.xcodeproj}" \
-            scheme:"${SHIP_SCHEME}" \
-            output_dir:"${ipa_dir}" \
-            type:"appstore"
-    )
+    # Outputs live beside, not inside, the worktree (🎯T202).
+    ipa_dir="${SHIP_BUILD_DIR}/${beta_tag}"
+    ship_worktree_build_ipa "${ipa_dir}"
 
     local_ipa="$(first_ipa "${ipa_dir}")"
     (
@@ -297,19 +292,9 @@ if [ "${lane}" = "release" ]; then
 
     ship_manifest_write "${release_tag}" "release" "${SHIP_WORKTREE_DIR}"
 
-    ipa_dir="${REPO_ROOT}/build/ship/${release_tag}"
-    mkdir -p "${ipa_dir}"
-
-    (
-        cd "${REPO_ROOT}"
-        PATH="${PATH}:/usr/bin:/bin:/usr/sbin:/sbin" \
-        SHIP_OUTPUT_DIR="${ipa_dir}" \
-        ship_fastlane build_ipa \
-            project:"${SHIP_PROJECT:-ios/build/xcode/${SHIP_SCHEME}.xcodeproj}" \
-            scheme:"${SHIP_SCHEME}" \
-            output_dir:"${ipa_dir}" \
-            type:"appstore"
-    )
+    # Outputs live beside, not inside, the worktree (🎯T202).
+    ipa_dir="${SHIP_BUILD_DIR}/${release_tag}"
+    ship_worktree_build_ipa "${ipa_dir}"
 
     local_ipa="$(first_ipa "${ipa_dir}")"
     (

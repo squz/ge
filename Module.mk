@@ -1355,12 +1355,14 @@ endef
 #   SHIP_SCHEME        — Xcode scheme (e.g. MultiMaze2). Default: $(APP_DISPLAY_NAME).
 #   SHIP_BUILD_DIR     — Where worktrees and IPAs land. Default: build/ship.
 #   SHIP_CLEAN_DAYS    — Prune worktrees older than N days. Default: 14.
+#   SHIP_CODEGEN_TARGET — Make target that generates SHIP_PROJECT. Default: ios.
 #   GHA_WORKFLOW_DEST  — Where ge/ci-init copies the workflow. Default: .github/workflows.
 
 STUDIO          ?= squz
 SHIP_SCHEME     ?= $(APP_DISPLAY_NAME)
 SHIP_BUILD_DIR  ?= build/ship
 SHIP_CLEAN_DAYS ?= 14
+SHIP_CODEGEN_TARGET ?= ios
 GHA_WORKFLOW_DEST ?= .github/workflows
 
 # PATH for ship rules: keep the user's PATH FIRST so Homebrew Ruby/bundler/
@@ -1401,11 +1403,13 @@ ship-worktree:
 # before including Module.mk.
 SHIP_PROJECT ?= ios/build/xcode/$(SHIP_SCHEME).xcodeproj
 
-# `ios` is the consumer's CMake-Xcode codegen target (defined in their
-# Makefile, e.g. `cd ios && cmake -G Xcode -B build/xcode ...`). ge's
-# ship-* lanes invoke it after checking secrets and confirmation, so the
-# .xcodeproj exists at SHIP_PROJECT before gym tries to read it. If the consumer has a hand-written
-# .xcodeproj (no codegen needed), they can stub `ios:` as a no-op.
+# `ios` is the consumer's Xcode-project codegen target (defined in their
+# Makefile). ge's ship-* lanes run it after checking secrets and
+# confirmation, so the .xcodeproj exists at SHIP_PROJECT before gym reads
+# it: ship-alpha in the working copy; ship-beta / ship-release in the tagged
+# worktree, from the tag's own Makefile (🎯T202). Override the target name
+# with SHIP_CODEGEN_TARGET. A consumer with a hand-written .xcodeproj can stub
+# `ios:` as a no-op.
 
 .PHONY: ship-alpha
 ship-alpha:
@@ -1413,14 +1417,16 @@ ship-alpha:
 	STUDIO="$(STUDIO)" \
 	SHIP_SCHEME="$(SHIP_SCHEME)" \
 	SHIP_PROJECT="$(SHIP_PROJECT)" \
+	SHIP_CODEGEN_TARGET="$(SHIP_CODEGEN_TARGET)" \
 	APP_ID="$(APP_ID)" \
 	APPLE_TEAM_ID="$(APPLE_TEAM_ID)" \
 	    $(ge)/tools/ship/release.sh --check-only --lane alpha
-	$(MAKE) ios
+	$(MAKE) $(SHIP_CODEGEN_TARGET)
 	PATH=$(ge/SHIP_PATH) \
 	STUDIO="$(STUDIO)" \
 	SHIP_SCHEME="$(SHIP_SCHEME)" \
 	SHIP_PROJECT="$(SHIP_PROJECT)" \
+	SHIP_CODEGEN_TARGET="$(SHIP_CODEGEN_TARGET)" \
 	APP_ID="$(APP_ID)" \
 	APPLE_TEAM_ID="$(APPLE_TEAM_ID)" \
 	    $(ge)/tools/ship/release.sh --lane alpha
@@ -1437,14 +1443,15 @@ ship-beta:
 	STUDIO="$(STUDIO)" \
 	SHIP_SCHEME="$(SHIP_SCHEME)" \
 	SHIP_PROJECT="$(SHIP_PROJECT)" \
+	SHIP_CODEGEN_TARGET="$(SHIP_CODEGEN_TARGET)" \
 	APP_ID="$(APP_ID)" \
 	APPLE_TEAM_ID="$(APPLE_TEAM_ID)" \
 	    $(ge)/tools/ship/release.sh --check-only --lane beta --version $(VERSION)
-	$(MAKE) ios
 	PATH=$(ge/SHIP_PATH) \
 	STUDIO="$(STUDIO)" \
 	SHIP_SCHEME="$(SHIP_SCHEME)" \
 	SHIP_PROJECT="$(SHIP_PROJECT)" \
+	SHIP_CODEGEN_TARGET="$(SHIP_CODEGEN_TARGET)" \
 	APP_ID="$(APP_ID)" \
 	APPLE_TEAM_ID="$(APPLE_TEAM_ID)" \
 	    $(ge)/tools/ship/release.sh --lane beta --version $(VERSION)
@@ -1465,20 +1472,22 @@ ship-release:
 	STUDIO="$(STUDIO)" \
 	SHIP_SCHEME="$(SHIP_SCHEME)" \
 	SHIP_PROJECT="$(SHIP_PROJECT)" \
+	SHIP_CODEGEN_TARGET="$(SHIP_CODEGEN_TARGET)" \
 	APP_ID="$(APP_ID)" \
 	APPLE_TEAM_ID="$(APPLE_TEAM_ID)" \
 	    $(ge)/tools/ship/release.sh --check-only --lane release --version $(VERSION) --confirm
-	$(MAKE) ios
 	PATH=$(ge/SHIP_PATH) \
 	STUDIO="$(STUDIO)" \
 	SHIP_SCHEME="$(SHIP_SCHEME)" \
 	SHIP_PROJECT="$(SHIP_PROJECT)" \
+	SHIP_CODEGEN_TARGET="$(SHIP_CODEGEN_TARGET)" \
 	APP_ID="$(APP_ID)" \
 	APPLE_TEAM_ID="$(APPLE_TEAM_ID)" \
 	    $(ge)/tools/ship/release.sh --lane release --version $(VERSION) --confirm
 
 # ── ship-clean ─────────────────────────────────────────────────────────────
-# Prune worktrees in build/ship/ older than SHIP_CLEAN_DAYS (default 14).
+# Prune worktrees in build/ship/worktrees/ older than SHIP_CLEAN_DAYS (default
+# 14). Outputs in build/ship/<TAG>/ are kept.
 
 .PHONY: ship-clean
 ship-clean:

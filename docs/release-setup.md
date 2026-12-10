@@ -196,7 +196,23 @@ Alpha with `SHIP_DRY_RUN=1` only needs `match` and builds without uploading.
 cleanliness, app configuration, readonly `sync_certs`, and an optional Xcode pin.
 Release requires `CONFIRM=1`; ge forwards `--confirm` to spyder for submission.
 
-Spyder must correctly classify `submit_release` and `upload_testflight external:true`
-before full T183 acceptance. That policy change is owned by spyder. The hermetic
-ge oracle (`python3 tools/ship/test_ship.py`) tests invocation and refusal behavior;
-it does not access real secrets, sign, publish, or establish store acceptance.
+Spyder classifies `submit_release` and `upload_testflight external:true` as
+`prod_publish` (needs `--confirm`), `upload_testflight external:false` as
+`test_publish` and `build_ipa` as `build`; check an installed spyder with
+`spyder fastlane --studio squz --dry-run -- <lane> …`, which prints the class and
+launches nothing. The hermetic ge oracle (`make ship-test`, i.e.
+`python3 tools/ship/test_ship.py`) tests invocation and refusal behaviour; it
+does not access real secrets, sign, publish, or establish store acceptance.
+
+### Where versioned builds come from (🎯T202)
+
+`ship-beta`, `ship-release` and `tools/ship/build.sh --tag` build the tag, not
+the working copy. They create a worktree at `build/ship/worktrees/<TAG>/`, run
+the codegen target (`SHIP_CODEGEN_TARGET`, default `ios`) with the tag's own
+Makefile, and run `build_ipa` there against the worktree's project. The
+manifest and IPA land in `build/ship/<TAG>/`, which is not inside the worktree:
+the worktree is removed after a successful build and the outputs stay. A failed
+build leaves the worktree for inspection (`make ship-clean` or
+`tools/ship/worktree.sh --remove <dir>` removes it; outputs are kept).
+`SHIP_PROJECT` must be relative to the repo root (or absolute inside it). Alpha
+builds the working copy at HEAD.
