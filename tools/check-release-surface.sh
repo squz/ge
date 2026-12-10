@@ -46,6 +46,8 @@ INCLUDES=(
   -Ivendor/github.com/chriskohlhoff/asio/include
   -Ivendor/github.com/libsdl-org/SDL/include
   -Ivendor/sdl3/include
+  -Ivendor/github.com/floooh/sokol        # appchannel gfx_stats (🎯T205.1)
+  -Itools/sokol-dispatch/generated
   -DASIO_STANDALONE
 )
 

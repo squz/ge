@@ -100,6 +100,7 @@ class Fixture(unittest.TestCase):
                         ignore=shutil.ignore_patterns('test_*.py', '__pycache__'))
         shutil.copy(GE / 'Module.mk', engine / 'Module.mk')
         shutil.copy(GE / 'tools/ge-sources.mk', engine / 'tools/ge-sources.mk')
+        shutil.copy(GE / 'tools/jobs.mk', engine / 'tools/jobs.mk')  # Module.mk includes it (🎯T196)
         (self.root / 'Makefile').write_text(CONSUMER_MAKEFILE)
         (self.root / '.gitignore').write_text('build/\nios/\ncodegen\n')
         (self.root / 'src').mkdir()
