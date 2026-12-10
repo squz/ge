@@ -26,6 +26,10 @@ struct AccelState {
 std::mutex g_accelMu;
 std::unordered_map<std::uint32_t, std::shared_ptr<AccelState>> g_accel;
 
+// 🎯T232 Game-thread only, but sessions come and go: guard the map.
+std::mutex g_frameMu;
+std::unordered_map<std::uint32_t, SensorFrameSample> g_frame;
+
 std::shared_ptr<AccelState> accelFor(std::uint32_t sid) {
     std::lock_guard<std::mutex> lk(g_accelMu);
     auto& sp = g_accel[sid];
@@ -74,5 +78,18 @@ void resetSensorControl() {
     std::lock_guard<std::mutex> lk(g_accelMu);
     g_accel.clear();  // every session back to passthrough, latches cleared
 }
+
+void recordSensorFrame(std::uint32_t sid, const SensorFrameSample& s) {
+    std::lock_guard<std::mutex> lk(g_frameMu);
+    g_frame[sid] = s;
+}
+
+SensorFrameSample sensorFrame(std::uint32_t sid) {
+    std::lock_guard<std::mutex> lk(g_frameMu);
+    auto it = g_frame.find(sid);
+    return it == g_frame.end() ? SensorFrameSample{} : it->second;
+}
+
+SensorFrameSample sensorFrame() { return sensorFrame(lenientSid()); }
 
 } // namespace ge::detail
