@@ -50,3 +50,20 @@ templates:
     tags:
       - phone
       - android-emu
+
+  # 🎯T204.6 Foldable emulator — Pixel 10 Pro Fold profile (the SDK profile
+  # closest to the lab's Pixel 11 Pro Fold: inner 2076x2152, cover 1080x2364,
+  # 390 dpi) on the Android 37.1 16 KB-page image. Cloned from the template
+  # AVD ge_fold_10pro, which `make ge/fold-avd` creates (pool-init runs it).
+  # Boots unfolded (hinge 180); tools/fold-emu.sh boots it folded or unfolded
+  # and spyder `posture` switches it. Resolve a running one with the selector
+  # platform=android,orientation_capable=true,tags=foldable (spyder tags an
+  # emulator that reports fold states "foldable").
+  - name: android-fold
+    platform: android
+    device_type: ge_fold_10pro
+    runtime_or_system_image: "system-images;android-37.1;google_apis_ps16k;arm64-v8a"
+    available_max: 1
+    tags:
+      - foldable
+      - android-emu
