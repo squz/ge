@@ -793,9 +793,15 @@ $(BUILD_DIR)/ge-astc-pitch-test: $(ge)/tools/astc-pitch-test.cpp $(ge)/vendor/gi
 # Etc2Decode_test.cpp round-trips through etcpak (🎯T204.3).
 # TextureEncoder_test.cpp (🎯T182.10) calls ge::textureToFile() (cook-only
 # TextureEncoder.cpp, also not in libge.a), so that object and etcpak join too.
-$(ge/TEST_BIN): $(ge/TEST_OBJ) $(ge/LIB) $(APP_LIBS) $(ge/TILEPACKWRITER_OBJ) $(ge/TEXTURE_ENCODER_OBJ) $(ge/ASTCENC_LIB) $(ge/ETCPAK_LIB) $(ge/SDL_LIBS)
+# ge/TEST_LINK_DEPS: everything outside libge.a that $(ge/TEST_OBJ) needs.
+# A consumer that links ge's tests into its own binary lists this one
+# variable (as prerequisite and on the link line) instead of tracking the
+# set across ge releases — multimaze2 broke on ge v0.93.0 by not doing so.
+ge/TEST_LINK_DEPS = $(ge/TILEPACKWRITER_OBJ) $(ge/TEXTURE_ENCODER_OBJ) $(ge/ASTCENC_LIB) $(ge/ETCPAK_LIB)
+
+$(ge/TEST_BIN): $(ge/TEST_OBJ) $(ge/LIB) $(APP_LIBS) $(ge/TEST_LINK_DEPS) $(ge/SDL_LIBS)
 	@mkdir -p $(@D)
-	$(CXX) $(ge/TEST_OBJ) $(APP_LIBS) $(ge/LIB) $(ge/TILEPACKWRITER_OBJ) $(ge/TEXTURE_ENCODER_OBJ) $(ge/ASTCENC_LIB) $(ge/ETCPAK_LIB) \
+	$(CXX) $(ge/TEST_OBJ) $(APP_LIBS) $(ge/LIB) $(ge/TEST_LINK_DEPS) \
 	    $(ge/SDL_LIBS) $(FRAMEWORKS) -o $@
 
 # ── Prebuilt freshness gate (🎯T181.3) ─────────────────────────────

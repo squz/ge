@@ -313,6 +313,7 @@ Engine-internal variables use the `ge/` prefix. These are read-only — the pare
 | `ge/LIB` | Static library path (`$(BUILD_DIR)/libge.a`) |
 | `ge/SDL_LIBS` | SDL3 static libraries (SDL3, SDL3_image, SDL3_ttf, freetype, harfbuzz, etc.) |
 | `ge/TEST_SRC`, `ge/TEST_OBJ` | Unit test sources and objects |
+| `ge/TEST_LINK_DEPS` | Objects and archives outside `libge.a` that `ge/TEST_OBJ` needs (TilePackWriter, TextureEncoder, astcenc, etcpak). A consumer linking ge's tests into its own binary lists this as a prerequisite and on the link line. |
 | `ge/TRIANGLE_OBJ` | Triangle library object — **opt-in; not linked into `libge.a`**. Commercial builds should not reference this without first reading NOTICES.md's Triangle section (restrictive license; commercial distribution requires arrangement with the author). |
 | (player) | owned by spyder — not a ge product |
 
