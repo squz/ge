@@ -105,12 +105,29 @@ echo "judge: ${id} → ${outfile}" >&2
     echo
 } > "$outfile"
 
-claude -p "$prompt" --allowedTools "Read" "Glob" "Grep" "Bash" \
-    | tee -a "$outfile"
+# 🎯T210: the old form was `claude -p ... | tee -a "$outfile"` followed by
+# `grep -q '^VERDICT: CONFIRMED$' "$outfile"`. In plain sh a pipeline's status
+# is tee's, so a crashed or rate-limited claude passed as long as any
+# CONFIRMED line sat in the output, and a judge that wrote
+# "VERDICT: CONFIRMED" and then "VERDICT: REFUTED" was still read as confirmed.
+# Now: capture claude's own exit status, and read only the LAST line that
+# begins with "VERDICT:", which must be exactly "VERDICT: CONFIRMED".
+raw=$(mktemp "${TMPDIR:-/tmp}/judge.XXXXXX")
+trap 'rm -f "$raw"' EXIT
 
-if grep -q '^VERDICT: CONFIRMED$' "$outfile"; then
+rc=0
+claude -p "$prompt" --allowedTools "Read" "Glob" "Grep" "Bash" >"$raw" || rc=$?
+tee -a "$outfile" <"$raw"
+
+if [ "$rc" -ne 0 ]; then
+    echo "judge: claude exited ${rc} — no verdict for ${id}; see ${outfile}" >&2
+    exit "$rc"
+fi
+
+last_verdict=$(grep '^VERDICT:' "$raw" | tail -n 1 || true)
+if [ "$last_verdict" = "VERDICT: CONFIRMED" ]; then
     echo "judge: ${id} CONFIRMED — commit ${outfile} with the achieve" >&2
     exit 0
 fi
-echo "judge: ${id} NOT confirmed — see ${outfile}" >&2
+echo "judge: ${id} NOT confirmed (last verdict line: '${last_verdict}') — see ${outfile}" >&2
 exit 1

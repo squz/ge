@@ -134,6 +134,31 @@ class VerifyPrebuiltsTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("shaderc", r.stderr)
 
+    # ── forbidden suffix anywhere (🎯T210) ─────────────────────────
+
+    def test_forbidden_suffix_outside_prebuilt_fails(self) -> None:
+        for rel in (
+            "tools/stray.so",
+            "src/widget.o",
+            "tools/helper.exe",
+            "third_party/foo.dll",
+            "docs/libold.dylib",
+            "tools/foo.lib",
+            "src/libfoo.a",
+            "tools/Upper.SO",
+        ):
+            with self.subTest(rel=rel):
+                repo = GitRepo(Path(tempfile.mkdtemp()))
+                repo.track(rel, b"\x7fELF")
+                r = repo.run()
+                self.assertEqual(r.returncode, 1, f"{rel}: stdout={r.stdout!r}")
+                self.assertIn(rel, r.stderr)
+
+    def test_other_jar_is_not_exempt(self) -> None:
+        self.repo.track("tools/android-template/gradle/wrapper/other.jar", b"PK")
+        r = self.repo.run()
+        self.assertEqual(r.returncode, 1)
+
     # ── the one exemption ──────────────────────────────────────────
 
     def test_gradle_wrapper_jar_is_exempt(self) -> None:

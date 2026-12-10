@@ -20,7 +20,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 # Specific targets the delegator should proxy. `check` is the big one:
 # runs the 24-cell e2e matrix via the sample's Module.mk integration.
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
-        ledger-check ledger-land \
+        ledger-check ledger-land render-test \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
         protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
@@ -57,8 +57,14 @@ cell.%:
 # needs a macOS runner (10x minute multiplier) and a from-source SDL cook,
 # which release.yml already defers for cost, so the gate rides the local
 # standing path that /cv actually runs. Incremental after the first build.
+#
+# 🎯T210: `render-test` joins the gate. The tiltbuggy golden-image check, the
+# python oracle suites and the release-surface check all existed, and
+# render-test ran only when a human typed `make -C sample/tiltbuggy
+# render-test`. It never rewrites goldens; re-blessing stays the separate
+# `update-render-goldens` target.
 bullseye: ruby-test python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-          protocol-parity-test sokol-record-test parity-oracle-test unit-test
+          protocol-parity-test sokol-record-test parity-oracle-test unit-test render-test
 	@git diff --quiet && git diff --cached --quiet \
 	  && echo "✓ no uncommitted changes to tracked files" \
 	  || { echo "✗ uncommitted changes to tracked files"; \
@@ -78,9 +84,22 @@ ruby-test:
 # Python-side regression tests — currently the prebuilt-staleness
 # verifier (🎯T78). Runs in ~1s; wired into `bullseye` for the same
 # reason as ruby-test.
+#
+# 🎯T210: also the cook verifier's suite, the iOS orientation-path structural
+# check, and tools/test_oracles.py (red cases for scripts/judge, the t156 and
+# t163 oracles, the orientation-path check and check-release-surface.sh).
 python-test:
 	@python3 tools/test_verify_manifest.py
 	@python3 tools/test_verify_prebuilds.py
+	@python3 tools/test_verify_cook.py
+	@python3 tools/check-ios-orientation-path.py
+	@python3 tools/test_oracles.py
+
+# 🎯T210: tiltbuggy golden-image regression (🎯T124). Fails on any golden
+# mismatch; never rewrites goldens (that is `update-render-goldens` in
+# sample/tiltbuggy).
+render-test:
+	@$(MAKE) -C $(SAMPLE) render-test
 
 # 🎯T140/T141: the sokol dispatch shim's teardown forwarders (sg_isvalid /
 # sg_shutdown) must be NULL-safe when no backend is bound (the Android VK->GLES

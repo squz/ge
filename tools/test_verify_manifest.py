@@ -249,11 +249,81 @@ class VerifierTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("missing input: src/gone.cpp", r.stderr)
 
+    # ── empty tables fail closed (🎯T210) ──────────────────────────
+    #
+    # A manifest whose `scripts` or `inputs` table is absent or empty
+    # verifies nothing. The fixtures below are written by hand as literal
+    # JSON: they are frozen inputs, not produced by write-manifest.py or by
+    # the verifier under test. The literal hash is sha256(b"x").
+
+    X_SHA = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+
+    def _frozen_manifest(self, **overrides) -> None:
+        manifest = {
+            "version": 2,
+            "platform": "ios-arm64",
+            "toolchain": {"clang": "fake-clang"},
+            "scripts": {"tools/build.sh": self.X_SHA},
+            "submodule_shas": {},
+            "prebuilts": {},
+            "inputs": {"src/main.cpp": self.X_SHA},
+        }
+        for key, value in overrides.items():
+            if value is None:
+                manifest.pop(key, None)
+            else:
+                manifest[key] = value
+        path = self.repo.root / "prebuilt/ios-arm64/manifest.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(manifest))
+
+    def _materialise_x(self) -> None:
+        self.repo.add_script("tools/build.sh", b"x")
+        self.repo.add_input("src/main.cpp", b"x")
+        self.repo.materialise()
+
+    def test_frozen_fixture_passes(self) -> None:
+        """Control for the cases below: the frozen fixture itself is green."""
+        self._materialise_x()
+        self._frozen_manifest()
+        r = self.repo.run()
+        self.assertEqual(r.returncode, 0, f"stderr={r.stderr!r}")
+
+    def test_scripts_missing_fails(self) -> None:
+        self._materialise_x()
+        self._frozen_manifest(scripts=None)
+        r = self.repo.run()
+        self.assertEqual(r.returncode, 1, f"stdout={r.stdout!r}")
+        self.assertIn("no `scripts` entries", r.stderr)
+
+    def test_scripts_empty_fails(self) -> None:
+        self._materialise_x()
+        self._frozen_manifest(scripts={})
+        r = self.repo.run()
+        self.assertEqual(r.returncode, 1, f"stdout={r.stdout!r}")
+        self.assertIn("no `scripts` entries", r.stderr)
+
+    def test_inputs_missing_fails(self) -> None:
+        self._materialise_x()
+        self._frozen_manifest(inputs=None)
+        r = self.repo.run()
+        self.assertEqual(r.returncode, 1, f"stdout={r.stdout!r}")
+        self.assertIn("no `inputs` entries", r.stderr)
+
+    def test_inputs_empty_fails(self) -> None:
+        self._materialise_x()
+        self._frozen_manifest(inputs={})
+        r = self.repo.run()
+        self.assertEqual(r.returncode, 1, f"stdout={r.stdout!r}")
+        self.assertIn("no `inputs` entries", r.stderr)
+
     # ── Android NDK ABI pin (🎯T100) ───────────────────────────────
 
     def test_android_ndk_pin_ok(self) -> None:
         """android-arm64 prebuilt built with the pinned NDK major passes."""
         self.repo.add_prebuilt("prebuilt/android-arm64/libge.a")
+        self.repo.add_script("tools/build.sh")
+        self.repo.add_input("src/main.cpp")
         self.repo.materialise()
         self.repo.write_manifest(
             platform="android-arm64",
@@ -270,6 +340,8 @@ class VerifierTests(unittest.TestCase):
         """A prebuilt built with a newer NDK than the pin is rejected —
         the exact 🎯T100 skew (NDK 29 prebuilt, NDK 27 consumer)."""
         self.repo.add_prebuilt("prebuilt/android-arm64/libge.a")
+        self.repo.add_script("tools/build.sh")
+        self.repo.add_input("src/main.cpp")
         self.repo.materialise()
         self.repo.write_manifest(
             platform="android-arm64",
