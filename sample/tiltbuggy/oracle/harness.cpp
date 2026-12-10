@@ -9,9 +9,16 @@
 //
 //   harness [numScenarios] [frames] [threads]   — batch stats
 //   harness study <seedHex> [frames]            — replay one scenario, verbose
+//
+// Exit status (🎯T213): `batch` exits 1 when the share of scenarios with a
+// one-sided spin split at 30 frames exceeds kMaxOneSpinShare30f (limits.h,
+// committed beside this file and never written by it). 2 for unusable
+// arguments (zero scenarios, or fewer than 30 frames, so the gate has no
+// reading). 0 only when the gate was evaluated and passed.
 
 #include "../src/Scene.h"   // box2d Scene (new)
 #include "oracle.cpp"       // Chipmunk OldSim (old)
+#include "limits.h"
 
 #include <box2d/box2d.h>
 
@@ -132,7 +139,14 @@ double pct(std::vector<double>& v, double p) {
     return v[idx];
 }
 
-void batch(uint64_t total, int frames, unsigned nthreads) {
+int batch(uint64_t total, int frames, unsigned nthreads) {
+    constexpr int kGateFrames = 30;  // the horizon the gate reads (kH entry)
+    if (total == 0 || frames < kGateFrames) {
+        std::fprintf(stderr,
+            "harness: need >= 1 scenario and >= %d frames for the one-spin gate (got %llu x %d)\n",
+            kGateFrames, (unsigned long long)total, frames);
+        return 2;
+    }
     std::printf("Differential harness: %llu scenarios × %d frames on %u threads\n",
                 (unsigned long long)total, frames, nthreads);
     std::vector<Sample> all(total);
@@ -200,11 +214,19 @@ void batch(uint64_t total, int frames, unsigned nthreads) {
     }
     std::partial_sort(dis.begin(), dis.begin() + std::min<size_t>(6, dis.size()),
                       dis.end(), [](auto& a, auto& b){ return a.first > b.first; });
+    const double oneSpinShare = double(dis.size()) / double(total);
     std::printf("\nworst %zu one-spin disagreements @30f (harness study <seed>):\n",
                 std::min<size_t>(6, dis.size()));
     for (size_t k = 0; k < std::min<size_t>(6, dis.size()); ++k)
         std::printf("  %016llx  %.1f deg\n", (unsigned long long)dis[k].second,
                     dis[k].first * 57.2958);
+
+    // The gate: one-sided spin splits at 30f, as a share of all scenarios.
+    const bool pass = oneSpinShare <= kMaxOneSpinShare30f;
+    std::printf("\none-spin share @30f: %zu/%llu = %.4f (limit %.4f, limits.h) — %s\n",
+                dis.size(), (unsigned long long)total, oneSpinShare,
+                kMaxOneSpinShare30f, pass ? "PASS" : "FAIL");
+    return pass ? 0 : 1;
 }
 
 void study(uint64_t seed, int frames) {
@@ -238,8 +260,13 @@ void study(uint64_t seed, int frames) {
 
 int main(int argc, char** argv) {
     if (argc > 2 && std::strcmp(argv[1], "study") == 0) {
-        uint64_t seed = std::strtoull(argv[2], nullptr, 16);
+        char* end = nullptr;
+        uint64_t seed = std::strtoull(argv[2], &end, 16);
         int frames = (argc > 3) ? std::atoi(argv[3]) : 90;
+        if (end == argv[2] || *end != '\0' || frames <= 0) {
+            std::fprintf(stderr, "harness study: usage: study <seedHex> [frames>0]\n");
+            return 2;
+        }
         study(seed, frames);
         return 0;
     }
@@ -247,6 +274,5 @@ int main(int argc, char** argv) {
     const int frames     = (argc > 2) ? std::atoi(argv[2]) : 90;
     const unsigned nthreads = (argc > 3) ? std::atoi(argv[3])
                             : std::max(1u, std::thread::hardware_concurrency());
-    batch(total, frames, nthreads);
-    return 0;
+    return batch(total, frames, nthreads);
 }

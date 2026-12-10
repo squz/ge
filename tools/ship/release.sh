@@ -38,8 +38,9 @@ source "${SCRIPT_DIR}/manifest.sh"
 # first_ipa <dir> — the .ipa fastlane just wrote, by glob rather than by
 # parsing `ls`. macOS ls honours CLICOLOR_FORCE=1 even into a pipe, so
 # `$(ls "$dir"/*.ipa | head -1)` hands back a path with ANSI escapes in it and
-# the upload fails on a file that is plainly there (🎯T191/🎯T186). Prints
-# nothing when the directory holds no .ipa, exactly as the old capture did.
+# the upload fails on a file that is plainly there (🎯T191/🎯T186). Returns 1,
+# printing nothing on stdout, when the directory holds no .ipa: fastlane
+# exiting 0 is not proof it wrote one (🎯T213).
 first_ipa() {
     local f
     for f in "$1"/*.ipa; do
@@ -47,7 +48,8 @@ first_ipa() {
         printf '%s\n' "$f"
         return 0
     done
-    return 0
+    echo "release.sh: no .ipa in $1 — fastlane returned 0 but wrote none" >&2
+    return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -170,8 +172,11 @@ if [ "${lane}" = "alpha" ]; then
     )
 
     if [ "${SHIP_DRY_RUN:-}" = "1" ]; then
+        # 🎯T213: a dry run still proves an .ipa exists. first_ipa fails the
+        # script (ERR trap) when it does not, before anything claims a build.
+        dry_ipa="$(first_ipa "${ipa_dir}")"
         echo "ship/release: SHIP_DRY_RUN=1 — skipping TestFlight upload."
-        echo "ship/release: alpha dry-run done — build ${build_number} (${head_sha}) built but NOT uploaded"
+        echo "ship/release: alpha dry-run done — build ${build_number} (${head_sha}) built (${dry_ipa}) but NOT uploaded"
         exit 0
     fi
 

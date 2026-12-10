@@ -116,6 +116,22 @@ echo "ship/build: running fastlane build_ipa (scheme=${SHIP_SCHEME}, lane=${lane
 )
 
 # ---------------------------------------------------------------------------
+# Step 3b: fastlane exiting 0 is not proof it wrote an .ipa (🎯T213). Leave the
+# worktree for inspection and fail when the output directory has none.
+# ---------------------------------------------------------------------------
+built_ipa=""
+for f in "${ipa_output_dir}"/*.ipa; do
+    [ -f "${f}" ] || continue
+    built_ipa="${f}"
+    break
+done
+if [ -z "${built_ipa}" ]; then
+    echo "ship/build: ERROR: fastlane returned 0 but no .ipa is in ${ipa_output_dir}/" >&2
+    ship_worktree_remove_on_failure "${_ship_worktree_dir}"
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
 # Step 4: Clean up worktree on success
 # ---------------------------------------------------------------------------
 if [ "${keep_worktree}" = "false" ]; then
@@ -127,4 +143,4 @@ fi
 
 echo ""
 echo "ship/build: IPA written to ${ipa_output_dir}/"
-ls "${ipa_output_dir}"/*.ipa 2>/dev/null || echo "  (no .ipa found — check fastlane output)"
+echo "${built_ipa}"
