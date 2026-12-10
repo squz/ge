@@ -225,7 +225,7 @@
     "src/effects_stub.cpp": "9a90f96090b9bc728746c963d8e1602fce98084a302ec31898e0efc073ea2381",
     "src/effects_wire.cpp": "f24efc4ea11d80261fa374fd9d832a27357610e0ce7030b58fc4d24df20d70c6",
     "src/hint.cpp": "54a22580ebce8caecdc27ffdb344e4f11466b0c49cfa85dacdeb1e81a7067879",
-    "src/hint_hand.cpp": "91bcb3d0a0b4c4d4efe2af13a634cddbabad8a0b0578ad429a193f309ddb41f3",
+    "src/hint_hand.cpp": "b178c24459b357da34bdae64a5f80198dc62d5a35db0da8c7d775f0b27d59342",
     "src/hint_input.cpp": "0ace40d76ca64c064da900538f7a6835f0c2fba2adb79a59948ac6fc0f9e1021",
     "src/iap.cpp": "5a97457cc871582187a2a8d04e85616aff9d21137599302b267258778c581cde",
     "src/iap_internal.h": "87d94f03e82157d821df52eb260daded665304fa70755ac4aa42106542e5a28f",

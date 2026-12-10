@@ -16,6 +16,11 @@
 
 #include <ge/Tweak.h>
 #include <ge/ortho.h>
+#include <ge/sprite.h>
+#include <ge/svg.h>
+#include <ge/transform.h>
+
+#include "hint_hand_art.h"
 
 #include "sokol_gfx.h"
 #include "ge_hint.h"  // sokol-shdc generated; -I via Module.mk
@@ -34,6 +39,9 @@ namespace {
 // ── look knobs (fractions of hand size unless noted) ────────────────
 
 tweak::Tweak<float> tweakHandSizePt{"hint.hand_size_pt", 110.0f};
+// 🎯T230 Box height of the drawn pointing hand (candidate D) at full press,
+// before the device's UI scale. YourWorld's accepted proportion.
+tweak::Tweak<float> tweakArtHeightPt{"hint.art_height_pt", 100.0f};
 tweak::Tweak<float> tweakSmoothK{"hint.smooth_k", 0.026f};
 tweak::Tweak<float> tweakOutlineW{"hint.outline_w", 0.030f};
 tweak::Tweak<float> tweakHaloW{"hint.halo_w", 0.028f};
@@ -259,6 +267,38 @@ PointingLayout layoutPointingHand(la::float2 tip,
     return layout;
 }
 
+// 🎯T230 The single-pointer hand is a drawing (candidate D, hint_hand_art.h),
+// rasterised once and placed by art::pose. False when it cannot be drawn
+// (no SVG raster), so the caller falls back to the capsule hand.
+static bool drawArtHand(const Context& ctx, la::float2 tip, la::float2 restTip, float press,
+                 float opacity) {
+    struct Art {
+        Sprite      sprite;
+        SpriteBatch batch;
+        bool        tried = false;
+    };
+    static Art* art = new Art;  // lives for the process, like the SDF state
+    if (!art->tried) {
+        art->tried  = true;
+        art->sprite = rasterizeSvg(art::kSvg, art::kRasterW, art::kRasterH);
+        if (art->sprite.isNull())
+            SPDLOG_WARN("ge::hint: pointing-hand SVG did not rasterise; drawing the capsule hand");
+    }
+    if (art->sprite.isNull()) return false;
+
+    const art::Pose p =
+        art::pose(tip, restTip, press, tweakArtHeightPt.get() * ctx.deviceUiScale());
+    const la::float2 centre{p.rect.x + p.rect.w * 0.5f, p.rect.y + p.rect.h * 0.5f};
+    // Premultiplied art: fade every channel by the hint's opacity.
+    const uint32_t o = uint32_t(std::lround(std::clamp(opacity, 0.f, 1.f) * 255.f));
+    art->batch.clear();
+    art->batch.addSprite(frameRotated(centre, {p.rect.w, p.rect.h}, p.angle), art->sprite,
+                         (o << 24) | (o << 16) | (o << 8) | o);
+    const Rect full = ctx.fullRectInPts();
+    art->batch.submit(ortho::pixelOrtho(full.w, full.h));
+    return true;
+}
+
 void drawHand(const Context& ctx, const Player& player, const Rect& areaPts) {
     auto ps = player.pointers();
     if (ps.empty()) return;
@@ -293,6 +333,14 @@ void drawHand(const Context& ctx, const Player& player, const Rect& areaPts) {
             rs.restPts = tip;
             rs.primed  = true;
         }
+        // The drawn hand swings about where the gesture starts: the first key
+        // of the pointer's track, so a player seeked to any time (render
+        // fixtures, 🎯T124) poses exactly as it does in live play.
+        const auto& tracks = player.clip().tracks;
+        const la::float2 restTip = !tracks.empty() && !tracks[0].keys.empty()
+                                       ? toPts(tracks[0].keys[0].pos)
+                                       : rs.restPts;
+        if (drawArtHand(ctx, tip, restTip, ps[0].press, opacity)) return;
         PointingLayoutParams ap;
         ap.softReach = tweakArticSoft.get();
         ap.hardReach = tweakArticHard.get();
