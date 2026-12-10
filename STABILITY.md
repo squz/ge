@@ -2,7 +2,7 @@
 
 **Pre-1.0 stability tracking for the `ge` engine.**
 
-Snapshot as of: **v0.91.0** (multi-segment hint authoring 🎯T179 + articulating SDF hand 🎯T180).
+Snapshot as of: **v0.92.0** (foldables layout pass + rotated presentation 🎯T227/🎯T231, headless stream server 🎯T128.6, glass-side device effects / audio / motion / IAP / text input 🎯T218–🎯T219, protocol v12).
 
 ---
 
@@ -71,6 +71,7 @@ All public API lives under `include/ge/*.h`.
   - `Pass swapchainPass() const` — **Stable** (🎯T101; open at top of `onRender`)
   - `std::shared_ptr<sqlpipe::Database> db() const` — **Needs review** (concrete sqlpipe type)
   - `parallax()`, `fps()` / `frameTime()`, render-on-demand controls — **Needs review** / **Fluid**
+  - `orientation()`, `fold()` (`Fold` / `FoldState`), `displaySizeInPts()`, `layoutGeneration()`, `requestOrientation(...)`, `presentRotation()` (🎯T227 / 🎯T231). New in v0.92.0. **Fluid** (iOS 27.1 hinge path and the stream glass report no fold yet).
 - `ge::DeviceClass : uint8_t { Unknown=0, Phone=1, Tablet=2, Desktop=3 }`. **Stable**.
 - `ge::RunConfig` — designated-initialiser struct of render-loop callbacks.
   - `std::function<void(float dt)> onUpdate` — **Stable**
@@ -78,6 +79,7 @@ All public API lives under `include/ge/*.h`.
   - `std::function<void(const SDL_Event&)> onEvent` — **Stable**
   - `std::function<void()> onShutdown` — **Stable**
   - Optional: `onBackPressed`, `onMemoryWarning`, `onMetrics` — **Needs review**
+  - Optional: `onLayoutChange(const Context&, LayoutChange)` — the layout pass (🎯T227). New in v0.92.0. **Fluid**.
 - `ge::SessionHostConfig` — configuration passed to `ge::run`.
   - `int width`, `int height` — **Stable**
   - `bool headless` / `hidden` — **Stable** / **Needs review**
@@ -85,7 +87,19 @@ All public API lives under `include/ge/*.h`.
   - `std::string schemaDdl` — **Needs review**
   - `uint8_t sensors`, `uint8_t orientation` — **Needs review** (raw bytes)
   - `bool disableScreenSaver`, `parallaxFactor`, `metricsReportThreshold`, `crashDiagnostics` — **Needs review**
+  - `largeScreenOrientation` (`Lock` / `Free` / `Rotate`), `rotateMinAspect` (🎯T227 / 🎯T231), `motionHz` (🎯T219.1). New in v0.92.0. **Fluid**.
 - `ge::renderToPng` / `ge::renderBatch` — headless one-shot PNG (🎯T124). **Stable**.
+
+### Device effects, text input, presentation (new in v0.92.0)
+
+- `<ge/haptics.h>` — `ge::haptics::impact` / `notification` / `selection` (🎯T219.2). **Needs review**.
+- `<ge/system_ui.h>` — `ge::openURL`, `ge::share`, `ge::requestReview`, `ge::clipboard::setText` / `getText(cb)` (🎯T219.5). **Needs review**.
+- `<ge/text_input.h>` — streamed and direct text input (🎯T219.3). **Fluid**.
+- `<ge/presentation.h>` + force-included `<ge/present_sdl_redirect.h>` — physical-window access under rotated presentation (🎯T231). **Fluid**.
+- `<ge/server_sdl_redirect.h>` — force-included in server builds; renames SDL URL / clipboard calls to the glass-forwarding versions. **Fluid**.
+- `<ge/SensorEvent.h>` (`ge::sensorEventType`), `<ge/MotionStream.h>` (gyroscope / attitude over SP2Q, 🎯T219.1). **Fluid**.
+- `<ge/MemoryFootprint.h>` — `physicalFootprintBytes` / `physicalFootprintPeakBytes` / `publishMemoryFootprint`. **Stable**.
+- `<ge/PlayerCaps.h>`, `<ge/CmdStream.h>`, `<ge/CmdStreamSg.h>`, `<ge/SokolRecord.h>` — command-stream capture and player capabilities (🎯T128, 🎯T204). Engine-internal in practice. **Fluid**.
 
 ### Rendering
 
@@ -102,7 +116,7 @@ All public API lives under `include/ge/*.h`.
 
 ### Protocol types and constants (`wire::`)
 
-- `wire::kProtocolVersion = 7` (`uint16_t`). **Fluid**. Bumped on breaking change.
+- `wire::kProtocolVersion = 12` (`uint16_t`). **Fluid**. Bumped on breaking change.
 - `wire::kMaxMessageSize = 512 * 1024 * 1024`. **Stable**.
 - All 11 message magic constants (`kDeviceInfoMagic` … `kSessionConfigMagic`) — listed under **Wire + stream-relay API surface** below. **Fluid** collectively; new message types added with features.
 - `wire::DeviceInfo`, `wire::SafeAreaUpdate`, `wire::AspectLock`, `wire::SessionConfig`, `wire::MessageHeader` — POD struct layouts documented under **Wire + stream-relay API surface**. **Stable** for layout; **Fluid** for field set.
@@ -279,7 +293,7 @@ desktop-{dist,player}
 
 ### Wire protocol version
 
-- `wire::kProtocolVersion = 7` (stream relay is spyder; protocol version is owned by ge `Protocol.h`). **Stable** within 0.x; bumped on breaking structural change. v7 adds `DeviceInfo.capabilities`, `SessionConfig.transport`, and `kCommandStreamMagic` (`SP2S`).
+- `wire::kProtocolVersion = 12` (stream relay is spyder; protocol version is owned by ge `Protocol.h`). **Stable** within 0.x; bumped on breaking structural change. v7 added `DeviceInfo.capabilities`, `SessionConfig.transport`, and `kCommandStreamMagic` (`SP2S`); v8–v12 added player capabilities (SP2K), streamed audio (SP2O), motion samples (SP2Q), glass effects (SP2U), text input (SP2J / SP2j) and IAP (SP2P / SP2p). The authoritative list is the magic table in `AGENTS.md` and `include/ge/Protocol.h`; the table below predates v8.
 - Little-endian byte order (static-asserted).
 - Max frame: `kMaxMessageSize = 512 MB` (ge `kMaxMessageSize` is the wire limit).
 
