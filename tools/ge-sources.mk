@@ -168,6 +168,7 @@ GE_SRC_BROKERED := \
 	src/bridge/VideoEncoder_apple.mm \
 	src/bridge/H264Sps.cpp \
 	src/bridge/StreamPerf.cpp \
+	src/bridge/GlassPace.cpp \
 	src/bridge/VideoDecoder_apple.mm \
 	src/bridge/ServerIap.cpp \
 	src/iap_glass.cpp

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ServerSession.h"
+#include "GlassPace.h"
 #include "StreamPerf.h"
 #include "ServerTextInput.h"
 #include "ServerIap.h"
@@ -235,6 +236,13 @@ struct ServerSession::Impl {
     // Legacy Present path (not used for 60 fps goal).
     // 🎯T220 production stats + SP2Z/SP2z (StreamPerfHooks below).
     StreamPerf perf;
+    // 🎯T224 frame rate paced to the glass (SP2z v2 reports). paceMilliHz
+    // is what the render loop reads; 0 until the first report changes it.
+    GlassPace pace{GlassPace::configFromEnv()};
+    std::atomic<uint32_t> paceMilliHz{0};
+    void updatePace(bool changed) {
+        if (changed) paceMilliHz.store(pace.targetMilliHz());
+    }
     bool handlePerfMessage(uint32_t magic, const std::vector<char>& data, SeatId from);
     void perfFrameSent(size_t bytes);
 
@@ -540,6 +548,7 @@ void ServerSession::Impl::wireInputLoop(std::shared_ptr<WsConnection> w) {
         dispatchPlayerMessage(data, from);
     }
     perf.forget(from);  // 🎯T220
+    updatePace(pace.forget(from));  // 🎯T224
     if (!running.load()) return; // session teardown handles the rest
 
     // Per-wire death (🎯T156.3): cull this wire; if it held the primary
@@ -1472,6 +1481,7 @@ std::uint32_t ServerSession::latestFrameSeq() const {
 
 std::atomic<bool>* ServerSession::capturePixelsFlag() { return &i_->capturePixels; }
 std::atomic<bool>* ServerSession::viewerNativeSizeFlag() { return &i_->viewerNativeSize; }
+std::atomic<uint32_t>* ServerSession::paceMilliHzFlag() { return &i_->paceMilliHz; }
 
 void ServerSession::onFrameBegin(int contentW, int contentH) {
     if (!i_->hasPlayer.load()) return;
@@ -1624,6 +1634,7 @@ bool ServerSession::Impl::handlePerfMessage(uint32_t magic,
     const uint64_t recvUs = perfUnixUs();
     wire::PerfPing ping{};
     if (!perf.wants(from) || !parsePerfPing(payload, avail, ping)) return true;
+    updatePace(pace.report(from, perfNowUs(), ping));  // 🎯T224
     const wire::MessageHeader hdr{wire::kPerfReportMagic,
                                   static_cast<uint32_t>(sizeof(wire::PerfReport))};
     std::vector<uint8_t> msg(sizeof(hdr) + sizeof(wire::PerfReport));

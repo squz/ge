@@ -17,7 +17,7 @@ TEST_CASE("SP2Z / SP2z layout and feature bit") {
     static_assert(std::is_trivially_copyable_v<wire::PerfReport>);
     static_assert(std::is_trivially_copyable_v<wire::PerfPing>);
     CHECK(sizeof(wire::PerfReport) == 72);
-    CHECK(sizeof(wire::PerfPing) == 16);
+    CHECK(sizeof(wire::PerfPing) == 32);  // v2 (🎯T224); v1 is its first 16 bytes
     CHECK(wire::kPerfReportMagic == 0x5350325Au);
     CHECK(wire::kPerfPingMagic == 0x5350327Au);
     CHECK(wire::kStreamFeatPerfReport == (1u << 8));
