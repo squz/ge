@@ -37,7 +37,10 @@
          History: e0da016 was the failed "plist alone" experiment;
          5c2f2a5 added the swizzle that completes the picture.
          If you change this list, you change BOTH the launch orientation
-         and what the swizzle can lock to. -->
+         and what the swizzle can lock to.
+         🎯T120 An app with no lock (SessionHostConfig.orientation = 0)
+         follows this list as it is: list several and the app rotates
+         among them (free rotation on iPad with all four). -->
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationLandscapeLeft</string>
@@ -45,9 +48,14 @@
     </array>
     <key>UIApplicationSupportsIndirectInputEvents</key>
     <true/>
-    <!-- Apps that pass `SessionHostConfig.immersive = true` and want
-         it to take effect on iPad (no Split View / Slide Over) must
-         also add `UIRequiresFullScreen` to their own Info.plist —
-         iOS reads it at launch and there is no runtime override. -->
+    <!-- 🎯T162 No status bar from the first frame: this key covers the
+         launch screen; after launch ge hides the bar at run time
+         (SessionHostConfig.showStatusBar = false, the default), so an app
+         without this key behaves the same once ge::run starts. An app that
+         sets showStatusBar = true gets the bar back after launch. Leave
+         UIViewControllerBasedStatusBarAppearance unset: NO takes the bar
+         out of ge's hands. -->
+    <key>UIStatusBarHidden</key>
+    <true/>
 </dict>
 </plist>

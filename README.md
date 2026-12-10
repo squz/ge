@@ -138,6 +138,10 @@ On iPadOS 26+ you need **both**:
 1. Narrow `UISupportedInterfaceOrientations` in `Info.plist`.
 2. Set `SessionHostConfig.orientation` to a non-zero `wire::kOrientation*`.
 
+With `orientation = 0` the app follows the plist list as it is (free rotation on
+iPad when it lists several); do not set `SDL_HINT_ORIENTATIONS` yourself (🎯T120).
+The status bar is hidden by default; `SessionHostConfig.showStatusBar = true` keeps it (🎯T162).
+
 Details: `AGENTS.md` (iOS orientation lock).
 
 ## License
