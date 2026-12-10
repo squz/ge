@@ -20,7 +20,7 @@ MAKEFLAGS += -j$(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || ech
 # Specific targets the delegator should proxy. `check` is the big one:
 # runs the 24-cell e2e matrix via the sample's Module.mk integration.
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
-        ledger-check ledger-land ship-test render-test release-surface-oracle-test \
+        ledger-check ledger-land ship-test render-test release-surface-oracle-test matrix-check-test \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
         protocol-parity-test sokol-record-test parity-oracle-test headless-server-check \
         prebuild prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 \
@@ -64,7 +64,7 @@ cell.%:
 # render-test`. It never rewrites goldens; re-blessing stays the separate
 # `update-render-goldens` target.
 bullseye: ruby-test python-test dispatch-null-safety-test release-surface-test ndk-discovery-test \
-          protocol-parity-test sokol-record-test parity-oracle-test unit-test render-test release-surface-oracle-test
+          protocol-parity-test sokol-record-test parity-oracle-test unit-test render-test release-surface-oracle-test matrix-check-test
 	@git diff --quiet && git diff --cached --quiet \
 	  && echo "✓ no uncommitted changes to tracked files" \
 	  || { echo "✗ uncommitted changes to tracked files"; \
@@ -134,6 +134,14 @@ release-surface-test:
 # and the vendored headers, so it is not part of the bare-Python python-test.
 release-surface-oracle-test:
 	@python3 tools/test_release_surface.py
+
+# 🎯T212: the matrix / smoke / visual-regression / render-on-demand checks must
+# fail when the observation they name did not happen. Runs the real bash
+# functions and scripts against stand-in spyder/adb/xcrun/ffmpeg tools, with a
+# red case and a green control for each. macOS only: the scripts it exercises
+# are macOS-host scripts and the functions run under its bash 3.2.
+matrix-check-test:
+	@python3 tools/test_matrix_checks.py
 
 # 🎯T200: the intent ledger must not live only in a working copy.
 #

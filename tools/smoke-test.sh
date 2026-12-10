@@ -234,11 +234,10 @@ check_device() {
             fail "Device '$DEVICE' is known but not connected"
             ;;
         *)
-            # resolve may exit 1 for selector predicates; fall back to using
-            # DEVICE as-is and let subsequent spyder calls report the error
-            info "spyder resolve '$DEVICE' exited $rc — using selector as-is"
-            RESOLVED_DEVICE="$DEVICE"
-            pass "Device selector set: $DEVICE"
+            # 🎯T212: any other exit code means resolve did not answer. The old
+            # code used the selector as-is and passed "Device selector set",
+            # which observed nothing about the device.
+            fail "spyder resolve '$DEVICE' exited $rc (expected 0, 10, 11 or 12): $resolve_out"
             ;;
     esac
 }
@@ -271,10 +270,12 @@ check_app() {
             0)
                 local pid
                 pid=$(echo "$deploy_out" | jq -r '.pid // empty' 2>/dev/null || true)
+                # 🎯T212: deploy's contract is install→launch→VERIFY PID. Exit 0
+                # with no pid is a deploy that did not verify the app is running.
                 if [[ -n "$pid" ]]; then
                     pass "App deployed and launched (pid $pid)"
                 else
-                    pass "App deployed and launched"
+                    fail "spyder deploy exited 0 but reported no pid — launch not verified: $deploy_out"
                 fi
                 ;;
             10) fail "spyder daemon unreachable during deploy" ;;
@@ -315,7 +316,9 @@ check_app() {
         41) fail "Developer Mode disabled (spyder exit 41)"; return ;;
         42) fail "Device locked (spyder exit 42)"; return ;;
         *)
-            warn "Could not list apps (spyder exit $rc) — skipping install check"
+            # 🎯T212: the probe did not run; that is a failure, not a warning.
+            fail "Could not list apps (spyder list-apps exit $rc): $apps_out"
+            return
             ;;
     esac
 
@@ -329,13 +332,14 @@ check_app() {
             if [[ "$fg_app" == *"$BUNDLE_ID"* ]]; then
                 pass "App is in the foreground ($fg_app)"
             else
-                warn "Foreground app is '$fg_app', expected '$BUNDLE_ID'"
+                fail "Foreground app is '$fg_app', expected '$BUNDLE_ID'"
             fi
         else
-            info "Foreground app detection not available on this device — skipping running check"
+            # 🎯T212: no foreground observation was made.
+            fail "device-state reported no foreground app — cannot confirm '$BUNDLE_ID' is running"
         fi
     else
-        info "device-state unavailable (spyder exit $state_rc) — skipping running check"
+        fail "device-state unavailable (spyder exit $state_rc) — cannot confirm '$BUNDLE_ID' is running"
     fi
 }
 
@@ -388,15 +392,26 @@ check_player_logs() {
         return
     fi
 
-    # Use spyder log to retrieve recent device logs filtered to error level
+    # Use spyder log to retrieve recent device logs filtered to error level.
+    #
+    # 🎯T212: every path that did not read the device's logs FAILS. This
+    # check used to skip on exit 10/11/12, and on any other error fall back to
+    # scanning this Mac's ~/Library/Logs/DiagnosticReports — which never holds a
+    # physical device's crashes — and print "No recent crash reports".
     local log_out rc=0
     log_out=$(spyder log "$RESOLVED_DEVICE" --process "$BUNDLE_ID" --json 2>/dev/null) || rc=$?
     case $rc in
         0)
+            # The payload must be JSON (a list of entries). jq failing on it
+            # means we read nothing.
+            if ! echo "$log_out" | jq -e 'type == "array"' >/dev/null 2>&1; then
+                fail "spyder log payload is not a JSON list — device logs not read: ${log_out:0:120}"
+                return
+            fi
             local errors
             errors=$(echo "$log_out" | jq -r \
-                '[.[] | select(.level? and (.level | test("error|fatal|crash"; "i")))] | .[-5:] | .[].message' \
-                2>/dev/null || true)
+                '[.[] | select(.level? and (.level | test("error|fatal|crash"; "i")))] | .[-5:] | .[].message') \
+                || { fail "could not parse spyder log entries"; return; }
             if [[ -n "$errors" ]]; then
                 fail "Errors in device logs:"
                 while IFS= read -r line; do
@@ -406,25 +421,10 @@ check_player_logs() {
                 pass "No recent errors in device logs"
             fi
             ;;
-        10) info "spyder daemon unreachable — skipping log check" ;;
-        11) info "Device not found — skipping log check" ;;
-        12) info "Device not connected — skipping log check" ;;
-        *)
-            # Fall back to crash report scan (iOS crash reports sync locally)
-            local crash_dir="$HOME/Library/Logs/DiagnosticReports"
-            local app_name
-            app_name=$(echo "$BUNDLE_ID" | awk -F. '{print $NF}')
-            local recent_crashes
-            recent_crashes=$(find "$crash_dir" -name "${app_name}*" -mmin -5 2>/dev/null | head -3)
-            if [[ -n "$recent_crashes" ]]; then
-                fail "Recent crash report(s) found:"
-                while IFS= read -r f; do
-                    info "  $f"
-                done <<< "$recent_crashes"
-            else
-                pass "No recent crash reports"
-            fi
-            ;;
+        10) fail "spyder daemon unreachable — device logs not read" ;;
+        11) fail "Device not found — device logs not read" ;;
+        12) fail "Device not connected — device logs not read" ;;
+        *)  fail "spyder log failed (exit $rc) — device logs not read" ;;
     esac
 }
 

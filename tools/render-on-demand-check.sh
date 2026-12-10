@@ -11,6 +11,9 @@
 # ~0% CPU (Context::framesPresented() stops advancing), and a tilt / touch wakes
 # it again.
 #
+# 🎯T212: both arms fail closed — an arm that did not observe what it names
+# exits non-zero.
+#
 # Two backends:
 #   desktop  — launch bin/tiltbuggy locally; assert the render loop goes idle
 #              (no new render ticks over a window) and CPU drops to ~0%. This is
@@ -73,29 +76,97 @@ desktop_check() {
     before=$(grep -c 'tick:' "$log" || true)
     sleep "$WINDOW_S"
     after=$(grep -c 'tick:' "$log" || true)
-    cpu=$(ps -o %cpu= -p "$pid" 2>/dev/null | tr -d ' ' || echo "?")
+    cpu=$(ps -o %cpu= -p "$pid" 2>/dev/null | tr -d ' ') || cpu=""
 
-    echo "desktop: render ticks ${before}→${after} over ${WINDOW_S}s idle window; cpu=${cpu}%"
+    echo "desktop: render ticks ${before}→${after} over ${WINDOW_S}s idle window; cpu=${cpu:-?}%"
+    # 🎯T212: "no tick: line" means the idle observation is vacuous — 0 == 0
+    # holds for an app that never rendered, or whose tick log was renamed.
+    if [[ "$after" -eq 0 ]]; then
+        echo "FAIL: no 'tick:' line in the log — nothing was observed, so 'flat' proves nothing"; exit 1
+    fi
     if [[ "$before" != "$after" ]]; then
         echo "FAIL: render loop kept presenting while static (not idle)"; exit 1
     fi
-    # CPU is advisory (system-load dependent); flag only an egregiously busy loop.
-    if awk "BEGIN{exit !(${cpu:-0} > 15)}" 2>/dev/null; then
-        echo "WARN: idle CPU ${cpu}% is higher than expected for an idle loop"
+    # 🎯T212: the 15% line is a failure, not a warning, and an unreadable CPU
+    # reading is a failure too (it used to default to 0).
+    if [[ -z "$cpu" ]]; then
+        echo "FAIL: could not read the app's CPU usage (ps)"; exit 1
+    fi
+    if awk "BEGIN{exit !(${cpu} > 15)}" 2>/dev/null; then
+        echo "FAIL: idle CPU ${cpu}% exceeds 15% — the loop is not idle"; exit 1
     fi
     echo "PASS: static screen idled (presents flat, ~0% CPU)"
 }
 
 # ── device: frames_presented flat then resumes, via spyder ─────────
+#
+# 🎯T212. The app must already be running on the device with
+# GE_RENDER_ON_DEMAND=1 and its app-channel connected to spyder (launch it with
+# `app_spawn(device, bundle_id, env={GE_RENDER_ON_DEMAND: "1"})`). Then:
+#   1. sample frames_presented, wait --settle, sample again, wait --window,
+#      sample a third time: the last two samples must be EQUAL (idle);
+#   2. tap the screen (OS-level, `spyder input-tap`), wait, sample again:
+#      the counter must have ADVANCED past the idle value.
+# Every `spyder app-perf-get` that fails, or reports no frames_presented,
+# fails the check. This arm used to print instructions and `exit 0`.
+DEVICE_TAP_X="${DEVICE_TAP_X:-200}"
+DEVICE_TAP_Y="${DEVICE_TAP_Y:-400}"
+WAKE_S="${WAKE_S:-2}"
+
+# Prints the latest frames_presented value from `spyder app-perf-get --json`,
+# or returns non-zero when the call fails or no such counter is reported.
+sample_frames_presented() {
+    local raw
+    raw=$(spyder app-perf-get --json 2>/dev/null) || return 1
+    python3 -c "
+import json, sys
+latest = None
+def walk(o):
+    global latest
+    if isinstance(o, dict):
+        if 'frames_presented' in o and isinstance(o['frames_presented'], (int, float)):
+            latest = o['frames_presented']
+        if o.get('name') == 'frames_presented' and isinstance(o.get('value'), (int, float)):
+            latest = o['value']
+        for v in o.values():
+            walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            walk(v)
+walk(json.loads(sys.stdin.read()))
+if latest is None:
+    sys.exit(1)
+print(int(latest))
+" <<< "$raw" 2>/dev/null
+}
+
 device_check() {
     command -v spyder >/dev/null || { echo "FAIL: spyder not on PATH (needed for --device)"; exit 1; }
-    echo "device check via spyder is the iOS/Android matrix arm — see header."
-    echo "  spyder deploy_app  <device> --env GE_RENDER_ON_DEMAND=1   # SPYDER_APP_CHANNEL auto-injected"
-    echo "  spyder app_perf_get <device> frames_presented            # sample, wait ${WINDOW_S}s, sample → assert equal"
-    echo "  spyder app_input    <device> tilt|tap                    # then assert frames_presented advanced"
-    echo "  spyder app_quit     <device>"
-    echo "SKIP: device arm not executed by this script run (no automated device session here)."
-    exit 0
+
+    local first idle_a idle_b woke
+    first=$(sample_frames_presented) \
+        || { echo "FAIL: could not sample frames_presented (spyder app-perf-get failed or reported no counter)"; exit 1; }
+    sleep "$SETTLE_S"
+    idle_a=$(sample_frames_presented) \
+        || { echo "FAIL: could not sample frames_presented after settle"; exit 1; }
+    sleep "$WINDOW_S"
+    idle_b=$(sample_frames_presented) \
+        || { echo "FAIL: could not sample frames_presented after idle window"; exit 1; }
+    echo "device: frames_presented ${first} → ${idle_a} → ${idle_b} (idle window ${WINDOW_S}s)"
+    if [[ "$idle_a" != "$idle_b" ]]; then
+        echo "FAIL: frames_presented advanced while the screen was static (${idle_a}→${idle_b})"; exit 1
+    fi
+
+    spyder input-tap "$DEVICE" --x "$DEVICE_TAP_X" --y "$DEVICE_TAP_Y" >/dev/null 2>&1 \
+        || { echo "FAIL: input-tap failed — cannot test that input resumes rendering"; exit 1; }
+    sleep "$WAKE_S"
+    woke=$(sample_frames_presented) \
+        || { echo "FAIL: could not sample frames_presented after input"; exit 1; }
+    echo "device: frames_presented after input ${woke} (idle was ${idle_b})"
+    if [[ "$woke" -le "$idle_b" ]]; then
+        echo "FAIL: frames_presented did not advance after input (${idle_b}→${woke})"; exit 1
+    fi
+    echo "PASS: device idled (frames_presented flat) and resumed on input"
 }
 
 if [[ -n "$DEVICE" ]]; then device_check; else desktop_check; fi

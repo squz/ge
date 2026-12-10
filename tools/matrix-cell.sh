@@ -454,7 +454,7 @@ warn_check() {
     printf "  ~ %-22s WARN%s\n" "$name" "${msg:+  — $msg}"
 }
 
-# ── Post-run device power state check (🎯T33.4) ─────────────────────
+# ── Post-run device power state check (🎯T33.4, 🎯T212) ─────────────
 # check_device_awake <spyder-device-id>
 #
 # Calls `spyder device_power_state <id>` (35s timeout — spyder's recommended
@@ -462,38 +462,45 @@ warn_check() {
 #
 #   awake       → return 0 (pass — device was on during the soak)
 #   unknown     → warn and return 0 (tunneld unavailable, dev mode off, etc.;
-#                 treat as no-signal; don't flip a passing cell to fail)
-#   display_off → print diagnostic and exit 50
-#   asleep      → print diagnostic and exit 50
+#                 spyder answered that it cannot tell — no signal, not a failure)
+#   display_off → print diagnostic and return 50 (DEVICE_ASLEEP_EXIT)
+#   asleep      → print diagnostic and return 50
+#
+# 🎯T212: anything else means the probe did not observe the device, and that
+# FAILS the cell (return 1, subcheck "device-power-probe"): spyder missing,
+# `device_power_state` exiting non-zero, an unparseable reply, or a state
+# string that is none of the four above. Only `unknown` — spyder's own
+# statement that it has no signal — stays a non-failure.
 #
 # Exit 50 is outside spyder's reserved 10–42 range. It means "cell logic passed
 # but the device fell asleep, so the soak result is unreliable."
 #
-# If spyder is not installed or the call itself times out, warn and return 0
-# (absence of evidence is not evidence of absence).
-#
-# Only call this after a soak sub-check has passed; skip when the cell already
-# failed (caller should guard with: if [[ ${#SUBCHECKS_FAILED[@]} -eq 0 ]]).
+# Call it through post_run_device_power_probe, which skips the probe when the
+# cell has already failed and turns return 50 into the cell's exit 50.
 DEVICE_ASLEEP_EXIT=50
 
 check_device_awake() {
     local device_id="$1"
     local subcheck="device-power-state"
+    local probe_subcheck="device-power-probe"
 
     if ! command -v spyder >/dev/null 2>&1; then
-        warn_check "$subcheck" "spyder not installed — skipping power-state probe"
-        return 0
+        fail_check "$probe_subcheck" "spyder not installed — cannot probe device power state"
+        return 1
     fi
 
     local raw
     if ! raw=$(spyder device_power_state "$device_id" --timeout 35 2>/dev/null); then
-        warn_check "$subcheck" "spyder device_power_state call failed — skipping"
-        return 0
+        fail_check "$probe_subcheck" "spyder device_power_state exited non-zero"
+        return 1
     fi
 
     local state
-    state=$(python3 -c "import sys,json; print(json.loads(sys.stdin.read()).get('state','unknown'))" \
-        <<< "$raw" 2>/dev/null || echo "unknown")
+    if ! state=$(python3 -c "import sys,json; print(json.loads(sys.stdin.read())['state'])" \
+            <<< "$raw" 2>/dev/null); then
+        fail_check "$probe_subcheck" "device_power_state reply has no parseable state: ${raw:0:120}"
+        return 1
+    fi
 
     case "$state" in
         awake)
@@ -511,10 +518,24 @@ check_device_awake() {
             return "$DEVICE_ASLEEP_EXIT"
             ;;
         *)
-            warn_check "$subcheck" "unrecognized state='$state' — treating as no signal"
-            return 0
+            fail_check "$probe_subcheck" "unrecognized state='$state'"
+            return 1
             ;;
     esac
+}
+
+# post_run_device_power_probe <spyder-device-id>
+# The call every physical-device cell makes last. Skips when the cell already
+# failed; exits the cell with 50 when the device fell asleep; any other probe
+# failure is already recorded as a failed sub-check by check_device_awake.
+post_run_device_power_probe() {
+    [[ ${#SUBCHECKS_FAILED[@]} -eq 0 ]] || return 0
+    local rc=0
+    check_device_awake "$1" || rc=$?
+    if [[ $rc -eq $DEVICE_ASLEEP_EXIT ]]; then
+        exit "$DEVICE_ASLEEP_EXIT"
+    fi
+    return 0
 }
 
 # Run a command, respecting VERBOSE. Returns exit code.
@@ -600,6 +621,19 @@ wait_for_server_sessions() {
     return 1
 }
 
+# 🎯T212: waits until fewer than $1 sessions are attached to a server.
+wait_for_server_sessions_below() {
+    local limit="$1"
+    local deadline=$(($(date +%s) + COLD_LAUNCH_TIMEOUT))
+    while [[ $(date +%s) -lt $deadline ]]; do
+        local sess
+        sess=$(server_attached_sessions)
+        if [[ "$sess" -lt "$limit" ]]; then return 0; fi
+        sleep 0.5
+    done
+    return 1
+}
+
 # ── Process helpers ──────────────────────────────────────────────────
 
 kill_bg() {
@@ -663,9 +697,11 @@ check_or_capture_ref() {
         return 0
     fi
     if [[ ! -f "$ref" ]]; then
-        # No ref is a non-fatal informational result, not a test failure.
-        pass_check "$subcheck" "no ref (run --capture-refs to establish baseline)"
-        return 0
+        # 🎯T212: a missing reference means nothing was compared. That fails
+        # the cell; the owner establishes the baseline on purpose with
+        # --capture-refs.
+        fail_check "$subcheck" "no ref $ref_name (run --capture-refs to establish baseline)"
+        return 1
     fi
     local rms
     if rms=$(imgdiff_compare "$ref" "$shot"); then
@@ -914,10 +950,25 @@ print(matches[0]['processIdentifier'] if matches else '')
     return "$running"
 }
 
+# 🎯T212: crash reports for a PHYSICAL device live on the device, not in this
+# Mac's ~/Library/Logs/DiagnosticReports (which only ever sees the simulator's
+# and the Mac's own processes). Ask spyder — `spyder crashes` reads them from
+# the device — and print the count of reports in the last 24 h. Returns
+# non-zero with no output when spyder is missing, the call fails, or the reply
+# is not a JSON list: a crash check whose source is unavailable observed
+# nothing, so callers fail the sub-check.
 ios_device_crash_count() {
-    local bundle_id="$1"
-    ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null \
-        | grep -c "$bundle_id" || true
+    local udid="$1"; local bundle_id="$2"
+    command -v spyder >/dev/null 2>&1 || return 1
+    local raw
+    raw=$(spyder crashes "$udid" --since -24h --bundle-id "$bundle_id" --json 2>/dev/null) || return 1
+    python3 -c "
+import json, sys
+d = json.loads(sys.stdin.read())
+if not isinstance(d, list):
+    sys.exit(1)
+print(len(d))
+" <<< "$raw" 2>/dev/null
 }
 
 # Resolve the macOS host LAN IP for passing to physical devices.
@@ -1062,8 +1113,9 @@ android_get_activity() {
 
 android_crash_count() {
     local serial="$1"; local since_epoch="$2"; local pkg="$3"
-    adb -s "$serial" logcat -b crash -d 2>/dev/null \
-        | grep -c "Process: $pkg" || true
+    local log
+    log=$(adb -s "$serial" logcat -b crash -d 2>/dev/null) || return 1
+    printf '%s\n' "$log" | grep -c "Process: $pkg" || true
 }
 
 android_is_running() {
@@ -1078,7 +1130,118 @@ android_is_running() {
     return 1
 }
 
+# 🎯T212: terminate <bundle_id> on a physical device and OBSERVE it gone.
+# Returns non-zero when devicectl cannot list processes, finds no process for
+# the bundle (nothing to terminate), the terminate call fails, or the process
+# is still there afterwards. Callers fail the sub-check — a terminate that did
+# not happen must not read as a clean exit.
+ios_device_terminate_app() {
+    local udid="$1"; local bundle_id="$2"
+    local tmpfile pid
+    tmpfile=$(mktemp)
+    if ! xcrun devicectl device info processes -d "$udid" -j "$tmpfile" --quiet 2>/dev/null; then
+        rm -f "$tmpfile"
+        return 1
+    fi
+    pid=$(python3 -c "
+import sys, json
+d = json.load(open('$tmpfile'))
+procs = d.get('result', {}).get('runningProcesses', [])
+app_name = '$bundle_id'.split('.')[-1].lower()
+matches = [p for p in procs if '$bundle_id' in str(p.get('executable', ''))
+           or ('/' + app_name + '.app/') in str(p.get('executable', '')).lower()
+           or str(p.get('executable', '')).lower().endswith('/' + app_name)]
+print(matches[0]['processIdentifier'] if matches else '')
+" 2>/dev/null || true)
+    rm -f "$tmpfile"
+    [[ -n "$pid" ]] || return 1
+    xcrun devicectl device process terminate -d "$udid" --pid "$pid" --quiet 2>/dev/null || return 1
+    sleep 1
+    ! ios_device_is_running "$udid" "$bundle_id"
+}
+
+# 🎯T212: screen orientation of a booted simulator, read back from its own
+# framebuffer: "landscape" when the screenshot is wider than tall, else
+# "portrait". Non-zero when the screenshot cannot be taken or measured.
+ios_sim_orientation() {
+    local udid="$1"
+    local shot w h
+    shot="$(mktemp "${TMPDIR:-/tmp}/ge-orient.XXXXXX").png"
+    xcrun simctl io "$udid" screenshot "$shot" >/dev/null 2>&1 || { rm -f "$shot"; return 1; }
+    w=$(sips -g pixelWidth "$shot" 2>/dev/null | awk '/pixelWidth/{print $2}')
+    h=$(sips -g pixelHeight "$shot" 2>/dev/null | awk '/pixelHeight/{print $2}')
+    rm -f "$shot"
+    [[ -n "$w" && -n "$h" ]] || return 1
+    if [[ "$w" -gt "$h" ]]; then echo landscape; else echo portrait; fi
+}
+
+# 🎯T212: the display rotation (0-3) an Android device reports, from
+# `dumpsys input`'s SurfaceOrientation. Non-zero when it cannot be read.
+android_display_rotation() {
+    local serial="$1" out rot
+    out=$(adb -s "$serial" shell dumpsys input 2>/dev/null) || return 1
+    rot=$(printf '%s\n' "$out" | sed -n 's/.*SurfaceOrientation: *\([0-3]\).*/\1/p' | head -n 1)
+    [[ -n "$rot" ]] || return 1
+    echo "$rot"
+}
+
+# android_set_rotation <serial> <0-3>: set user_rotation and wait (up to 5 s)
+# until the display reports it. Non-zero when the set command fails or the
+# read-back never matches.
+android_set_rotation() {
+    local serial="$1" want="$2" tries=0 got
+    adb -s "$serial" shell settings put system user_rotation "$want" >/dev/null 2>&1 || return 1
+    while [[ $tries -lt 10 ]]; do
+        got=$(android_display_rotation "$serial") || got=""
+        [[ "$got" == "$want" ]] && return 0
+        sleep 0.5
+        tries=$((tries + 1))
+    done
+    return 1
+}
+
 # ── Startup-flash check (mobile only) ────────────────────────────────
+
+# 🎯T212: the magenta sampler. Prints the percentage (one decimal) of a frame's
+# pixels that are magenta, or exits non-zero with no output when it could not
+# measure (convert failed, printed nothing, or printed a non-number). The old
+# inline sampler caught every exception and printed 0.0, so a broken sampler
+# looked like a clean frame and the sub-check passed having looked at nothing.
+magenta_percent() {
+    python3 - "$1" <<'PY'
+import subprocess, sys
+try:
+    r = subprocess.run(
+        ['convert', sys.argv[1],
+         '-fx', 'r>0.78 && g<0.31 && b>0.78 ? 1 : 0',
+         '-format', '%[fx:mean]', 'info:'],
+        capture_output=True, text=True, timeout=10)
+    if r.returncode != 0 or not r.stdout.strip():
+        sys.exit(1)
+    print(f'{float(r.stdout.strip())*100:.1f}')
+except Exception:
+    sys.exit(1)
+PY
+}
+
+# scan_magenta_frames <dir>: scan <dir>/frame_*.png.
+#   0  every frame measured, none magenta
+#   1  a magenta flash was seen (prints "<frame> (<pct>%)")
+#   2  the sampler failed on a frame (prints which) — nothing was observed
+scan_magenta_frames() {
+    local dir="$1" f pct
+    for f in "$dir"/frame_*.png; do
+        if ! pct=$(magenta_percent "$f"); then
+            echo "magenta sampler failed on $(basename "$f")"
+            return 2
+        fi
+        if [[ "${pct%.*}" -gt 5 ]]; then
+            echo "$(basename "$f") ($pct%)"
+            return 1
+        fi
+    done
+    return 0
+}
 
 check_startup_flash_ios() {
     local subcheck="startup-flash"
@@ -1102,57 +1265,42 @@ check_startup_flash_ios() {
     xcrun simctl io "$udid" recordVideo --codec=h264 --force "$video" &
     local rec_pid=$!
     sleep 0.5
-    xcrun simctl launch "$udid" "$bundle_id" >/dev/null 2>&1 || true
+    # 🎯T212: a failed launch records the previous screen, not the app's
+    # startup. That is not an observation of the launch.
+    local launch_rc=0
+    xcrun simctl launch "$udid" "$bundle_id" >/dev/null 2>&1 || launch_rc=$?
     sleep 3
     kill -INT "$rec_pid" 2>/dev/null || true
     wait "$rec_pid" 2>/dev/null || true
+
+    if [[ $launch_rc -ne 0 ]]; then
+        fail_check "$subcheck" "simctl launch failed (exit $launch_rc); recording is not of the app's startup"
+        return 1
+    fi
 
     if [[ ! -s "$video" ]]; then
         fail_check "$subcheck" "video capture empty"
         return 1
     fi
 
+    local ffmpeg_rc=0
     ffmpeg -y -i "$video" -vf fps=10 "$out_dir/frame_%04d.png" \
-        >/dev/null 2>&1 || true
+        >/dev/null 2>&1 || ffmpeg_rc=$?
 
     local frame_count
     frame_count=$(ls "$out_dir"/frame_*.png 2>/dev/null | wc -l | tr -d ' ')
     if [[ "$frame_count" -eq 0 ]]; then
-        fail_check "$subcheck" "no frames extracted from video"
+        fail_check "$subcheck" "no frames extracted from video (ffmpeg exit $ffmpeg_rc)"
         return 1
     fi
 
-    local magenta_frame=""
-    for f in "$out_dir"/frame_*.png; do
-        local pct
-        pct=$(python3 - "$f" <<'PY'
-import sys
-try:
-    import subprocess, re
-    result = subprocess.run(
-        ['convert', sys.argv[1],
-         '-fx', 'r>0.78 && g<0.31 && b>0.78 ? 1 : 0',
-         '-format', '%[fx:mean]', 'info:'],
-        capture_output=True, text=True, timeout=10
-    )
-    val = float(result.stdout.strip()) if result.stdout.strip() else 0.0
-    print(f'{val*100:.1f}')
-except Exception as e:
-    print('0.0')
-PY
-) 2>/dev/null || pct="0.0"
-        local pct_int
-        pct_int=$(python3 -c "print(int(float('$pct')))" 2>/dev/null || echo 0)
-        if [[ "$pct_int" -gt 5 ]]; then
-            magenta_frame="$(basename "$f") ($pct%)"
-            break
-        fi
-    done
-
-    if [[ -n "$magenta_frame" ]]; then
-        fail_check "$subcheck" "magenta flash detected in $magenta_frame"
-        return 1
-    fi
+    local scan scan_rc=0
+    scan=$(scan_magenta_frames "$out_dir") || scan_rc=$?
+    case $scan_rc in
+        0) ;;
+        1) fail_check "$subcheck" "magenta flash detected in $scan"; return 1 ;;
+        *) fail_check "$subcheck" "$scan"; return 1 ;;
+    esac
     pass_check "$subcheck" "no magenta flash in $frame_count frames"
 }
 
@@ -1183,8 +1331,10 @@ check_startup_flash_android() {
     adb -s "$serial" shell screenrecord --time-limit 3 --bit-rate 2000000 "$video_device" &
     local rec_pid=$!
     sleep 0.5
+    # 🎯T212: a failed `am start` leaves the previous screen on the recording.
+    local start_rc=0
     # shellcheck disable=SC2086
-    adb -s "$serial" shell am start -n "$activity" $extra_am_args >/dev/null 2>&1 || true
+    adb -s "$serial" shell am start -n "$activity" $extra_am_args >/dev/null 2>&1 || start_rc=$?
 
     local waited=0
     while kill -0 "$rec_pid" 2>/dev/null && [[ $waited -lt 8 ]]; do
@@ -1193,55 +1343,39 @@ check_startup_flash_android() {
     done
     kill "$rec_pid" 2>/dev/null || true
     wait "$rec_pid" 2>/dev/null || true
-    adb -s "$serial" pull "$video_device" "$video_local" >/dev/null 2>&1 || true
+    local pull_rc=0
+    adb -s "$serial" pull "$video_device" "$video_local" >/dev/null 2>&1 || pull_rc=$?
     adb -s "$serial" shell rm -f "$video_device" >/dev/null 2>&1 || true
 
-    if [[ ! -s "$video_local" ]]; then
-        warn_check "$subcheck" "video capture empty — screenrecord may have failed; skipping flash check"
-        return 0
+    if [[ $start_rc -ne 0 ]]; then
+        fail_check "$subcheck" "am start failed (exit $start_rc); recording is not of the app's startup"
+        return 1
     fi
 
+    # 🎯T212: an empty recording, or one with no frames, observed nothing.
+    if [[ ! -s "$video_local" ]]; then
+        fail_check "$subcheck" "video capture empty (adb pull exit $pull_rc) — screenrecord may have failed"
+        return 1
+    fi
+
+    local ffmpeg_rc=0
     ffmpeg -y -i "$video_local" -vf fps=10 "$out_dir/frame_%04d.png" \
-        >/dev/null 2>&1 || true
+        >/dev/null 2>&1 || ffmpeg_rc=$?
 
     local frame_count
     frame_count=$(ls "$out_dir"/frame_*.png 2>/dev/null | wc -l | tr -d ' ')
     if [[ "$frame_count" -eq 0 ]]; then
-        warn_check "$subcheck" "no frames extracted from video (duration=0?); skipping flash check"
-        return 0
-    fi
-
-    local magenta_frame=""
-    for f in "$out_dir"/frame_*.png; do
-        local pct
-        pct=$(python3 - "$f" <<'PY'
-import sys
-try:
-    import subprocess
-    result = subprocess.run(
-        ['convert', sys.argv[1],
-         '-fx', 'r>0.78 && g<0.31 && b>0.78 ? 1 : 0',
-         '-format', '%[fx:mean]', 'info:'],
-        capture_output=True, text=True, timeout=10
-    )
-    val = float(result.stdout.strip()) if result.stdout.strip() else 0.0
-    print(f'{val*100:.1f}')
-except Exception:
-    print('0.0')
-PY
-) 2>/dev/null || pct="0.0"
-        local pct_int
-        pct_int=$(python3 -c "print(int(float('$pct')))" 2>/dev/null || echo 0)
-        if [[ "$pct_int" -gt 5 ]]; then
-            magenta_frame="$(basename "$f") ($pct%)"
-            break
-        fi
-    done
-
-    if [[ -n "$magenta_frame" ]]; then
-        fail_check "$subcheck" "magenta flash detected in $magenta_frame"
+        fail_check "$subcheck" "no frames extracted from video (ffmpeg exit $ffmpeg_rc)"
         return 1
     fi
+
+    local scan scan_rc=0
+    scan=$(scan_magenta_frames "$out_dir") || scan_rc=$?
+    case $scan_rc in
+        0) ;;
+        1) fail_check "$subcheck" "magenta flash detected in $scan"; return 1 ;;
+        *) fail_check "$subcheck" "$scan"; return 1 ;;
+    esac
     pass_check "$subcheck" "no magenta flash in $frame_count frames"
 }
 
@@ -1460,10 +1594,16 @@ print(matches[0]['processIdentifier'] if matches else '')
     fi
 
     local shot="$ARTIFACTS/cold-launch.png"
-    python3 -m pymobiledevice3 screenshot "$shot" 2>/dev/null || true
+    # 🎯T212: spyder first, pymobiledevice3 as the fallback. With neither
+    # producing a screenshot the launch was never looked at: that fails
+    # (it used to pass "app running (screenshot unavailable)").
+    spyder screenshot "$IOS_DEVICE_UDID" --output "$shot" >/dev/null 2>&1 || true
     if [[ ! -s "$shot" ]]; then
-        pass_check "$subcheck" "app running (screenshot unavailable — device may be locked)"
-        return 0
+        python3 -m pymobiledevice3 screenshot "$shot" 2>/dev/null || true
+    fi
+    if [[ ! -s "$shot" ]]; then
+        fail_check "$subcheck" "screenshot unavailable — device may be locked; launch not observed"
+        return 1
     fi
     check_or_capture_ref "$subcheck" "$shot" "$CELL-cold-launch.png" || return 1
 }
@@ -1525,8 +1665,9 @@ check_accelsynth_ios_sim() {
 
     # Launch with GE_ACCELSYNTH_AUTODRIVE=1. The SIMCTL_CHILD_ prefix injects
     # the variable into the sim process environment.
+    local launch_rc=0
     SIMCTL_CHILD_GE_ACCELSYNTH_AUTODRIVE=1 \
-        xcrun simctl launch "$udid" "$bundle_id" >/dev/null 2>&1 || true
+        xcrun simctl launch "$udid" "$bundle_id" >/dev/null 2>&1 || launch_rc=$?
 
     # Wait up to 5 s for the autodrive window plus a margin.
     local waited=0
@@ -1540,6 +1681,11 @@ check_accelsynth_ios_sim() {
 
     kill "$log_pid" 2>/dev/null || true
     wait "$log_pid" 2>/dev/null || true
+
+    if [[ $launch_rc -ne 0 ]]; then
+        fail_check "$subcheck" "simctl launch failed (exit $launch_rc); autodrive never started"
+        return 1
+    fi
 
     # Sub-check 1: synth was enabled (no real sensor found).
     if ! grep -q "accelerometer synthesis enabled" "$log_file" 2>/dev/null; then
@@ -1558,9 +1704,11 @@ check_accelsynth_ios_sim() {
     sample_line=$(grep "AccelSynth: emit g=" "$log_file" 2>/dev/null | head -1)
     local gx
     gx=$(echo "$sample_line" | sed -n 's/.*g=(\([^,]*\),.*/\1/p')
+    # 🎯T212: an emit line that yields no gx observed nothing about the
+    # autodrive; that fails (it used to warn and pass).
     if [[ -z "$gx" ]]; then
-        warn_check "$subcheck" "could not parse gx from emit line: $sample_line"
-        return 0
+        fail_check "$subcheck" "could not parse gx from emit line: $sample_line"
+        return 1
     fi
     # Any non-zero float passes. Zero appears as "0" or "0.0..." variants.
     if [[ "$gx" =~ ^-?0(\.0+)?$ ]]; then
@@ -1602,7 +1750,8 @@ check_soak_ios_device() {
     local subcheck="soak"
     local udid="$1"; local bundle_id="$2"
     local crash_before
-    crash_before=$(ios_device_crash_count "$bundle_id")
+    crash_before=$(ios_device_crash_count "$udid" "$bundle_id") \
+        || { fail_check "$subcheck" "device crash source unavailable (spyder crashes failed)"; return 1; }
     echo "  … soak ${SOAK_TIME}s …"
     sleep "$SOAK_TIME"
     if ! ios_device_is_running "$udid" "$bundle_id"; then
@@ -1610,12 +1759,13 @@ check_soak_ios_device() {
         return 1
     fi
     local crash_after
-    crash_after=$(ios_device_crash_count "$bundle_id")
+    crash_after=$(ios_device_crash_count "$udid" "$bundle_id") \
+        || { fail_check "$subcheck" "device crash source unavailable (spyder crashes failed)"; return 1; }
     if [[ "$crash_after" -gt "$crash_before" ]]; then
         fail_check "$subcheck" "$((crash_after - crash_before)) new crash report(s) during soak"
         return 1
     fi
-    pass_check "$subcheck" "${SOAK_TIME}s — app alive, no new crashes"
+    pass_check "$subcheck" "${SOAK_TIME}s — app alive, no new device crash reports"
 }
 
 check_soak_android() {
@@ -1628,8 +1778,8 @@ check_soak_android() {
         return 1
     fi
     local crashes
-    crashes=$(adb -s "$serial" logcat -b crash -d 2>/dev/null \
-        | grep -c "Process: $pkg" || true)
+    crashes=$(android_crash_count "$serial" 0 "$pkg") \
+        || { fail_check "$subcheck" "device crash source unavailable (adb logcat -b crash failed)"; return 1; }
     if [[ "$crashes" -gt 0 ]]; then
         fail_check "$subcheck" "$crashes crash log line(s) for $pkg"
         return 1
@@ -1646,63 +1796,113 @@ check_rotation_ios_sim() {
     osascript -e 'tell application "Simulator" to activate' >/dev/null 2>&1 || true
     sleep 0.5
 
+    # 🎯T212: the check names an observation — the orientation changed and
+    # changed back — so each rotate must succeed AND the simulator's own
+    # framebuffer must report the new shape. Before, osascript failures were
+    # swallowed and survival alone was reported as a round trip.
+    local initial rotated restored
+    initial=$(ios_sim_orientation "$udid") \
+        || { fail_check "$subcheck" "cannot read simulator orientation (screenshot failed)"; return 1; }
+
     osascript -e 'tell application "System Events" to keystroke (ASCII character 29) using command down' \
-        >/dev/null 2>&1 || true
+        >/dev/null 2>&1 \
+        || { fail_check "$subcheck" "rotate-right command failed (osascript)"; return 1; }
     sleep 1
     if ! ios_sim_is_running "$udid" "$bundle_id"; then
         fail_check "$subcheck" "app crashed after rotate-right"
         return 1
     fi
+    rotated=$(ios_sim_orientation "$udid") \
+        || { fail_check "$subcheck" "cannot read simulator orientation after rotate-right"; return 1; }
+    if [[ "$rotated" == "$initial" ]]; then
+        fail_check "$subcheck" "orientation unchanged after rotate-right (still $initial)"
+        return 1
+    fi
 
     osascript -e 'tell application "System Events" to keystroke (ASCII character 28) using command down' \
-        >/dev/null 2>&1 || true
+        >/dev/null 2>&1 \
+        || { fail_check "$subcheck" "rotate-left command failed (osascript)"; return 1; }
     sleep 1
     if ! ios_sim_is_running "$udid" "$bundle_id"; then
         fail_check "$subcheck" "app crashed after rotate-left"
         return 1
     fi
+    restored=$(ios_sim_orientation "$udid") \
+        || { fail_check "$subcheck" "cannot read simulator orientation after rotate-left"; return 1; }
+    if [[ "$restored" != "$initial" ]]; then
+        fail_check "$subcheck" "orientation not restored after rotate-left (initial=$initial now=$restored)"
+        return 1
+    fi
 
-    pass_check "$subcheck" "app survived portrait→landscape→portrait"
+    pass_check "$subcheck" "orientation $initial→$rotated→$restored observed"
 }
 
 check_rotation_android_emu() {
     local subcheck="rotation-round-trip"
     local serial="$1"; local pkg="$2"
 
-    adb -s "$serial" shell settings put system accelerometer_rotation 0 >/dev/null 2>&1 || true
+    adb -s "$serial" shell settings put system accelerometer_rotation 0 >/dev/null 2>&1 \
+        || { fail_check "$subcheck" "could not disable auto-rotate (settings put failed)"; return 1; }
 
-    adb -s "$serial" shell settings put system user_rotation 1 >/dev/null 2>&1 || true
-    sleep 1
+    # 🎯T212: start from a known read-back (portrait, 0) so every later step
+    # is a real change, then require the display to REPORT each rotation.
+    android_set_rotation "$serial" 0 \
+        || { fail_check "$subcheck" "display did not report rotation 0 at start"; return 1; }
+
+    android_set_rotation "$serial" 1 \
+        || { fail_check "$subcheck" "rotate to landscape failed or the display did not report it"; return 1; }
     if ! android_is_running "$serial" "$pkg"; then
         fail_check "$subcheck" "app crashed after rotate to landscape"
         return 1
     fi
 
-    adb -s "$serial" shell settings put system user_rotation 3 >/dev/null 2>&1 || true
-    sleep 1
+    android_set_rotation "$serial" 3 \
+        || { fail_check "$subcheck" "rotate to landscape-right failed or the display did not report it"; return 1; }
     if ! android_is_running "$serial" "$pkg"; then
         fail_check "$subcheck" "app crashed after rotate to landscape-right"
         return 1
     fi
 
-    adb -s "$serial" shell settings put system user_rotation 0 >/dev/null 2>&1 || true
-    sleep 1
+    android_set_rotation "$serial" 0 \
+        || { fail_check "$subcheck" "rotate back to portrait failed or the display did not report it"; return 1; }
     if ! android_is_running "$serial" "$pkg"; then
         fail_check "$subcheck" "app crashed after rotate back to portrait"
         return 1
     fi
 
-    pass_check "$subcheck" "app survived portrait→landscape×2→portrait"
+    pass_check "$subcheck" "display rotation 0→1→3→0 observed"
 }
 
 # ── Sub-check: reconnect (player cells only) ─────────────────────────
 
-check_reconnect_desktop_player() {
-    local subcheck="reconnect"
-    local srv_pid="$1"; local player_pid="$2"
+# 🎯T212: the reconnect observation, shared by every reconnect helper.
+#
+#   1. a player session must be attached to a server (count >= 1),
+#   2. the server is killed and the relay's attached-session count must FALL,
+#   3. a new server is started and the count must RISE back to what it was.
+#
+# Sets RECONNECT_SRV_PID to the new server on success; the caller kills it once
+# it has looked at the screen. On failure the sub-check is already recorded and
+# the new server (if any) is already stopped. The old helpers slept 5 s, started
+# a server and waited for "at least one session" — which a relay that never
+# noticed the kill also satisfies.
+RECONNECT_SRV_PID=""
+observe_server_reconnect() {
+    local subcheck="$1"; local srv_pid="$2"; local label="$3"
+    RECONNECT_SRV_PID=""
+
+    local before
+    before=$(server_attached_sessions)
+    if [[ "$before" -lt 1 ]]; then
+        fail_check "$subcheck" "$label: no session attached to a server before the restart (count=$before); nothing to reconnect"
+        return 1
+    fi
 
     kill_bg "$srv_pid"
-    sleep 5
+    if ! wait_for_server_sessions_below "$before"; then
+        fail_check "$subcheck" "$label: relay session count did not fall from $before after the server was killed"
+        return 1
+    fi
 
     local serverlog="$ARTIFACTS/server-reconnect.log"
     local srv_bin="${DESKTOP_BIN:-$APP_DIR/bin/$APP_NAME}"
@@ -1710,11 +1910,21 @@ check_reconnect_desktop_player() {
     ( cd "$APP_DIR" && exec "$srv_bin" $SERVER_ARGS > "$serverlog" 2>&1 ) &
     local new_srv_pid=$!
 
-    if ! wait_for_server_sessions 1; then
-        fail_check "$subcheck" "player did not reconnect within ${COLD_LAUNCH_TIMEOUT}s"
+    if ! wait_for_server_sessions "$before"; then
+        fail_check "$subcheck" "$label did not reconnect: relay session count never rose back to $before within ${COLD_LAUNCH_TIMEOUT}s"
         kill_bg "$new_srv_pid"
         return 1
     fi
+    RECONNECT_SRV_PID="$new_srv_pid"
+    return 0
+}
+
+check_reconnect_desktop_player() {
+    local subcheck="reconnect"
+    local srv_pid="$1"; local player_pid="$2"
+
+    observe_server_reconnect "$subcheck" "$srv_pid" "desktop player" || return 1
+    local new_srv_pid="$RECONNECT_SRV_PID"
 
     local shot="$ARTIFACTS/reconnect.png"
     shot_window_by_pid "$player_pid" "$shot"
@@ -1724,67 +1934,65 @@ check_reconnect_desktop_player() {
         fail_check "$subcheck" "post-reconnect screenshot empty"
         return 1
     fi
-    pass_check "$subcheck" "player reconnected and rendered"
+    # 🎯T212: a non-empty screenshot alone is not a pass; it must match the
+    # committed post-reconnect reference.
+    check_or_capture_ref "$subcheck" "$shot" "$CELL-reconnect.png" || return 1
 }
 
 check_reconnect_ios_sim_player() {
     local subcheck="reconnect"
     local srv_pid="$1"; local udid="$2"
 
-    kill_bg "$srv_pid"
-    sleep 5
-
-    local serverlog="$ARTIFACTS/server-reconnect.log"
-    local srv_bin="${DESKTOP_BIN:-$APP_DIR/bin/$APP_NAME}"
-    # shellcheck disable=SC2086
-    ( cd "$APP_DIR" && exec "$srv_bin" $SERVER_ARGS > "$serverlog" 2>&1 ) &
-    local new_srv_pid=$!
-
-    if ! wait_for_server_sessions 1; then
-        fail_check "$subcheck" "iOS player did not reconnect within ${COLD_LAUNCH_TIMEOUT}s"
-        kill_bg "$new_srv_pid"
-        return 1
-    fi
+    observe_server_reconnect "$subcheck" "$srv_pid" "iOS player" || return 1
+    local new_srv_pid="$RECONNECT_SRV_PID"
 
     local shot="$ARTIFACTS/reconnect.png"
-    xcrun simctl io "$udid" screenshot "$shot" >/dev/null 2>&1
+    xcrun simctl io "$udid" screenshot "$shot" >/dev/null 2>&1 || true
     kill_bg "$new_srv_pid"
 
     if [[ ! -s "$shot" ]]; then
         fail_check "$subcheck" "post-reconnect screenshot empty"
         return 1
     fi
-    pass_check "$subcheck" "iOS player reconnected and rendered"
+    check_or_capture_ref "$subcheck" "$shot" "$CELL-reconnect.png" || return 1
 }
 
 check_reconnect_android_player() {
     local subcheck="reconnect"
     local srv_pid="$1"; local serial="$2"
 
-    kill_bg "$srv_pid"
-    sleep 5
-
-    local serverlog="$ARTIFACTS/server-reconnect.log"
-    local srv_bin="${DESKTOP_BIN:-$APP_DIR/bin/$APP_NAME}"
-    # shellcheck disable=SC2086
-    ( cd "$APP_DIR" && exec "$srv_bin" $SERVER_ARGS > "$serverlog" 2>&1 ) &
-    local new_srv_pid=$!
-
-    if ! wait_for_server_sessions 1; then
-        fail_check "$subcheck" "Android player did not reconnect within ${COLD_LAUNCH_TIMEOUT}s"
-        kill_bg "$new_srv_pid"
-        return 1
-    fi
+    observe_server_reconnect "$subcheck" "$srv_pid" "Android player" || return 1
+    local new_srv_pid="$RECONNECT_SRV_PID"
 
     local shot="$ARTIFACTS/reconnect.png"
-    adb -s "$serial" exec-out screencap -p > "$shot" 2>/dev/null
+    adb -s "$serial" exec-out screencap -p > "$shot" 2>/dev/null || true
     kill_bg "$new_srv_pid"
 
     if [[ ! -s "$shot" ]]; then
         fail_check "$subcheck" "post-reconnect screenshot empty"
         return 1
     fi
-    pass_check "$subcheck" "Android player reconnected and rendered"
+    check_or_capture_ref "$subcheck" "$shot" "$CELL-reconnect.png" || return 1
+}
+
+# Physical-device player cells (🎯T212): the relay observation only — there is
+# no committed reference for a physical screen. These replace the
+# `warn_check "reconnect" "skipped on physical device"` lines, which recorded a
+# PASSED reconnect sub-check without observing anything.
+check_reconnect_ios_device_player() {
+    local subcheck="reconnect"
+    local srv_pid="$1"; local udid="$2"
+    observe_server_reconnect "$subcheck" "$srv_pid" "iOS device player" || return 1
+    kill_bg "$RECONNECT_SRV_PID"
+    pass_check "$subcheck" "iOS device player reconnected (relay count fell and rose)"
+}
+
+check_reconnect_android_device_player() {
+    local subcheck="reconnect"
+    local srv_pid="$1"; local serial="$2"
+    observe_server_reconnect "$subcheck" "$srv_pid" "Android device player" || return 1
+    kill_bg "$RECONNECT_SRV_PID"
+    pass_check "$subcheck" "Android device player reconnected (relay count fell and rose)"
 }
 
 # ── Sub-check: bg/fg (mobile only) ──────────────────────────────────
@@ -1793,7 +2001,10 @@ check_bgfg_ios() {
     local subcheck="bg/fg"
     local udid="$1"; local bundle_id="$2"
 
-    xcrun simctl launch "$udid" com.apple.springboard >/dev/null 2>&1 || true
+    # 🎯T212: if the background command fails the app was never backgrounded,
+    # and "survived background→foreground" would be a claim about nothing.
+    xcrun simctl launch "$udid" com.apple.springboard >/dev/null 2>&1 \
+        || { fail_check "$subcheck" "failed to background app (springboard launch failed)"; return 1; }
     sleep 5
 
     xcrun simctl launch "$udid" "$bundle_id" >/dev/null 2>&1 \
@@ -1818,6 +2029,14 @@ check_bgfg_ios_device() {
     local subcheck="bg/fg"
     local udid="$1"; local bundle_id="$2"
 
+    # 🎯T212: this used to relaunch an app that was already running and call
+    # "process exists" a terminate→relaunch. Terminate it, observe it gone,
+    # relaunch it, observe it running.
+    if ! ios_device_terminate_app "$udid" "$bundle_id"; then
+        fail_check "$subcheck" "could not terminate app (or it survived); no terminate observed"
+        return 1
+    fi
+
     local launch_tmp
     launch_tmp=$(mktemp)
     if ! xcrun devicectl device process launch -d "$udid" \
@@ -1833,14 +2052,15 @@ check_bgfg_ios_device() {
         fail_check "$subcheck" "app not running after re-launch"
         return 1
     fi
-    pass_check "$subcheck" "app survived terminate→relaunch"
+    pass_check "$subcheck" "app terminated (observed) and relaunched"
 }
 
 check_bgfg_android() {
     local subcheck="bg/fg"
     local serial="$1"; local pkg="$2"; local activity="$3"
 
-    adb -s "$serial" shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+    adb -s "$serial" shell input keyevent KEYCODE_HOME >/dev/null 2>&1 \
+        || { fail_check "$subcheck" "failed to background app (KEYCODE_HOME failed)"; return 1; }
     sleep 5
 
     adb -s "$serial" shell am start -n "$activity" >/dev/null 2>&1 \
@@ -1894,7 +2114,12 @@ check_clean_exit_ios_sim() {
     local crash_before
     crash_before=$(ios_sim_crash_count "$bundle_id")
 
-    xcrun simctl terminate "$udid" "$bundle_id" 2>/dev/null || true
+    # 🎯T212: a terminate that fails (app not running, simctl error) is not a
+    # clean exit — it is no exit observed at all.
+    if ! xcrun simctl terminate "$udid" "$bundle_id" 2>/dev/null; then
+        fail_check "$subcheck" "simctl terminate failed for $bundle_id"
+        return 1
+    fi
     sleep 1
 
     local crash_after
@@ -1910,72 +2135,39 @@ check_clean_exit_ios_device() {
     local subcheck="clean-exit"
     local udid="$1"; local bundle_id="$2"
     local crash_before
-    crash_before=$(ios_device_crash_count "$bundle_id")
+    crash_before=$(ios_device_crash_count "$udid" "$bundle_id") \
+        || { fail_check "$subcheck" "device crash source unavailable (spyder crashes failed); the Mac's DiagnosticReports does not see device crashes"; return 1; }
 
-    local tmpfile
-    tmpfile=$(mktemp)
-    if xcrun devicectl device info processes -d "$udid" -j "$tmpfile" --quiet 2>/dev/null; then
-        local pid
-        pid=$(python3 -c "
-import sys, json
-d = json.load(open('$tmpfile'))
-procs = d.get('result', {}).get('runningProcesses', [])
-app_name = '$bundle_id'.split('.')[-1].lower()
-matches = [p for p in procs if '$bundle_id' in str(p.get('executable', ''))
-           or ('/' + app_name + '.app/') in str(p.get('executable', '')).lower()
-           or str(p.get('executable', '')).lower().endswith('/' + app_name)]
-print(matches[0]['processIdentifier'] if matches else '')
-" 2>/dev/null || true)
-        if [[ -n "$pid" ]]; then
-            xcrun devicectl device process terminate -d "$udid" --pid "$pid" --quiet 2>/dev/null || true
-        fi
+    if ! ios_device_terminate_app "$udid" "$bundle_id"; then
+        fail_check "$subcheck" "devicectl terminate failed or the process survived"
+        return 1
     fi
-    rm -f "$tmpfile"
     sleep 1
 
     local crash_after
-    crash_after=$(ios_device_crash_count "$bundle_id")
+    crash_after=$(ios_device_crash_count "$udid" "$bundle_id") \
+        || { fail_check "$subcheck" "device crash source unavailable (spyder crashes failed)"; return 1; }
     if [[ "$crash_after" -gt "$crash_before" ]]; then
-        fail_check "$subcheck" "crash report generated on exit"
+        fail_check "$subcheck" "device crash report generated on exit"
         return 1
     fi
     pass_check "$subcheck"
-}
-
-check_reconnect_ios_device_player() {
-    local subcheck="reconnect"
-    local srv_pid="$1"; local udid="$2"
-
-    kill_bg "$srv_pid"
-    sleep 5
-
-    local serverlog="$ARTIFACTS/server-reconnect.log"
-    local baseline
-    baseline=$(current_sessions)
-    local srv_bin="${DESKTOP_BIN:-$APP_DIR/bin/$APP_NAME}"
-    # shellcheck disable=SC2086
-    ( cd "$APP_DIR" && exec "$srv_bin" $SERVER_ARGS > "$serverlog" 2>&1 ) &
-    local new_srv_pid=$!
-
-    if ! wait_for_sessions $((baseline + 1)); then
-        fail_check "$subcheck" "iOS device player did not reconnect within ${COLD_LAUNCH_TIMEOUT}s"
-        kill_bg "$new_srv_pid"
-        return 1
-    fi
-    kill_bg "$new_srv_pid"
-    pass_check "$subcheck" "iOS device player reconnected"
 }
 
 check_clean_exit_android() {
     local subcheck="clean-exit"
     local serial="$1"; local pkg="$2"
 
-    adb -s "$serial" shell am force-stop "$pkg" 2>/dev/null || true
+    # 🎯T212: a force-stop that fails is no exit observed.
+    if ! adb -s "$serial" shell am force-stop "$pkg" >/dev/null 2>&1; then
+        fail_check "$subcheck" "am force-stop failed for $pkg"
+        return 1
+    fi
     sleep 1
 
     local fatals
-    fatals=$(adb -s "$serial" logcat -b crash -d 2>/dev/null \
-        | grep -c "Process: $pkg" || true)
+    fatals=$(android_crash_count "$serial" 0 "$pkg") \
+        || { fail_check "$subcheck" "device crash source unavailable (adb logcat -b crash failed)"; return 1; }
     if [[ "$fatals" -gt 0 ]]; then
         fail_check "$subcheck" "$fatals crash entry/entries in logcat"
         return 1
@@ -2222,9 +2414,7 @@ run_ios_sim_player() {
     check_clean_exit_ios_sim "$SIM_UDID" "$PLAYER_BUNDLE_ID"
     # Post-run device power state probe (🎯T33.4): verify the device stayed awake.
     # On a sim, spyder returns 'unknown' (no tunneld) — treated as no-signal (warn only).
-    if [[ ${#SUBCHECKS_FAILED[@]} -eq 0 ]]; then
-        check_device_awake "$SIM_UDID" || exit $DEVICE_ASLEEP_EXIT
-    fi
+    post_run_device_power_probe "$SIM_UDID"
 }
 
 run_ios_device_dist() {
@@ -2240,9 +2430,7 @@ run_ios_device_dist() {
     check_bgfg_ios_device "$IOS_DEVICE_UDID" "$APP_ID" || true
     check_clean_exit_ios_device "$IOS_DEVICE_UDID" "$APP_ID"
     # Post-run device power state probe (🎯T33.4): physical iOS devices can auto-lock.
-    if [[ ${#SUBCHECKS_FAILED[@]} -eq 0 ]]; then
-        check_device_awake "$IOS_DEVICE_UDID" || exit $DEVICE_ASLEEP_EXIT
-    fi
+    post_run_device_power_probe "$IOS_DEVICE_UDID"
 }
 
 run_ios_device_player() {
@@ -2269,15 +2457,14 @@ run_ios_device_player() {
         "-stream_addr ${host_ip}:${STREAM_PORT}" || { stop_server; return; }
     check_soak_ios_device "$IOS_DEVICE_UDID" "$PLAYER_BUNDLE_ID" || true
     check_bgfg_ios_device "$IOS_DEVICE_UDID" "$PLAYER_BUNDLE_ID" || true
-    warn_check "reconnect" "skipped on physical device (NSUserDefaults ged_addr cleared after first use)"
-    stop_server
+    # 🎯T212: observe the reconnect on the relay (it was a passing WARN that
+    # observed nothing). check_reconnect_* kills and replaces the server.
+    check_reconnect_ios_device_player "$SERVER_PID" "$IOS_DEVICE_UDID" || true
     SERVER_PID=""
     check_clean_exit_ios_device "$IOS_DEVICE_UDID" "$PLAYER_BUNDLE_ID"
     # Post-run device power state probe (🎯T33.4): verify the physical device stayed awake.
     # Physical iOS devices can auto-lock during long sessions; this catches that case.
-    if [[ ${#SUBCHECKS_FAILED[@]} -eq 0 ]]; then
-        check_device_awake "$IOS_DEVICE_UDID" || exit $DEVICE_ASLEEP_EXIT
-    fi
+    post_run_device_power_probe "$IOS_DEVICE_UDID"
 }
 
 run_android_emu_dist() {
@@ -2303,9 +2490,7 @@ run_android_emu_dist() {
     check_clean_exit_android "$ANDROID_SERIAL" "$APP_ID"
     # Post-run device power state probe (🎯T33.4 / 🎯T28.4 AccelSynth cell).
     # Emulators don't auto-lock; spyder returns 'unknown' — treated as no-signal.
-    if [[ ${#SUBCHECKS_FAILED[@]} -eq 0 ]]; then
-        check_device_awake "$ANDROID_SERIAL" || exit $DEVICE_ASLEEP_EXIT
-    fi
+    post_run_device_power_probe "$ANDROID_SERIAL"
 }
 
 run_android_emu_player() {
@@ -2336,9 +2521,7 @@ run_android_emu_player() {
     check_clean_exit_android "$ANDROID_SERIAL" "$PLAYER_ANDROID_PKG"
     # Post-run device power state probe (🎯T33.4): verify the emulator stayed awake.
     # Android emulators don't auto-lock but spyder returns 'unknown' — treated as no-signal.
-    if [[ ${#SUBCHECKS_FAILED[@]} -eq 0 ]]; then
-        check_device_awake "$ANDROID_SERIAL" || exit $DEVICE_ASLEEP_EXIT
-    fi
+    post_run_device_power_probe "$ANDROID_SERIAL"
 }
 
 run_android_device_dist() {
@@ -2357,9 +2540,7 @@ run_android_device_dist() {
     check_bgfg_android "$ANDROID_SERIAL" "$APP_ID" "$activity" || true
     check_clean_exit_android "$ANDROID_SERIAL" "$APP_ID"
     # Post-run device power state probe (🎯T33.4): physical Android devices can auto-lock.
-    if [[ ${#SUBCHECKS_FAILED[@]} -eq 0 ]]; then
-        check_device_awake "$ANDROID_SERIAL" || exit $DEVICE_ASLEEP_EXIT
-    fi
+    post_run_device_power_probe "$ANDROID_SERIAL"
 }
 
 run_android_device_player() {
@@ -2391,14 +2572,13 @@ run_android_device_player() {
         "--es stream_addr ${host_ip}:${STREAM_PORT}" || true
     check_soak_android "$ANDROID_SERIAL" "$PLAYER_ANDROID_PKG" || true
     check_bgfg_android "$ANDROID_SERIAL" "$PLAYER_ANDROID_PKG" "$PLAYER_ANDROID_ACTIVITY" || true
-    warn_check "reconnect" "skipped on physical device (intent extra consumed at launch)"
-    stop_server
+    # 🎯T212: observe the reconnect on the relay (it was a passing WARN that
+    # observed nothing). check_reconnect_* kills and replaces the server.
+    check_reconnect_android_device_player "$SERVER_PID" "$ANDROID_SERIAL" || true
     SERVER_PID=""
     check_clean_exit_android "$ANDROID_SERIAL" "$PLAYER_ANDROID_PKG"
     # Post-run device power state probe (🎯T33.4): physical Android devices can auto-lock.
-    if [[ ${#SUBCHECKS_FAILED[@]} -eq 0 ]]; then
-        check_device_awake "$ANDROID_SERIAL" || exit $DEVICE_ASLEEP_EXIT
-    fi
+    post_run_device_power_probe "$ANDROID_SERIAL"
 }
 
 run_debug_dist() {

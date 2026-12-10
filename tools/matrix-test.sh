@@ -266,7 +266,7 @@ cell_desktop_dist() {
         return
     fi
     if [[ ! -f "$ref" ]]; then
-        record "$cell" SKIP "no reference (run with --capture-refs)"
+        record "$cell" FAIL "no reference (run with --capture-refs)"
         return
     fi
     local rms
@@ -330,7 +330,7 @@ cell_desktop_player() {
         return
     fi
     if [[ ! -f "$ref" ]]; then
-        record "$cell" SKIP "no reference (run with --capture-refs)"
+        record "$cell" FAIL "no reference (run with --capture-refs)"
         return
     fi
     local rms
@@ -400,7 +400,7 @@ cell_ios_sim_dist() {
         return
     fi
     if [[ ! -f "$ref" ]]; then
-        record "$cell" SKIP "no reference (run with --capture-refs)"
+        record "$cell" FAIL "no reference (run with --capture-refs)"
         return
     fi
     local rms
@@ -521,7 +521,7 @@ cell_ios_sim_player() {
         return
     fi
     if [[ ! -f "$ref" ]]; then
-        record "$cell" SKIP "no reference (run with --capture-refs)"
+        record "$cell" FAIL "no reference (run with --capture-refs)"
         return
     fi
     local rms
@@ -595,7 +595,7 @@ cell_android_emu_dist() {
         return
     fi
     if [[ ! -f "$ref" ]]; then
-        record "$cell" SKIP "no reference (run with --capture-refs)"
+        record "$cell" FAIL "no reference (run with --capture-refs)"
         return
     fi
     local rms
@@ -674,7 +674,7 @@ cell_android_emu_player() {
         return
     fi
     if [[ ! -f "$ref" ]]; then
-        record "$cell" SKIP "no reference (run with --capture-refs)"
+        record "$cell" FAIL "no reference (run with --capture-refs)"
         return
     fi
     local rms
@@ -726,7 +726,8 @@ for entry in "${STATUSES[@]}"; do
     case "$status" in
         PASS) local_symbol="✓" ;;
         FAIL) local_symbol="✗"; any_fail=1 ;;
-        SKIP) local_symbol="—" ;;
+        # 🎯T212: a selected cell that did not run is not a green summary.
+        SKIP) local_symbol="—"; any_fail=1 ;;
     esac
     printf "  %s  %-22s %-4s  %s\n" "$local_symbol" "$cell" "$status" "$notes"
 done

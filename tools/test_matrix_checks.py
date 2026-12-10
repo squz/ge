@@ -1,0 +1,846 @@
+#!/usr/bin/env python3
+"""Fail-closed tests for the matrix / smoke / visual check scripts (🎯T212).
+
+Every check here names an observation (a reference compared, a frame sampled,
+an orientation read back, a session count that fell and rose). Each test puts
+stand-in tools (spyder, adb, xcrun, ffmpeg, convert, curl, osascript …) on
+PATH, runs the real bash function or script, and asserts:
+
+  * red:     when the named observation did not happen, the check FAILS;
+  * control: when the stand-ins let it happen, the same check PASSES —
+             so a red result cannot come from a broken harness.
+
+Functions are extracted verbatim from tools/matrix-cell.sh (which runs a whole
+cell when sourced), so what runs here is the shipped code.
+
+Run: `python3 tools/test_matrix_checks.py`
+     `make matrix-check-test`   (wired into bullseye)
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import textwrap
+import threading
+import unittest
+from pathlib import Path
+
+# GE_ROOT_UNDER_TEST points the suite at another tree's tools/ — used to run
+# it against the pre-🎯T212 scripts and watch the red cases fail there.
+# GE_TEST_TOLERATE_MISSING=1 then skips helper functions the old tree lacks.
+ROOT = Path(os.environ.get("GE_ROOT_UNDER_TEST") or Path(__file__).resolve().parent.parent)
+TOLERATE_MISSING = os.environ.get("GE_TEST_TOLERATE_MISSING") == "1"
+MATRIX_CELL = ROOT / "tools/matrix-cell.sh"
+REAL_PYTHON = sys.executable
+BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def functions(names: list[str], path: Path = MATRIX_CELL) -> str:
+    src = path.read_text()
+    out = []
+    for name in names:
+        m = re.search(rf"^{re.escape(name)}\(\) \{{\n.*?^\}}\n", src, re.S | re.M)
+        if not m and TOLERATE_MISSING:
+            continue
+        assert m, f"function {name} not found in {path.name}"
+        out.append(m.group(0))
+    return "\n".join(out)
+
+
+COMMON = ["pass_check", "fail_check", "warn_check"]
+
+
+class Case(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ge-matrix-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.state = self.tmp / "state"
+        self.state.mkdir()
+        self.artifacts = self.tmp / "artifacts"
+        self.artifacts.mkdir()
+        # The checks sleep to let devices settle; the stand-ins answer at once.
+        # Long-lived stand-ins use /bin/sleep explicitly.
+        self.stub("sleep", 'exec /bin/sleep 0.05\n')
+
+    # stand-in executables ------------------------------------------------
+    def stub(self, name: str, body: str) -> None:
+        p = self.bin / name
+        p.write_text("#!/bin/bash\n" + textwrap.dedent(body))
+        p.chmod(p.stat().st_mode | stat.S_IXUSR)
+
+    def set_state(self, name: str, value: str) -> None:
+        (self.state / name).write_text(value)
+
+    # run bash ------------------------------------------------------------
+    def bash(self, script: str, extra_env: dict[str, str] | None = None,
+             timeout: int = 120) -> subprocess.CompletedProcess:
+        env = {
+            "PATH": f"{self.bin}:{BASE_PATH}",
+            "HOME": str(self.tmp),
+            "STATE": str(self.state),
+            "ARTIFACTS": str(self.artifacts),
+            "TMPDIR": str(self.tmp),
+            **(extra_env or {}),
+        }
+        return subprocess.run(["bash", "-c", script], env=env, capture_output=True,
+                              text=True, timeout=timeout)
+
+    def run_fn(self, fn_names: list[str], call: str, prelude: str = "",
+               extra_env: dict[str, str] | None = None,
+               extra_sources: list[str] | None = None,
+               timeout: int = 120) -> tuple[subprocess.CompletedProcess, str, str, int]:
+        """Define the named matrix-cell functions, run `call`, and report
+        (process, failed-subchecks, passed-subchecks, call exit status)."""
+        script = textwrap.dedent(
+            """\
+            set -u
+            SUBCHECKS_PASSED=(); SUBCHECKS_FAILED=()
+            VERBOSE=0
+            """
+        ) + prelude + "\n" + "\n".join(extra_sources or []) + "\n" + functions(
+            COMMON + fn_names
+        ) + textwrap.dedent(
+            f"""
+            rc=0
+            {call} || rc=$?
+            echo "RC=$rc"
+            echo "FAILED=${{SUBCHECKS_FAILED[*]:-}}"
+            echo "PASSED=${{SUBCHECKS_PASSED[*]:-}}"
+            """
+        )
+        r = self.bash(script, extra_env, timeout)
+        out = r.stdout
+        rc = int(re.search(r"^RC=(\d+)$", out, re.M).group(1)) if "RC=" in out else -1
+        failed = re.search(r"^FAILED=(.*)$", out, re.M)
+        passed = re.search(r"^PASSED=(.*)$", out, re.M)
+        return r, (failed.group(1) if failed else "?"), (passed.group(1) if passed else "?"), rc
+
+    def assert_red(self, res, subcheck: str, msg_part: str = "") -> None:
+        r, failed, passed, rc = res
+        self.assertNotEqual(rc, 0, r.stdout + r.stderr)
+        self.assertIn(subcheck, failed.split(), r.stdout + r.stderr)
+        self.assertNotIn(subcheck, passed.split(), "a failed check must not also be recorded as passed")
+        if msg_part:
+            self.assertIn(msg_part, r.stdout + r.stderr)
+
+    def assert_green(self, res, subcheck: str) -> None:
+        r, failed, passed, rc = res
+        self.assertEqual(rc, 0, r.stdout + r.stderr)
+        self.assertEqual(failed.strip(), "", r.stdout + r.stderr)
+        self.assertIn(subcheck, passed.split(), r.stdout + r.stderr)
+
+
+# ── check_or_capture_ref ─────────────────────────────────────────────
+
+class RefTests(Case):
+    PRELUDE = 'CAPTURE_REFS=0; RMS=0.08; APP_DIR="{app}"; REFS_DIR="{refs}"'
+
+    def prelude(self) -> str:
+        app = self.tmp / "app"
+        (app / "bin").mkdir(parents=True)
+        self.refs = app / "test/refs"
+        self.refs.mkdir(parents=True)
+        self.shot = self.tmp / "shot.png"
+        self.shot.write_bytes(b"png")
+        write = app / "bin/imgdiff"
+        write.write_text("#!/bin/sh\necho 0.001\nexit 0\n")
+        write.chmod(0o755)
+        return self.PRELUDE.format(app=app, refs=self.refs)
+
+    def test_missing_reference_fails(self) -> None:
+        pre = self.prelude()
+        res = self.run_fn(["imgdiff_compare", "check_or_capture_ref"],
+                          f'check_or_capture_ref cold-launch "{self.shot}" missing.png', pre)
+        self.assert_red(res, "cold-launch", "no ref")
+
+    def test_present_reference_passes(self) -> None:
+        pre = self.prelude()
+        (self.refs / "there.png").write_bytes(b"png")
+        res = self.run_fn(["imgdiff_compare", "check_or_capture_ref"],
+                          f'check_or_capture_ref cold-launch "{self.shot}" there.png', pre)
+        self.assert_green(res, "cold-launch")
+
+
+# ── visual-regression.sh ─────────────────────────────────────────────
+
+class VisualRegressionTests(Case):
+    def vr(self, with_spyder: bool, diff_exit: int = 0):
+        if with_spyder:
+            self.stub("spyder", f"""
+                case "$1" in
+                  screenshot) out=""; while [ $# -gt 0 ]; do [ "$1" = "--output" ] && out="$2"; shift; done
+                              printf png > "$out"; exit 0 ;;
+                  diff) echo "report"; exit {diff_exit} ;;
+                esac
+                exit 0
+                """)
+        return self.run_fn(
+            [], "visual_regression_check dev cell-x",
+            prelude=f'VR_ARTIFACTS_DIR="{self.artifacts}"',
+            extra_sources=[f'source "{ROOT}/tools/visual-regression.sh"'],
+        )
+
+    def test_spyder_absent_fails(self) -> None:
+        self.assert_red(self.vr(False), "visual-regression", "spyder not found")
+
+    def test_no_baseline_diff_exit_10_fails(self) -> None:
+        self.assert_red(self.vr(True, 10), "visual-regression", "no baseline")
+
+    def test_mismatch_fails(self) -> None:
+        self.assert_red(self.vr(True, 1), "visual-regression")
+
+    def test_baseline_match_passes(self) -> None:
+        self.assert_green(self.vr(True, 0), "visual-regression")
+
+
+# ── matrix-test.sh ───────────────────────────────────────────────────
+
+class MatrixTestScript(Case):
+    def app(self) -> Path:
+        app = self.tmp / "fakeapp"
+        (app / "bin").mkdir(parents=True)
+        (app / "Makefile").write_text("all:\n\t@true\n")
+        (app / "bin/imgdiff").write_text("#!/bin/sh\necho 0.0\n")
+        (app / "bin/imgdiff").chmod(0o755)
+        (app / "bin/fakeapp").write_text("#!/bin/sh\n/bin/sleep 30\n")
+        (app / "bin/fakeapp").chmod(0o755)
+        return app
+
+    def run_matrix(self, cells: str, path_extra: str = ""):
+        app = self.app()
+        shot = self.tmp / "canned.png"
+        shot.write_bytes(b"png")
+        # screencapture stand-in: copy a canned PNG to the last argument.
+        self.stub("screencapture", f'for last; do :; done\ncp "{shot}" "$last"\n')
+        env = {"PATH": f"{self.bin}:{BASE_PATH}:/opt/homebrew/bin", "HOME": str(self.tmp)}
+        return subprocess.run(
+            ["bash", str(ROOT / "tools/matrix-test.sh"), "--app", str(app), "--cells", cells,
+             "--app-name", "fakeapp", "--timeout", "1"],
+            env=env, capture_output=True, text=True, timeout=120,
+        )
+
+    def test_selected_cell_with_no_reference_exits_nonzero(self) -> None:
+        r = self.run_matrix("desktop-dist")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("no reference", r.stdout)
+        self.assertNotIn("SKIP", r.stdout.split("Summary")[-1])
+
+    def test_skipped_cell_is_not_a_green_summary(self) -> None:
+        # No ios/ project in the fake app: the cell reports SKIP (or, with no
+        # Xcode, SKIP for that). Either way the run must not exit 0.
+        r = self.run_matrix("ios-sim-dist")
+        self.assertIn("SKIP", r.stdout, r.stdout + r.stderr)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+# ── startup-flash ────────────────────────────────────────────────────
+
+class StartupFlashTests(Case):
+    FNS = ["magenta_percent", "scan_magenta_frames",
+           "check_startup_flash_android", "check_startup_flash_ios"]
+
+    def tools(self, *, pull_creates: bool = True, am_start_rc: int = 0,
+              frames: int = 3, convert_rc: int = 0, magenta: str = "0") -> None:
+        self.stub("adb", f"""
+            args="$*"
+            case "$args" in
+              *screenrecord*) exit 0 ;;
+              *"am start"*)   exit {am_start_rc} ;;
+              *" pull "*)     {'printf video > "$5"' if pull_creates else ': > "$5"'}; exit 0 ;;
+            esac
+            exit 0
+            """)
+        self.stub("xcrun", f"""
+            case "$*" in
+              *recordVideo*) for last; do :; done; printf video > "$last"; exit 0 ;;
+              *"simctl launch"*) exit {am_start_rc} ;;
+            esac
+            exit 0
+            """)
+        self.stub("ffmpeg", f"""
+            for last; do :; done
+            i=1
+            while [ $i -le {frames} ]; do
+              f=$(printf "$last" $i); printf png > "$f"; i=$((i+1))
+            done
+            exit 0
+            """)
+        self.stub("convert", f"""
+            [ {convert_rc} -ne 0 ] && exit {convert_rc}
+            printf "{magenta}"
+            """)
+        self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
+
+    def android(self):
+        return self.run_fn(
+            self.FNS, 'check_startup_flash_android serial pkg pkg/.Act',
+            prelude=f'ARTIFACTS="{self.artifacts}"')
+
+    def ios(self):
+        return self.run_fn(
+            self.FNS, 'check_startup_flash_ios udid com.example.app',
+            prelude=f'ARTIFACTS="{self.artifacts}"')
+
+    def test_android_control_passes(self) -> None:
+        self.tools()
+        self.assert_green(self.android(), "startup-flash")
+
+    def test_android_empty_video_fails(self) -> None:
+        self.tools(pull_creates=False)
+        self.assert_red(self.android(), "startup-flash", "video capture empty")
+
+    def test_android_zero_frames_fails(self) -> None:
+        self.tools(frames=0)
+        self.assert_red(self.android(), "startup-flash", "no frames extracted")
+
+    def test_android_sampler_failure_fails(self) -> None:
+        self.tools(convert_rc=1)
+        self.assert_red(self.android(), "startup-flash", "sampler failed")
+
+    def test_android_failed_am_start_fails(self) -> None:
+        self.tools(am_start_rc=1)
+        self.assert_red(self.android(), "startup-flash", "am start failed")
+
+    def test_android_magenta_frame_fails(self) -> None:
+        self.tools(magenta="0.9")
+        self.assert_red(self.android(), "startup-flash", "magenta flash detected")
+
+    def test_ios_control_passes(self) -> None:
+        self.tools()
+        self.assert_green(self.ios(), "startup-flash")
+
+    def test_ios_sampler_exception_fails(self) -> None:
+        self.tools(convert_rc=1)
+        self.assert_red(self.ios(), "startup-flash", "sampler failed")
+
+    def test_ios_failed_launch_fails(self) -> None:
+        self.tools(am_start_rc=1)
+        self.assert_red(self.ios(), "startup-flash", "simctl launch failed")
+
+
+# ── reconnect ────────────────────────────────────────────────────────
+
+class ReconnectTests(Case):
+    FNS = ["server_attached_sessions", "current_sessions", "wait_for_server_sessions",
+           "wait_for_server_sessions_below", "kill_bg", "observe_server_reconnect",
+           "check_reconnect_desktop_player", "check_reconnect_ios_device_player",
+           "check_reconnect_android_device_player", "check_or_capture_ref",
+           "imgdiff_compare"]
+
+    def setUp(self) -> None:
+        super().setUp()
+        # curl stand-in: the relay's /stream/servers, sessions from $STATE/count.
+        self.stub("curl", """
+            n=$(cat "$STATE/count" 2>/dev/null || echo 0)
+            printf '{"servers":[{"name":"s","sessions":%s}]}' "$n"
+            """)
+        self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
+        # A game server stand-in. On start it registers its session (unless
+        # told not to); on TERM it deregisters (unless told not to) and exits.
+        self.stub("server", """
+            exec >/dev/null 2>&1
+            [ "${SERVER_ON_START:-1}" = 1 ] && echo 1 > "$STATE/count"
+            /bin/sleep 30 &
+            nap=$!
+            trap 'kill $nap; [ "${SERVER_ON_TERM:-1}" = 1 ] && echo 0 > "$STATE/count"; exit 0' TERM
+            wait
+            """)
+        self.app = self.tmp / "app"
+        (self.app / "test/refs").mkdir(parents=True)
+        (self.app / "bin").mkdir()
+        (self.app / "bin/imgdiff").write_text("#!/bin/sh\necho 0.0\n")
+        (self.app / "bin/imgdiff").chmod(0o755)
+
+    PRE = textwrap.dedent("""\
+        STREAM_PORT=1; COLD_LAUNCH_TIMEOUT=2; CAPTURE_REFS=0; RMS=0.08
+        APP_DIR="{app}"; APP_NAME=server; DESKTOP_BIN="{bin}/server"; SERVER_ARGS=""
+        REFS_DIR="{app}/test/refs"; CELL=desktop-player
+        shot_window_by_pid() {{ printf png > "$2"; }}
+        """)
+
+    def run_reconnect(self, call: str, *, initial: int = 1, env: dict | None = None):
+        self.set_state("count", str(initial))
+        pre = self.PRE.format(app=self.app, bin=self.bin)
+        # The "old" server: a background stand-in whose pid the check kills.
+        pre += textwrap.dedent("""\
+            SERVER_ON_START=0 "{bin}/server" & OLD_SRV=$!
+            sleep 0.3
+            """.format(bin=self.bin))
+        return self.run_fn(self.FNS, call.replace("$OLD_SRV", "$OLD_SRV"), pre,
+                           extra_env=env, timeout=60)
+
+    def test_observe_passes_when_count_falls_and_rises(self) -> None:
+        res = self.run_reconnect('observe_server_reconnect reconnect "$OLD_SRV" test; rc=$?; '
+                                 'kill_bg "$RECONNECT_SRV_PID"; (exit $rc)')
+        self.assertEqual(res[3], 0, res[0].stdout + res[0].stderr)
+        self.assertEqual(res[1].strip(), "")
+
+    def test_count_never_falls_fails(self) -> None:
+        res = self.run_reconnect('observe_server_reconnect reconnect "$OLD_SRV" test',
+                                 env={"SERVER_ON_TERM": "0"})
+        self.assert_red(res, "reconnect", "did not fall")
+
+    def test_count_never_rises_fails(self) -> None:
+        res = self.run_reconnect('observe_server_reconnect reconnect "$OLD_SRV" test',
+                                 env={"SERVER_ON_START": "0"})
+        self.assert_red(res, "reconnect", "did not reconnect")
+
+    def test_no_session_before_restart_fails(self) -> None:
+        res = self.run_reconnect('observe_server_reconnect reconnect "$OLD_SRV" test', initial=0)
+        self.assert_red(res, "reconnect", "no session attached")
+
+    def test_desktop_screenshot_without_committed_reference_fails(self) -> None:
+        # The relay observation passes, the post-reconnect shot has nothing to
+        # be compared against: not a pass.
+        res = self.run_reconnect('check_reconnect_desktop_player "$OLD_SRV" 1')
+        self.assert_red(res, "reconnect", "no ref")
+
+    def test_desktop_screenshot_with_reference_passes(self) -> None:
+        (self.app / "test/refs/desktop-player-reconnect.png").write_bytes(b"png")
+        res = self.run_reconnect('check_reconnect_desktop_player "$OLD_SRV" 1')
+        self.assert_green(res, "reconnect")
+
+    def test_device_variants_observe_too(self) -> None:
+        for fn in ("check_reconnect_ios_device_player", "check_reconnect_android_device_player"):
+            with self.subTest(fn=fn):
+                self.set_state("count", "1")
+                res = self.run_reconnect(f'{fn} "$OLD_SRV" dev', env={"SERVER_ON_TERM": "0"})
+                self.assert_red(res, "reconnect", "did not fall")
+                res = self.run_reconnect(f'{fn} "$OLD_SRV" dev')
+                self.assert_green(res, "reconnect")
+
+
+# ── accelsynth ───────────────────────────────────────────────────────
+
+class AccelSynthTests(Case):
+    def run_check(self, log_lines: str, launch_rc: int = 0):
+        (self.state / "log").write_text(log_lines)
+        self.stub("xcrun", f"""
+            case "$*" in
+              *"simctl spawn"*) cat "$STATE/log"; /bin/sleep 5 ;;
+              *"simctl launch"*) exit {launch_rc} ;;
+            esac
+            exit 0
+            """)
+        return self.run_fn(["check_accelsynth_ios_sim"],
+                           "check_accelsynth_ios_sim udid com.example.app",
+                           prelude=f'ARTIFACTS="{self.artifacts}"')
+
+    OK = "x accelerometer synthesis enabled\nx AccelSynth: emit g=(2.54,0.00)\n"
+
+    def test_control_passes(self) -> None:
+        self.assert_green(self.run_check(self.OK), "accelsynth")
+
+    def test_unparseable_gx_fails(self) -> None:
+        self.assert_red(self.run_check("x accelerometer synthesis enabled\nx AccelSynth: emit g=garbage\n"),
+                        "accelsynth", "could not parse gx")
+
+    def test_zero_gx_fails(self) -> None:
+        self.assert_red(self.run_check("x accelerometer synthesis enabled\nx AccelSynth: emit g=(0.00,0.00)\n"),
+                        "accelsynth")
+
+    def test_failed_launch_fails(self) -> None:
+        self.assert_red(self.run_check(self.OK, launch_rc=1), "accelsynth", "launch failed")
+
+
+# ── rotation ─────────────────────────────────────────────────────────
+
+class RotationTests(Case):
+    def ios_tools(self, *, osascript_rc: int = 0, toggles: bool = True) -> None:
+        self.set_state("orient", "portrait")
+        self.stub("osascript", f"""
+            [ {osascript_rc} -ne 0 ] && exit {osascript_rc}
+            case "$*" in
+              *"ASCII character 29"*) [ {1 if toggles else 0} = 1 ] && echo landscape > "$STATE/orient" ;;
+              *"ASCII character 28"*) [ {1 if toggles else 0} = 1 ] && echo portrait  > "$STATE/orient" ;;
+            esac
+            exit 0
+            """)
+        self.stub("xcrun", """
+            case "$*" in
+              *"io "*screenshot*) for last; do :; done; cp "$STATE/orient" "$last"; exit 0 ;;
+              *launchctl*) echo "123 0 com.example.app"; exit 0 ;;
+            esac
+            exit 0
+            """)
+        self.stub("sips", """
+            for last; do :; done
+            o=$(cat "$last" 2>/dev/null)
+            if [ "$o" = landscape ]; then w=2000; h=1000; else w=1000; h=2000; fi
+            case "$*" in *pixelWidth*) echo "  pixelWidth: $w" ;; *pixelHeight*) echo "  pixelHeight: $h" ;; esac
+            """)
+
+    def ios(self):
+        return self.run_fn(["ios_sim_is_running", "ios_sim_orientation", "check_rotation_ios_sim"],
+                           "check_rotation_ios_sim udid com.example.app")
+
+    def test_ios_control_passes(self) -> None:
+        self.ios_tools()
+        self.assert_green(self.ios(), "rotation-round-trip")
+
+    def test_ios_rotate_command_failure_fails(self) -> None:
+        self.ios_tools(osascript_rc=1)
+        self.assert_red(self.ios(), "rotation-round-trip", "rotate-right command failed")
+
+    def test_ios_orientation_unchanged_fails(self) -> None:
+        self.ios_tools(toggles=False)
+        self.assert_red(self.ios(), "rotation-round-trip", "orientation unchanged")
+
+    def android_tools(self, *, put_rc: int = 0, follows: bool = True) -> None:
+        self.set_state("rot", "0")
+        self.stub("adb", f"""
+            case "$*" in
+              *"settings put system user_rotation"*)
+                  [ {put_rc} -ne 0 ] && exit {put_rc}
+                  [ {1 if follows else 0} = 1 ] && echo "${{@: -1}}" > "$STATE/rot"; exit 0 ;;
+              *"settings put system accelerometer_rotation"*) exit 0 ;;
+              *dumpsys*) echo "  SurfaceOrientation: $(cat "$STATE/rot")"; exit 0 ;;
+              *pidof*) echo 4321; exit 0 ;;
+            esac
+            exit 0
+            """)
+
+    def android(self):
+        return self.run_fn(["android_is_running", "android_display_rotation",
+                            "android_set_rotation", "check_rotation_android_emu"],
+                           "check_rotation_android_emu serial pkg")
+
+    def test_android_control_passes(self) -> None:
+        self.android_tools()
+        self.assert_green(self.android(), "rotation-round-trip")
+
+    def test_android_rotate_command_failure_fails(self) -> None:
+        self.android_tools(put_rc=1)
+        self.assert_red(self.android(), "rotation-round-trip")
+
+    def test_android_readback_unchanged_fails(self) -> None:
+        self.android_tools(follows=False)
+        self.assert_red(self.android(), "rotation-round-trip")
+
+
+# ── device power state ───────────────────────────────────────────────
+
+class DeviceAwakeTests(Case):
+    def probe(self, spyder_body: str | None):
+        if spyder_body is not None:
+            self.stub("spyder", spyder_body)
+        self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
+        return self.run_fn(["check_device_awake", "post_run_device_power_probe"],
+                           "check_device_awake dev", prelude="DEVICE_ASLEEP_EXIT=50")
+
+    def test_spyder_missing_fails(self) -> None:
+        res = self.probe(None)
+        self.assert_red(res, "device-power-probe", "spyder not installed")
+        self.assertNotEqual(res[3], 50)
+
+    def test_nonzero_exit_fails(self) -> None:
+        self.assert_red(self.probe("exit 7\n"), "device-power-probe")
+
+    def test_garbage_reply_fails(self) -> None:
+        self.assert_red(self.probe('echo "not json"\n'), "device-power-probe")
+
+    def test_unrecognized_state_fails(self) -> None:
+        self.assert_red(self.probe('echo \'{"state":"napping"}\'\n'), "device-power-probe", "unrecognized")
+
+    def test_unknown_is_not_a_failure(self) -> None:
+        r, failed, passed, rc = self.probe('echo \'{"state":"unknown"}\'\n')
+        self.assertEqual(rc, 0)
+        self.assertEqual(failed.strip(), "")
+
+    def test_awake_passes(self) -> None:
+        self.assert_green(self.probe('echo \'{"state":"awake"}\'\n'), "device-power-state")
+
+    def test_asleep_and_display_off_still_exit_50(self) -> None:
+        for state in ("asleep", "display_off"):
+            with self.subTest(state=state):
+                r, failed, passed, rc = self.probe(f'echo \'{{"state":"{state}"}}\'\n')
+                self.assertEqual(rc, 50, r.stdout + r.stderr)
+                self.assertIn("device-power-state", failed.split())
+
+
+# ── bg/fg, clean exit, device crash source ───────────────────────────
+
+class LifecycleTests(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
+
+    def test_ios_bgfg_background_command_failure_fails(self) -> None:
+        self.stub("xcrun", 'case "$*" in *springboard*) exit 1;; esac; exit 0\n')
+        res = self.run_fn(["ios_sim_is_running", "check_bgfg_ios"], "check_bgfg_ios udid com.example.app",
+                          prelude=f'ARTIFACTS="{self.artifacts}"')
+        self.assert_red(res, "bg/fg", "failed to background")
+
+    def test_android_bgfg_background_command_failure_fails(self) -> None:
+        self.stub("adb", 'case "$*" in *KEYCODE_HOME*) exit 1;; esac; exit 0\n')
+        res = self.run_fn(["android_is_running", "check_bgfg_android"],
+                          "check_bgfg_android serial pkg pkg/.Act",
+                          prelude=f'ARTIFACTS="{self.artifacts}"')
+        self.assert_red(res, "bg/fg", "failed to background")
+
+    def test_ios_sim_clean_exit_terminate_failure_fails(self) -> None:
+        self.stub("xcrun", 'case "$*" in *terminate*) exit 1;; esac; exit 0\n')
+        res = self.run_fn(["ios_sim_crash_count", "check_clean_exit_ios_sim"],
+                          "check_clean_exit_ios_sim udid com.example.app")
+        self.assert_red(res, "clean-exit", "terminate failed")
+
+    def test_android_clean_exit_force_stop_failure_fails(self) -> None:
+        self.stub("adb", 'case "$*" in *force-stop*) exit 1;; esac; exit 0\n')
+        res = self.run_fn(["android_crash_count", "check_clean_exit_android"],
+                          "check_clean_exit_android serial pkg")
+        self.assert_red(res, "clean-exit", "force-stop failed")
+
+    def test_android_clean_exit_control_passes(self) -> None:
+        self.stub("adb", "exit 0\n")
+        res = self.run_fn(["android_crash_count", "check_clean_exit_android"],
+                          "check_clean_exit_android serial pkg")
+        self.assert_green(res, "clean-exit")
+
+    def test_ios_device_crash_source_is_spyder_not_the_mac_folder(self) -> None:
+        # A DiagnosticReports file that names the bundle sits in HOME. The old
+        # check counted it against the physical device; the new one must not
+        # even look, and with spyder unable to answer it must FAIL.
+        reports = self.tmp / "Library/Logs/DiagnosticReports"
+        reports.mkdir(parents=True)
+        (reports / "com.example.app-2026.ips").write_text("x")
+        self.stub("spyder", "exit 1\n")
+        res = self.run_fn(["ios_device_crash_count", "ios_device_is_running", "check_soak_ios_device"],
+                          "check_soak_ios_device udid com.example.app",
+                          prelude="SOAK_TIME=0")
+        self.assert_red(res, "soak", "crash source unavailable")
+
+    def test_ios_device_crash_count_reads_spyder(self) -> None:
+        self.stub("spyder", 'echo \'[{"name":"a"},{"name":"b"}]\'\n')
+        r = self.bash(functions(["ios_device_crash_count"]) + "\nios_device_crash_count udid com.x\n")
+        self.assertEqual(r.stdout.strip(), "2", r.stderr)
+
+    def test_ios_device_clean_exit_terminate_failure_fails(self) -> None:
+        self.stub("spyder", "echo '[]'\n")
+        # devicectl lists no running process for the bundle: nothing to terminate.
+        self.stub("xcrun", """
+            case "$*" in
+              *"info processes"*) for a; do last="$a"; done; echo '{"result":{"runningProcesses":[]}}' > "$(echo "$*" | sed -n 's/.*-j \\([^ ]*\\).*/\\1/p')"; exit 0 ;;
+            esac
+            exit 0
+            """)
+        res = self.run_fn(["ios_device_crash_count", "ios_device_is_running",
+                           "ios_device_terminate_app", "check_clean_exit_ios_device"],
+                          "check_clean_exit_ios_device udid com.example.app")
+        self.assert_red(res, "clean-exit", "terminate failed")
+
+    def test_ios_device_bgfg_without_observed_terminate_fails(self) -> None:
+        self.stub("xcrun", """
+            case "$*" in
+              *"info processes"*) echo '{"result":{"runningProcesses":[]}}' > "$(echo "$*" | sed -n 's/.*-j \\([^ ]*\\).*/\\1/p')"; exit 0 ;;
+            esac
+            exit 0
+            """)
+        res = self.run_fn(["ios_device_is_running", "ios_device_terminate_app", "check_bgfg_ios_device"],
+                          "check_bgfg_ios_device udid com.example.app")
+        self.assert_red(res, "bg/fg", "no terminate observed")
+
+    def test_ios_device_cold_launch_without_screenshot_fails(self) -> None:
+        procs = json.dumps({"result": {"runningProcesses": [
+            {"executable": "/private/var/containers/Bundle/Application/X/app.app/app com.example.app",
+             "processIdentifier": 42}]}})
+        self.stub("xcrun", f"""
+            case "$*" in
+              *"info processes"*) echo '{procs}' > "$(echo "$*" | sed -n 's/.*-j \\([^ ]*\\).*/\\1/p')"; exit 0 ;;
+            esac
+            exit 0
+            """)
+        self.stub("spyder", "exit 1\n")
+        # `python3 -m pymobiledevice3` must never reach a real device from a test.
+        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
+        res = self.run_fn(["run", "ios_device_is_running", "cold_launch_ios_device"],
+                          "cold_launch_ios_device com.example.app /tmp/x.app tablet",
+                          prelude=(f'ARTIFACTS="{self.artifacts}"; COLD_LAUNCH_TIMEOUT=0; CELL=c; '
+                                   'ios_device_get_udid() { echo UDID; }; CAPTURE_REFS=0'))
+        self.assert_red(res, "cold-launch", "screenshot unavailable")
+
+
+# ── smoke-test.sh ────────────────────────────────────────────────────
+
+class _Relay(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        body = json.dumps({"servers": [{"name": "tiltbuggy", "sessions": 1}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):  # silence
+        pass
+
+
+class SmokeTestScript(Case):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.httpd = http.server.HTTPServer(("127.0.0.1", 0), _Relay)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.httpd.shutdown()
+
+    def smoke(self, *, resolve_rc=0, deploy_rc=0, deploy_out='{"pid": 77}', apps_rc=0,
+              log_rc=0, log_out="[]", install=False, state_rc=0):
+        self.stub("spyder", f"""
+            case "$1" in
+              resolve)  echo '{{"alias":"Dev"}}'; exit {resolve_rc} ;;
+              deploy)   echo '{deploy_out}'; exit {deploy_rc} ;;
+              list-apps) echo '[{{"bundle_id":"com.example.app"}}]'; exit {apps_rc} ;;
+              device-state) echo '{{"foreground_app":"com.example.app"}}'; exit {state_rc} ;;
+              log)      echo '{log_out}'; exit {log_rc} ;;
+            esac
+            exit 0
+            """)
+        args = ["bash", str(ROOT / "tools/smoke-test.sh"), "--device", "Dev",
+                "--bundle-id", "com.example.app", "--stream-port", str(self.port), "--timeout", "4"]
+        if install:
+            art = self.tmp / "app.ipa"
+            art.write_text("x")
+            args += ["--install", str(art)]
+        env = {"PATH": f"{self.bin}:{BASE_PATH}:/opt/homebrew/bin", "HOME": str(self.tmp)}
+        return subprocess.run(args, env=env, capture_output=True, text=True, timeout=60)
+
+    def test_control_passes(self) -> None:
+        r = self.smoke()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_resolve_unexpected_exit_fails(self) -> None:
+        r = self.smoke(resolve_rc=5)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("exited 5", r.stdout)
+
+    def test_deploy_exit_zero_without_pid_fails(self) -> None:
+        r = self.smoke(deploy_out="{}", install=True)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("no pid", r.stdout)
+
+    def test_deploy_with_pid_passes(self) -> None:
+        r = self.smoke(install=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_list_apps_unexpected_exit_fails(self) -> None:
+        r = self.smoke(apps_rc=7)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    def test_non_json_log_payload_fails(self) -> None:
+        r = self.smoke(log_out="this is not json")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("not a JSON list", r.stdout)
+
+    def test_log_probe_that_did_not_run_fails(self) -> None:
+        for rc in (10, 11, 12, 3):
+            with self.subTest(rc=rc):
+                r = self.smoke(log_rc=rc)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    def test_documented_fail_code_still_fails(self) -> None:
+        r = self.smoke(deploy_rc=22, install=True)
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_device_state_unavailable_fails(self) -> None:
+        r = self.smoke(state_rc=9)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+
+
+# ── render-on-demand-check.sh ────────────────────────────────────────
+
+class RenderOnDemandTests(Case):
+    def tree(self, app_body: str) -> Path:
+        root = self.tmp / "tree"
+        (root / "tools").mkdir(parents=True)
+        (root / "sample/tiltbuggy/bin").mkdir(parents=True)
+        shutil.copy(ROOT / "tools/render-on-demand-check.sh", root / "tools/")
+        app = root / "sample/tiltbuggy/bin/tiltbuggy"
+        app.write_text("#!/bin/bash\n" + textwrap.dedent(app_body))
+        app.chmod(0o755)
+        return root / "tools/render-on-demand-check.sh"
+
+    def run_desktop(self, app_body: str):
+        script = self.tree(app_body)
+        return subprocess.run(["bash", str(script), "--settle", "1", "--window", "1"],
+                              env={"PATH": BASE_PATH, "HOME": str(self.tmp)},
+                              capture_output=True, text=True, timeout=60)
+
+    def test_idle_with_ticks_passes(self) -> None:
+        r = self.run_desktop('echo "render-on-demand ON"; echo "tick: 60"; sleep 30\n')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_no_tick_line_fails(self) -> None:
+        r = self.run_desktop('echo "render-on-demand ON"; sleep 30\n')
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("no 'tick:'", r.stdout)
+
+    def test_still_ticking_fails(self) -> None:
+        r = self.run_desktop('echo "render-on-demand ON"; while :; do echo "tick: 1"; sleep 0.2; done\n')
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    def test_busy_cpu_fails(self) -> None:
+        r = self.run_desktop('echo "render-on-demand ON"; echo "tick: 1"; while :; do :; done\n')
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("exceeds 15%", r.stdout)
+
+    # device arm: spyder stand-in with a frames_presented counter in $STATE.
+    def run_device(self, *, perf_ok=True, idle_flat=True, advances=True, tap_ok=True):
+        self.set_state("n", "100")
+        self.stub("spyder", f"""
+            n=$(cat "$STATE/n")
+            case "$1" in
+              app-perf-get)
+                [ {1 if perf_ok else 0} = 0 ] && exit 3
+                echo "{{\\"counters\\": {{\\"frames_presented\\": $n}}}}"
+                [ {1 if not idle_flat else 0} = 1 ] && echo $((n+5)) > "$STATE/n"
+                exit 0 ;;
+              input-tap)
+                [ {1 if tap_ok else 0} = 0 ] && exit 4
+                [ {1 if advances else 0} = 1 ] && echo $((n+50)) > "$STATE/n"
+                exit 0 ;;
+            esac
+            exit 0
+            """)
+        script = self.tree("sleep 1\n")
+        env = {"PATH": f"{self.bin}:{BASE_PATH}", "HOME": str(self.tmp), "STATE": str(self.state),
+               "WAKE_S": "0"}
+        return subprocess.run(["bash", str(script), "--device", "Dev", "--settle", "0", "--window", "0"],
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def test_device_control_passes(self) -> None:
+        self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
+        r = self.run_device()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_device_cannot_sample_fails(self) -> None:
+        self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
+        r = self.run_device(perf_ok=False)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("could not sample", r.stdout)
+
+    def test_device_idle_not_flat_fails(self) -> None:
+        self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
+        r = self.run_device(idle_flat=False)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("advanced while the screen was static", r.stdout)
+
+    def test_device_no_advance_after_input_fails(self) -> None:
+        self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
+        r = self.run_device(advances=False)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("did not advance after input", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

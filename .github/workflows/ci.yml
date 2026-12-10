@@ -15,6 +15,7 @@
 #                              (or the generated dispatch it exercises) fails here.
 #   macos-unit-test  macos    make unit-test release-surface-test
 #                              release-surface-oracle-test ndk-discovery-test
+#                              matrix-check-test
 #                              (the doctest suite; ndk-discovery-test needs the
 #                              macOS /bin/bash 3.2 its cases are about)
 #
@@ -114,3 +115,4 @@ jobs:
           release-surface-test
           release-surface-oracle-test
           ndk-discovery-test
+          matrix-check-test
