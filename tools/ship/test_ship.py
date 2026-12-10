@@ -43,7 +43,7 @@ if a[:2] == ['secret', 'missing']:
 lane = a[a.index('--') + 1]
 if lane == os.environ.get('FAIL_LANE'):
     sys.exit(37)
-if lane == 'build_ipa':
+if lane == 'build_ipa' and not os.environ.get('NO_IPA'):
     opt = dict(x.split(':', 1) for x in a[a.index('--') + 2:])
     project = pathlib.Path(opt['project'])
     if not project.is_absolute():
@@ -249,6 +249,13 @@ class CredentialFrontDoor(Fixture):
         self.assertEqual([a[-1] for a in self.spyder() if a[0] == 'secret'], ['match'])
         self.assertEqual(self.lanes(), ['build_ipa'])
 
+    def test_alpha_dry_run_fails_without_an_ipa(self):
+        # 🎯T213: fastlane exiting 0 is not proof of an .ipa; a dry run must not
+        # claim a build it cannot show.
+        out = self.run_script('release', '--lane', 'alpha', code=1, SHIP_DRY_RUN='1', NO_IPA='1')
+        self.assertIn('no .ipa in', out)
+        self.assertNotIn('built (', out)
+
     def test_make_checks_before_codegen(self):
         for args, env in [(('ship-alpha',), {'MISSING': 'match'}),
                           (('ship-beta', 'VERSION=1.2.3'), {'MISSING': 'pilot'}),
@@ -358,6 +365,13 @@ class TaggedWorktreeBuild(Fixture):
         self.run_script('worktree', '--remove', str(wt))
         self.assert_worktree_removed('v1.1.0')
         self.assert_outputs('v1.1.0', sha)
+
+    def test_build_fails_when_fastlane_writes_no_ipa(self):
+        # 🎯T213: build.sh checks the output directory, not fastlane's exit code.
+        self.commit_marker('tagged')
+        self.git('tag', '-a', 'v1.1.1', '-m', 'v1.1.1')
+        out = self.run_script('build', '--tag', 'v1.1.1', '--lane', 'release', code=1, NO_IPA='1')
+        self.assertIn('no .ipa is in', out)
 
     def test_codegen_failure_in_tag_stops_before_fastlane(self):
         with (self.root / 'Makefile').open('a') as f:

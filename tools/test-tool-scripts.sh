@@ -5,8 +5,9 @@
 # Each case runs the real script against a fixture that makes it fail and
 # asserts a non-zero status, then against a fixture that makes it succeed and
 # asserts zero — a script that always exits 0 and one that always exits 1 both
-# fail here. Covers wire-icons.py, ship/build.sh, ship/release.sh (alpha
-# dry-run and first_ipa), patch-dawn.py, vkprobe/build-cli.sh --run (with a
+# fail here. Covers wire-icons.py, ship/release.sh first_ipa (the ship
+# scripts themselves are in tools/ship/test_ship.py), patch-dawn.py,
+# vkprobe/build-cli.sh --run (with a
 # fake adb: no device is touched) and the static acceptance on
 # sample/tiltbuggy/oracle/build.sh.
 #
@@ -109,50 +110,12 @@ expect_status nonzero "patch-dawn with one snippet absent" python3 -I "$PD" "$da
 case "$LAST_OUT" in *"Dawn patches applied."*) fail "printed the success line despite an absent snippet" ;; *) pass "no success line when a snippet is absent" ;; esac
 expect_status nonzero "patch-dawn on an empty tree" python3 -I "$PD" "$WORK/dawn-missing"
 
-# ── ship scripts, against a throwaway repo and a stub `bundle` ───────────
+# ── ship scripts ─────────────────────────────────────────────────────────
+# build.sh / release.sh exiting non-zero when fastlane writes no .ipa are
+# covered by tools/ship/test_ship.py (fake spyder front door, 🎯T183/🎯T202):
+# test_build_fails_when_fastlane_writes_no_ipa and
+# test_alpha_dry_run_fails_without_an_ipa.
 echo "── tools/ship ──"
-repo="$WORK/shiprepo"
-mkdir -p "$repo/tools/ship"
-cp "$TOOLS"/ship/*.sh "$repo/tools/ship/"
-git -C "$repo" init -q
-git -C "$repo" -c user.name=t -c user.email=t@t add -A
-git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m init
-git -C "$repo" tag v0.0.1
-# `bundle exec fastlane build_ipa …` writes an .ipa into $SHIP_OUTPUT_DIR only
-# when STUB_WRITE_IPA=1; either way it exits 0, as fastlane did in the defect.
-# An exported function, not a PATH stub: build.sh puts /usr/bin first on PATH,
-# where the real system `bundle` would win and fail for an unrelated reason.
-bundle() {
-  if [ "${STUB_WRITE_IPA:-0}" = 1 ] && [ -n "${SHIP_OUTPUT_DIR:-}" ]; then
-    mkdir -p "$SHIP_OUTPUT_DIR"; : >"$SHIP_OUTPUT_DIR/App.ipa"
-  fi
-  return 0
-}
-export -f bundle
-ship_env() {
-  env SHIP_SCHEME=S APP_STORE_CONNECT_API_KEY_KEY_ID=k \
-    APP_STORE_CONNECT_API_KEY_ISSUER_ID=i APP_STORE_CONNECT_API_KEY_KEY_PATH=p MATCH_PASSWORD=m "$@"
-}
-
-rm -rf "$repo/build"
-expect_status nonzero "ship/build.sh when fastlane returns 0 but writes no .ipa" \
-  ship_env STUB_WRITE_IPA=0 "$repo/tools/ship/build.sh" --tag v0.0.1 --lane alpha --keep-worktree
-# Must fail because of the missing .ipa, not for some unrelated reason.
-case "$LAST_OUT" in *"no .ipa is in"*) pass "build.sh named the missing .ipa" ;; *) fail "build.sh failed, but not for the missing .ipa"; echo "$LAST_OUT" | sed 's/^/      | /' >&2 ;; esac
-rm -rf "$repo/build"; git -C "$repo" worktree prune
-expect_status zero    "ship/build.sh when an .ipa is written" \
-  ship_env STUB_WRITE_IPA=1 "$repo/tools/ship/build.sh" --tag v0.0.1 --lane alpha
-rm -rf "$repo/build"; git -C "$repo" worktree prune
-
-expect_status nonzero "ship/release.sh alpha SHIP_DRY_RUN=1 with no .ipa" \
-  ship_env SHIP_DRY_RUN=1 STUB_WRITE_IPA=0 "$repo/tools/ship/release.sh" --lane alpha
-case "$LAST_OUT" in *"built but NOT uploaded"*|*" built ("*) fail "dry run claimed a build that produced no .ipa" ;; *) pass "dry run does not claim a build" ;; esac
-case "$LAST_OUT" in *"no .ipa in"*) pass "release.sh named the missing .ipa" ;; *) fail "release.sh failed, but not for the missing .ipa"; echo "$LAST_OUT" | sed 's/^/      | /' >&2 ;; esac
-rm -rf "$repo/build"
-expect_status zero    "ship/release.sh alpha SHIP_DRY_RUN=1 with an .ipa" \
-  ship_env SHIP_DRY_RUN=1 STUB_WRITE_IPA=1 "$repo/tools/ship/release.sh" --lane alpha
-rm -rf "$repo/build"
-
 # first_ipa, extracted from release.sh so the function under test is the shipped one.
 eval "$(sed -n '/^first_ipa() {/,/^}/p' "$TOOLS/ship/release.sh")"
 mkdir -p "$WORK/ipa-empty" "$WORK/ipa-has"; : >"$WORK/ipa-has/X.ipa"
