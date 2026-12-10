@@ -47,6 +47,7 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -925,6 +926,18 @@ SokolContext::SokolContext(const SokolConfig& config) {
 
     ge_vk_result probe;
     bool accept = (ge_vk_probe(&probe) == GE_VK_ACCEPT);
+    // 🎯T205.1 GE_ANDROID_RENDERER=gles takes the GLES path on a device
+    // that would pick Vulkan, so a check can exercise both backends' surface
+    // handling on one device. Launch environment (intent extras) only; any
+    // other value is ignored.
+    if (accept) {
+        const char* forced = std::getenv("GE_ANDROID_RENDERER");
+        if (forced && std::strcmp(forced, "gles") == 0) {
+            SPDLOG_INFO("ge_vk_probe: ACCEPT_VULKAN (device \"{}\"), GLES forced by "
+                        "GE_ANDROID_RENDERER=gles", probe.device_name);
+            accept = false;
+        }
+    }
     if (accept) {
         SPDLOG_INFO("ge_vk_probe: ACCEPT_VULKAN (device \"{}\")", probe.device_name);
         auto vk = std::make_unique<VkM>();

@@ -47,6 +47,7 @@
 #include "render/LifecycleInject.h"   // ge::detail::injectMemoryWarning
 #include "render/SensorControl.h"     // fine-grained accel stream authority
 #include "render/ScreenshotBridge.h"  // ge::detail::captureFrameRGBA
+#include "sokol_gfx.h"                 // 🎯T205.1 gfx_stats
 
 #endif  // NDEBUG
 
@@ -614,6 +615,31 @@ void registerBuiltins() {
     });
     reg("audio_status", [](const nlohmann::json&) {
         return nlohmann::json{{"muted", ge::audio::outputMuted()}, {"scope", "process"}};
+    });
+
+    // 🎯T205.1 Live sokol objects per pool, and sokol's commit count. A
+    // soak that folds and unfolds a running app reads this before and after
+    // and checks the counts come back (no resource leaked by a surface
+    // rebuild) and the commit count moved (the app is still drawing, not
+    // frozen on its last frame). Read on the game thread: sokol is not
+    // thread-safe. Process-wide (one sokol device per process).
+    reg("gfx_stats", [](const nlohmann::json& p) {
+        return runOnGameThread(rpcSessionId(p), [] {
+            if (!sg_isvalid()) throw Error{-32000, "gfx_stats: sokol is not set up"};
+            const sg_stats s = sg_query_stats();
+            auto pool = [](const sg_total_resource_stats& r) {
+                return nlohmann::json{{"alive", r.alive}, {"free", r.free}};
+            };
+            return nlohmann::json{
+                {"commits", s.prev_frame.frame_index},
+                {"buffers", pool(s.total.buffers)},
+                {"images", pool(s.total.images)},
+                {"samplers", pool(s.total.samplers)},
+                {"views", pool(s.total.views)},
+                {"shaders", pool(s.total.shaders)},
+                {"pipelines", pool(s.total.pipelines)},
+            };
+        });
     });
 
     // ── tweaks (🎯T91.2) ──
