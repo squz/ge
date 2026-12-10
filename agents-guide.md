@@ -800,7 +800,12 @@ go there.
   swizzle's library file is bundled into `libge` from v0.3.0; consumers don't need to add it
   to their build. The specific `wire::kOrientation*` value is currently a boolean
   ("lock yes/no") — *which* orientation gets locked is the plist's job. See `CLAUDE.md`'s
-  "iOS orientation lock (iPadOS 26+)" section for the full background.
+  "iOS orientation lock (iPadOS 26+)" section for the full background. With no lock
+  (`orientation = 0`) ge follows the plist list itself (🎯T120): never set
+  `SDL_HINT_ORIENTATIONS` in a consumer.
+
+- **iOS status bar is hidden by default (🎯T162).** No plist key or code needed;
+  `SessionHostConfig.showStatusBar = true` is the opt-out, `immersive = true` hides it regardless.
 
 - **`stream_addr` is consumed-once on Android.** Pass it via `--es stream_addr "host:port"` (legacy: `ged_addr`) to
   `am start`. Subsequent launches without the flag fall through to QR scan. The matrix-cell harness

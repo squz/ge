@@ -238,10 +238,17 @@ int main(int argc, char* argv[]) {
     // 🎯T231 TILTBUGGY_ORIENTATION=portrait: a portrait-locked tiltbuggy, the
     // stand-in for a portrait game (MultiMaze) in the fold and rotation
     // checks. TILTBUGGY_ROTATE_MIN_ASPECT overrides rotateMinAspect.
+    // 🎯T120 TILTBUGGY_ORIENTATION=free: no lock, so the app follows its
+    // Info.plist UISupportedInterfaceOrientations (the iOS no-lock check).
     const char* orient = std::getenv("TILTBUGGY_ORIENTATION");
-    const uint8_t lock = orient && std::strcmp(orient, "portrait") == 0
-                             ? wire::kOrientationPortrait
-                             : wire::kOrientationAnyLandscape;
+    const uint8_t lock = orient && std::strcmp(orient, "portrait") == 0 ? wire::kOrientationPortrait
+                         : orient && std::strcmp(orient, "free") == 0   ? uint8_t(0)
+                                                                        : wire::kOrientationAnyLandscape;
+    // 🎯T162 TILTBUGGY_IMMERSIVE=0 drops immersive, to see ge's default
+    // status-bar handling; TILTBUGGY_STATUS_BAR=1 asks for the bar (opt-out).
+    const char* imm = std::getenv("TILTBUGGY_IMMERSIVE");
+    const bool immersive = !(imm && std::strcmp(imm, "0") == 0);
+    const bool showStatusBar = std::getenv("TILTBUGGY_STATUS_BAR") != nullptr;
     float rotateMinAspect = 1.25f;
     if (const char* a = std::getenv("TILTBUGGY_ROTATE_MIN_ASPECT")) rotateMinAspect = std::strtof(a, nullptr);
     // spdlog logs flow to platform-native channels via ge::log::install,
@@ -1021,7 +1028,8 @@ int main(int argc, char* argv[]) {
         .rotateMinAspect = rotateMinAspect,
         .disableScreenSaver = true,
         .parallaxFactor = state.parallaxFactor,
-        .immersive = true,
+        .immersive = immersive,
+        .showStatusBar = showStatusBar,
     });
     return 0;
 }
