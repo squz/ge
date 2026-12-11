@@ -2,7 +2,7 @@
 
 **Pre-1.0 stability tracking for the `ge` engine.**
 
-Snapshot as of: **v0.94.0** (engine `layout` app-channel slice for fold/rotation checks on any ge app 🎯T205.1, `ge/TEST_LINK_DEPS`, cook identity covers every include; v0.93.0: stream pacing 🎯T224, decoded texture fallbacks 🎯T204.3, iOS status bar / orientation defaults 🎯T162/🎯T120, store-ready templates 🎯T225/🎯T228, protocol v12).
+Snapshot as of: **v0.95.0** (Android IAP: queries wait for the Play Billing connection and reconnect after a drop 🎯T65.8; v0.94.0: engine `layout` slice 🎯T205.1, `ge/TEST_LINK_DEPS`; v0.93.0: stream pacing 🎯T224, decoded texture fallbacks 🎯T204.3, iOS status bar / orientation defaults 🎯T162/🎯T120, store-ready templates 🎯T225/🎯T228, protocol v12).
 
 ---
 
