@@ -100,16 +100,17 @@ int main() {
     sg_setup(&sgd);
     CHECK(sg_isvalid());
 
-    // ge 🎯T204.9: the impersonated Metal caps stop at the last format the
-    // command-stream wire can name. ASTC 4x4 / ETC2 / EAC are sampleable;
-    // ASTC 5x5..12x12 are not (spyder's player aborts on them).
+    // ge 🎯T240: the impersonated Metal caps cover every ASTC size, ETC2 and
+    // EAC, as Apple-silicon Metal does. Which of them a glass is sent is the
+    // per-session filter's call (section 5): ASTC past 4x4 needs the
+    // player's kTexFmtAstcLarge bit.
     CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_RGBA).sample);
     CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_SRGBA).sample);
     CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ETC2_RGBA8).sample);
     CHECK(sg_query_pixelformat(SG_PIXELFORMAT_EAC_R11).sample);
-    CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_5x5_RGBA).sample);
-    CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
-    CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_12x12_SRGBA).sample);
+    CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_5x5_RGBA).sample);
+    CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
+    CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_12x12_SRGBA).sample);
 
     // Create resources BEFORE beginFrame (like game init / factory(ctx)).
     const float verts[9] = {0.f, 0.5f, 0.f, -0.5f, -0.5f, 0.f, 0.5f, -0.5f, 0.f};
@@ -374,11 +375,10 @@ int main() {
         wire::PlayerCapabilities noCompress{};
         noCompress.sokolBackend = wire::kSokolBackendVulkan;
         noCompress.textureFormats = wire::kTexFmtNone;
-        // The headless dummy backend reports ASTC only up to 4x4: larger
-        // blocks have no value on the v12 wire (spyder's player sokol ends at
-        // ASTC 4x4; 🎯T204.9, ce362cf), whatever the glass says.
+        // With no session the headless dummy backend reports every ASTC
+        // size, as Metal does; the per-glass filter narrows it (🎯T240).
         CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_RGBA).sample);
-        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
+        CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
         sokol::setSessionPlayerCaps(true, noCompress);
         CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
         CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_RGBA).sample);
@@ -390,9 +390,19 @@ int main() {
         astcOnly.textureFormats = wire::kTexFmtAstc;
         sokol::setSessionPlayerCaps(true, astcOnly);
         CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_4x4_RGBA).sample);
-        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);   // host bound
-        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_12x12_SRGBA).sample); // host bound
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);   // no kTexFmtAstcLarge
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_12x12_SRGBA).sample); // no kTexFmtAstcLarge
         CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ETC2_RGBA8).sample);
+        // 🎯T240 A player whose sokol knows ASTC past 4x4 gets it.
+        wire::PlayerCapabilities astcLarge = astcOnly;
+        astcLarge.textureFormats = wire::kTexFmtAstc | wire::kTexFmtAstcLarge;
+        sokol::setSessionPlayerCaps(true, astcLarge);
+        CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
+        CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ASTC_12x12_SRGBA).sample);
+        // The bit alone is not ASTC support.
+        astcLarge.textureFormats = wire::kTexFmtAstcLarge;
+        sokol::setSessionPlayerCaps(true, astcLarge);
+        CHECK(!sg_query_pixelformat(SG_PIXELFORMAT_ASTC_8x8_RGBA).sample);
         sokol::setSessionPlayerCaps(false, {});
         CHECK(sg_query_pixelformat(SG_PIXELFORMAT_ETC2_RGBA8).sample);
     }

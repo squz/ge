@@ -20,6 +20,9 @@ struct PlayerTextureCaps {
     bool astc = false;
     bool etc2 = false;
     bool eacR11 = false;
+    // 🎯T240 The player's sokol knows ASTC 5x5–12x12 (wire::kTexFmtAstcLarge);
+    // without it those enums abort the player, whatever its GPU samples.
+    bool astcLarge = false;
 };
 
 // Parse a SP2K PlayerCapabilities payload (payload AFTER wire::MessageHeader).
@@ -127,6 +130,7 @@ inline PlayerTextureCaps textureCapsFromPlayer(const wire::PlayerCapabilities& c
         .astc   = (caps.textureFormats & wire::kTexFmtAstc) != 0,
         .etc2   = (caps.textureFormats & wire::kTexFmtEtc2) != 0,
         .eacR11 = (caps.textureFormats & wire::kTexFmtEacR11) != 0,
+        .astcLarge = (caps.textureFormats & wire::kTexFmtAstcLarge) != 0,
     };
 }
 

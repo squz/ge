@@ -18,14 +18,13 @@
 //     textures, sampleable BC / ETC2 / EAC / ASTC, and Metal's feature set.
 //     Without that, ASTC tile pyramids and cubemaps are refused as
 //     "not sampleable" and large textures fail validation.
-//   - Except where the command stream cannot follow. A headless server only
-//     serves command-stream glasses, and a format past
-//     GE_CMDSTREAM_LAST_PIXEL_FORMAT has no value on the v12 wire: spyder's
-//     player vendors a sokol whose enum ends at ASTC 4x4, and its
-//     sg_make_image asserts on anything later (an ASTC 8x8 yourworld2
-//     cubemap aborted the Pixel Tablet's player, ge 🎯T204.9). Those formats
-//     stay unsampleable here, so a game that asks picks a pack the glass can
-//     decode.
+//   - Which of these a given glass can be sent is not decided here: once a
+//     command-stream session has the player's capability record, sokol's
+//     sg_query_pixelformat answers for that glass (SokolRecord.cpp,
+//     playerSupportsPixelFormat). ASTC past 4x4 needs the player's
+//     wire::kTexFmtAstcLarge bit (🎯T240): an older player's sokol ends at
+//     ASTC 4x4 and aborts on later enums (a yourworld2 ASTC 8x8 cubemap
+//     aborted the Pixel Tablet's player, ge 🎯T204.9).
 
 #define SOKOL_GFX_API_DECL static
 #define SOKOL_API_IMPL static
@@ -35,9 +34,9 @@
 #define SOKOL_IMPL
 #include "sokol_gfx.h"          // IMPL only (public section already guarded)
 
-// The last sokol pixel format a command-stream glass can be sent (see above).
-// Raise it only with a wire capability for the formats after it.
-#define GE_CMDSTREAM_LAST_PIXEL_FORMAT SG_PIXELFORMAT_ASTC_4x4_SRGBA
+// The last block-compressed format the host stands in for: all of ASTC. The
+// per-glass filter (see above) narrows it for each session.
+#define GE_CMDSTREAM_LAST_PIXEL_FORMAT SG_PIXELFORMAT_ASTC_12x12_SRGBA
 
 // The backend a headless server stands in for.
 #define GE_DUMMY_IMPERSONATED_BACKEND SG_BACKEND_METAL_MACOS
@@ -71,7 +70,7 @@ static void ge_dummy_impersonate_metal_caps(void) {
 
     // Every block-compressed format (BC1 .. ASTC 12x12) is the tail of the
     // pixel-format enum; Apple-silicon Metal samples and filters all of them,
-    // but only those up to GE_CMDSTREAM_LAST_PIXEL_FORMAT can reach a glass.
+    // and the per-glass filter in SokolRecord.cpp narrows them per session.
     for (int i = SG_PIXELFORMAT_BC1_RGBA; i <= GE_CMDSTREAM_LAST_PIXEL_FORMAT; i++) {
         _sg_pixelformat_sf(&_sg.formats[i]);
     }

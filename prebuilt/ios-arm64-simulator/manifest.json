@@ -153,7 +153,7 @@
     "include/ge/MemoryFootprint.h": "7f5ea9621d6a6485a400169abacc19ce17b594fbb37dfe8363a49faac4c63301",
     "include/ge/MotionStream.h": "02faefb67d9c1420b0745b984ee53c731d6f2dba01f14ed7578ed722afb910bc",
     "include/ge/Pass.h": "dfe0a5fb6f67c81c728a6be7f217c20f1854a70420ee36147743175b8c637e5b",
-    "include/ge/Protocol.h": "bbaf584c2e8cb7d487b39a3be46a790abff0655267f51aaf87cc6b88ae2c3246",
+    "include/ge/Protocol.h": "9ae769927317518fb52a7535ee6389669c1e9afd4a52834ced61a3d587c73c35",
     "include/ge/RefreshRateBoost.h": "0a5c96808be7e4c3782d878ed58913f40563a45107bdc844df633a6bf7b2d815",
     "include/ge/RenderHost.h": "36b5b3514fc3838bb66199bbf4e5fc4315f7d65bbc8416e487cff3ad8468444f",
     "include/ge/Resource.h": "c6665367d9271bee0c7e38b3a9ae206786069cf03fba472d3c15cae64b5070c3",
