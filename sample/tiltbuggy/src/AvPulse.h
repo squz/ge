@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // AV_PULSE=1 — audio/video sync probe for streamed sessions (ge 🎯T218).
+// AV_PULSE=tap — the same pulse on every touch instead of a timer (🎯T128.11).
 //
 // Once a period (AV_PULSE_MS, default 1000) the app plays a 50 ms 2 kHz tone
 // through its own SDL audio device — opened and registered with ge::audio
@@ -17,6 +18,8 @@
 
 #include <memory>
 
+#include <SDL3/SDL_events.h>
+
 namespace tiltbuggy {
 
 class AvPulse {
@@ -26,10 +29,15 @@ public:
     ~AvPulse();
 
     void update(float dt);                    // onUpdate: fires pulses
+    // AV_PULSE=tap (🎯T128.11): pulse on each finger / mouse down instead of
+    // on a timer, so touch-to-glass latency can be read off the player's
+    // own clock (its touch time vs the flash frame's present).
+    void onEvent(const SDL_Event& e);
     void drawFlash(const ge::Context& c);     // inside the swapchain pass
 
 private:
     AvPulse();
+    void fire(const char* cause);
     struct M;
     std::unique_ptr<M> m;
 };

@@ -17,6 +17,8 @@
 #include <cstdlib>
 #include <numbers>
 #include <unistd.h>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace tiltbuggy {
@@ -43,6 +45,7 @@ struct AvPulse::M {
     float untilNext = kFirstPulseSec;
     int pulses = 0;
     int flashLeft = 0;
+    bool onTap = false;
     ge::Sprite white;
     ge::SpriteBatch batch;
 };
@@ -62,6 +65,7 @@ AvPulse::~AvPulse() {
 std::unique_ptr<AvPulse> AvPulse::fromEnv() {
     if (!std::getenv("AV_PULSE")) return nullptr;
     std::unique_ptr<AvPulse> p(new AvPulse());
+    p->m->onTap = std::string_view(std::getenv("AV_PULSE")) == "tap";
     if (const char* ms = std::getenv("AV_PULSE_MS"); ms && std::atoi(ms) > 0)
         p->m->period = float(std::atoi(ms)) / 1000.0f;
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
@@ -85,22 +89,37 @@ std::unique_ptr<AvPulse> AvPulse::fromEnv() {
         p->m->tone[size_t(i)] = kAmplitude * env *
             std::sin(2.0f * std::numbers::pi_v<float> * kToneHz * float(i) / kRate);
     }
-    SPDLOG_INFO("AvPulse: on — {:.0f} ms tone + flash every {:.2f}s (device {}, driver {})",
-                kToneSec * 1000, p->m->period, p->m->dev, SDL_GetCurrentAudioDriver());
+    SPDLOG_INFO("AvPulse: on — {:.0f} ms tone + flash {} (device {}, driver {})",
+                kToneSec * 1000,
+                p->m->onTap ? std::string("on every touch")
+                            : fmt::format("every {:.2f}s", p->m->period),
+                p->m->dev, SDL_GetCurrentAudioDriver());
     return p;
 }
 
 void AvPulse::update(float dt) {
+    if (m->onTap) return;
     m->untilNext -= dt;
     if (m->untilNext > 0.0f) return;
     m->untilNext += m->period;
+    fire("timer");
+}
+
+void AvPulse::onEvent(const SDL_Event& e) {
+    if (!m->onTap) return;
+    if (e.type == SDL_EVENT_FINGER_DOWN ||
+        (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.which != SDL_TOUCH_MOUSEID))
+        fire("tap");
+}
+
+void AvPulse::fire(const char* cause) {
     if (m->stream)
         SDL_PutAudioStreamData(m->stream, m->tone.data(),
                                int(m->tone.size() * sizeof(float)));
     using namespace std::chrono;
     const auto us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
     m->flashLeft = kFlashFrames;
-    SPDLOG_INFO("AVPULSE pid={} n={} event_us={}", getpid(), ++m->pulses, us);
+    SPDLOG_INFO("AVPULSE pid={} n={} event_us={} cause={}", getpid(), ++m->pulses, us, cause);
 }
 
 void AvPulse::drawFlash(const ge::Context& c) {

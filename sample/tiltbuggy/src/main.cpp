@@ -793,6 +793,7 @@ int main(int argc, char* argv[]) {
             },
             .onEvent = [&, ctx](const SDL_Event& e) {
                 SPDLOG_INFO("onEvent type=0x{:x}", e.type);
+                if (state.avPulse) state.avPulse->onEvent(e);  // 🎯T128.11 AV_PULSE=tap
                 if (state.textField && state.textField->handleEvent(e, ctx)) {
                     if (state.renderOnDemand) ctx.requestRedraw();
                     return;
