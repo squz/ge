@@ -44,7 +44,14 @@ android_fold_emulator() {
     fi
     if [[ -z "$dev" ]]; then
         spyder emu boot "${GE_FOLD_AVD:-spyder_fold}"
-        dev="$(adb devices | awk '/^emulator-/{print $1; exit}')"
+        # adb can list the new emulator after the boot call returns: keep
+        # looking, or the wait below polls an empty serial forever.
+        for _ in $(seq 1 180); do
+            dev="$(adb devices | awk '/^emulator-[0-9]+\tdevice/{print $1; exit}')"
+            [[ -n "$dev" ]] && break
+            sleep 1
+        done
+        [[ -n "$dev" ]] || { echo "fold-cell: no emulator appeared after booting ${GE_FOLD_AVD:-spyder_fold}" >&2; exit 1; }
     fi
     until adb -s "$dev" shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done
 }
