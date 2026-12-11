@@ -748,8 +748,18 @@ Display scan-out is not included.
 
 On Wi-Fi the H.264 tail is long: a 16 Mb/s keyframe-sized burst waits behind the radio. The command stream's frames are ~20 KB.
 
-Owed: an iPhone (needs spyder v0.124's iOS touch probe). The H.264 figure
-after 🎯T128.10 is retaken with the same tool.
+**iPhone 13 (iOS 27.2.1), spyder v0.124.0 `launch_player touch_probe=true`,
+usbmux relay (USB), taps via WebDriverAgent, 15 per rung. Player log copied
+from the app's `Documents/player.log`:**
+
+| Rung | Touch → glass median | mean | p90 | min–max | touch → sent | pulse → emit |
+|---|---|---|---|---|---|---|
+| Command stream (Metal) | 63.2 ms | 61.7 | 75.0 | 48.3–81.0 | 15.7 ms | 0.1 ms |
+| H.264 | 60.2 ms | 64.8 | 84.1 | 39.1–182.5 | 9.4 ms | 4.2 ms |
+
+Owed: the iPhone over Wi-Fi. Pigeon's relay leg needs the TCP-framed tunnel
+on this network, and the iOS player has no such tunnel to a public relay
+without USB. The H.264 figure is retaken with the same tool after 🎯T128.10.
 
 ## Compressed blobs and the durable player cache (🎯T204.9, 🎯T128.5)
 
