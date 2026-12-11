@@ -739,9 +739,17 @@ Display scan-out is not included.
 | Command stream (Vulkan) | 78.1 ms | 74.3 | 93.7 | 48.8–98.1 | 3.0 ms | 0.1 ms |
 | H.264 (2048×1280, 16 Mb/s) | 63.0 ms | 63.2 | 72.3 | 52.4–74.1 | 10.5 ms | 5.3 ms |
 
-Owed: an iPhone (needs spyder v0.124's iOS touch probe); the Wi-Fi relay
-path (these runs used adb reverse over USB); the H.264 figure after
-🎯T128.10 is retaken with the same tool.
+**Same day, over Wi-Fi:** pigeon's LAN path (`pigeon: session up … path lan`), with the relay leg as QUIC framed over TCP. 15 taps per rung:
+
+| Rung | Touch → glass median | mean | p90 | min–max | touch → sent | pulse → emit |
+|---|---|---|---|---|---|---|
+| Command stream (Vulkan) | 51.6 ms | 60.9 | 94.9 | 34.1–122.1 | 1.3 ms | 0.1 ms |
+| H.264 (2048×1280, 16 Mb/s) | 73.4 ms | 102.4 | 210.5 | 53.6–237.6 | 9.7 ms | 7.1 ms |
+
+On Wi-Fi the H.264 tail is long: a 16 Mb/s keyframe-sized burst waits behind the radio. The command stream's frames are ~20 KB.
+
+Owed: an iPhone (needs spyder v0.124's iOS touch probe). The H.264 figure
+after 🎯T128.10 is retaken with the same tool.
 
 ## Compressed blobs and the durable player cache (🎯T204.9, 🎯T128.5)
 
