@@ -22,7 +22,7 @@ reservation held for the whole cell:
      require a mean presented rate >= 55 fps with every second on cmdstream;
   5. tap the device and require the server to log the press (ge's
      "glass press #N reached server" line);
-  6. the parity oracle (🎯T204.7) — see PARITY_BLOCKED below;
+  6. the parity oracle (🎯T204.7): server render vs the player's replay of frame PARITY_SEQ;
   7. on any exit: terminate the player (spyder drops its relay forward), stop
      the server's process group, release the reservation.
 
@@ -71,18 +71,16 @@ RESERVE_TTL_S = 1200
 
 FOLD_AVD = os.environ.get("STREAM_MATRIX_FOLD_AVD", "spyder_fold")
 
-# The parity oracle (🎯T204.7) needs the player's frame for one sequence
-# number. spyder's player writes it only when SPYDER_PARITY_OUT_DIR and
-# SPYDER_PARITY_SEQ are in its environment, and the path is used verbatim.
-# On a phone or tablet there is no way to get that environment in through
-# `launch_player` (it injects only the stream address and server name), and no
-# device-writable directory to name. Until spyder grows that path, a device
-# cell reports parity as blocked — and so cannot pass.
-PARITY_BLOCKED = (
-    "blocked: spyder's player writes its parity frame only from env "
-    "SPYDER_PARITY_OUT_DIR/SPYDER_PARITY_SEQ, which launch_player cannot pass "
-    "to a device (proposed spyder target)"
-)
+# The parity oracle (🎯T204.7) compares the server's own render of one frame
+# (GE_PARITY_OUT_DIR / GE_PARITY_FRAME_SEQ → server_<seq>.png) with the
+# player's replay of it. spyder ≥ v0.124.0 carries the request to a device:
+# launch_player parity_seq=N makes the player save that frame in its own
+# container, and pull_parity_frame copies it to the host.
+PARITY_SEQ = int(os.environ.get("STREAM_MATRIX_PARITY_SEQ", "240"))
+PARITY_ORACLE = GE_ROOT / "tools" / "parity-oracle.py"
+# Player sokol backend (server log "backend=N(name)") → oracle tolerance class.
+PARITY_BACKEND = {"metal_macos": "metal", "metal_ios": "metal", "metal_simulator": "metal",
+                  "vulkan": "vulkan", "gles3": "gles3"}
 
 GAMES = {
     "tiltbuggy": GE_ROOT / "sample" / "tiltbuggy",
@@ -144,6 +142,24 @@ def spyder_json(*args: str, timeout: float = 180.0):
     return json.loads(cp.stdout)
 
 
+def spyder_rest(tool: str, body: dict, timeout: float = 300.0) -> dict:
+    """POST a spyder verb the CLI has no flag for (launch_player parity_seq,
+    pull_parity_frame) to the daemon's REST API and return its JSON result."""
+    req = urllib.request.Request(f"http://{RELAY}/api/v1/{tool}", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.load(r)
+    if isinstance(data, dict) and data.get("isError"):
+        raise RuntimeError(f"spyder {tool}: {data.get('content')}")
+    if isinstance(data, dict) and "content" in data:
+        text = "".join(c.get("text", "") for c in data["content"] if isinstance(c, dict))
+        try:
+            return json.loads(text)
+        except ValueError:
+            raise RuntimeError(f"spyder {tool}: {text[:300]}")
+    return data
+
+
 def relay_servers() -> list[str]:
     try:
         with urllib.request.urlopen(f"http://{RELAY}/stream/servers", timeout=5) as r:
@@ -184,12 +200,58 @@ def cmd_build_server(game: str) -> int:
     return 0
 
 
+def parity_check(device: str, bundle: str | None, parity_dir: Path, backend: str | None,
+                 out: Path, stem: str) -> dict:
+    """🎯T204.7 on a device: the server's server_<seq>.png against the player's
+    player_<seq>.png pulled from its container, at the player backend's tolerance."""
+    server_png = parity_dir / f"server_{PARITY_SEQ}.png"
+    player_png = parity_dir / f"player_{PARITY_SEQ}.png"
+    tol = PARITY_BACKEND.get(backend or "")
+    if tol is None:
+        return {"pass": False, "error": f"no parity tolerance for player backend {backend!r}"}
+    if not wait_for(server_png.exists, 30):
+        return {"pass": False, "error": f"server wrote no {server_png.name} (frame {PARITY_SEQ} never rendered?)"}
+    body = {"device": device, "seq": PARITY_SEQ, "out": str(player_png), "owner": OWNER}
+    if bundle:
+        body["bundle_id"] = bundle
+    # The player saves the PNG only once it has drawn that frame, and a pull
+    # can land mid-write: retry until the copy is a whole PNG (its IEND chunk
+    # is the last thing written).
+    pulled, err = None, ""
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        try:
+            pulled = spyder_rest("pull_parity_frame", body, timeout=120)
+            if player_png.exists() and player_png.read_bytes()[-12:][4:8] == b"IEND":
+                break
+            err = "pulled a partial PNG (player still writing)"
+        except (OSError, RuntimeError, ValueError) as e:
+            err = str(e)
+        pulled = None
+        time.sleep(2)
+    if pulled is None:
+        return {"pass": False, "error": f"pull_parity_frame: {err}"}
+    if not player_png.exists():
+        return {"pass": False, "error": f"pull_parity_frame wrote nothing at {player_png}", "pulled": pulled}
+    cp = run([sys.executable, str(PARITY_ORACLE), "--server", str(server_png), "--player", str(player_png),
+              "--backend", tol, "--json", "--diff-out", str(out / f"{stem}.parity-diff.png")])
+    try:
+        verdict = json.loads(cp.stdout)
+    except ValueError:
+        return {"pass": False, "error": f"parity oracle gave no JSON (exit {cp.returncode}): {cp.stderr[-300:]}"}
+    return {"pass": cp.returncode == 0, "seq": PARITY_SEQ, "backend": tol,
+            **{k: verdict.get(k) for k in ("psnr_db", "mean_diff", "pct_over_tol", "reason") if k in verdict}}
+
+
 # ── one cell ────────────────────────────────────────────────────────────────
 
 class Server:
-    def __init__(self, info: dict, name: str, log_path: Path):
+    def __init__(self, info: dict, name: str, log_path: Path, parity_dir: Path | None = None):
         env = os.environ.copy()
         env.update({"GE_SERVER": RELAY, "GE_SERVER_NAME": name})
+        if parity_dir is not None:
+            parity_dir.mkdir(parents=True, exist_ok=True)
+            env.update({"GE_PARITY_OUT_DIR": str(parity_dir), "GE_PARITY_FRAME_SEQ": str(PARITY_SEQ)})
         # No GE_CMDSTREAM_STRICT: the check is that negotiation chooses the
         # command stream and never falls back, as a user would run it.
         self.log_path = log_path
@@ -199,7 +261,8 @@ class Server:
                                      stderr=subprocess.STDOUT, start_new_session=True)
 
     def text(self) -> str:
-        self.fh.flush()
+        if not self.fh.closed:  # stop() closes it; the cleanup path still reads the log
+            self.fh.flush()
         return self.log_path.read_text(errors="replace")
 
     def stop(self) -> None:
@@ -237,6 +300,38 @@ class LogFollow:
 
 
 PLAYERFPS_RE = re.compile(r"PlayerFPS: ([0-9.]+) fps over ([0-9.]+)s .*?cmdstream=(\d)")
+
+
+def ios_player_fps_lines(serial: str, bundle: str, start: dt.datetime, end: dt.datetime, dest: Path) -> str:
+    """The iOS player logs to Documents/player.log, not the unified log that
+    `spyder log` follows: copy it off and keep the PlayerFPS lines whose own
+    timestamp falls inside the measurement window."""
+    cp = run(["xcrun", "devicectl", "device", "copy", "from", "--device", serial,
+              "--domain-type", "appDataContainer", "--domain-identifier", bundle,
+              "--source", "Documents/player.log", "--destination", str(dest)], timeout=120)
+    if cp.returncode != 0 or not dest.exists():
+        return ""
+    return fps_in_window(dest.read_text(errors="replace"), start, end)
+
+
+SPDLOG_TS_RE = re.compile(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]")
+
+
+def fps_in_window(text: str, start: dt.datetime, end: dt.datetime) -> str:
+    """PlayerFPS lines whose own spdlog timestamp (the player's local time)
+    falls in [start, end]. `spyder log --follow` replays earlier history
+    first, and a previous session's seconds must not count."""
+    keep = []
+    for line in text.splitlines():
+        if "PlayerFPS" not in line:
+            continue
+        m = SPDLOG_TS_RE.search(line)
+        if not m:
+            continue
+        t = dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S.%f")
+        if start <= t <= end:
+            keep.append(line)
+    return "\n".join(keep)
 
 
 def mobilecli() -> str | None:
@@ -362,13 +457,15 @@ def cmd_cell(game: str, cell_name: str, out: Path) -> int:
             result["notes"].append(f"posture: adb emu {cell.posture}")
 
         name = f"sm-{game}-{cell_name}-{os.getpid()}"
-        server = Server(info, name, out / f"{stem}.server.log")
+        parity_dir = out / f"{stem}.parity"
+        server = Server(info, name, out / f"{stem}.server.log", parity_dir)
         if not wait_for(lambda: name in relay_servers() or server.proc.poll() is not None, REGISTER_TIMEOUT_S):
             raise RuntimeError(f"server {name} did not register with the relay at {RELAY}")
         if server.proc.poll() is not None:
             raise RuntimeError(f"server exited {server.proc.returncode} before registering")
 
-        lp = spyder_json("launch-player", device, "--server", name, "--as", OWNER, timeout=300)
+        lp = spyder_rest("launch_player", {"device": device, "server": name, "owner": OWNER,
+                                           "parity_seq": PARITY_SEQ})
         bundle = lp.get("bundle_id")
         result["player"] = {k: lp.get(k) for k in ("stream_addr", "bundle_id", "variant", "pid")}
 
@@ -378,11 +475,25 @@ def cmd_cell(game: str, cell_name: str, out: Path) -> int:
                         FIRST_STEADY_TIMEOUT_S):
             result["notes"].append("no steady command-stream window logged")
         time.sleep(WARMUP_S)
+        # Parity first: saving its parity frame stalls the Android player for
+        # many seconds (seen 17 s on the Pixel Tablet, spyder v0.124.0), so it
+        # must happen before the fps window, not inside it.
+        checks["parity"] = parity_check(device, bundle, parity_dir,
+                                        parse_server_log(server.text()).get("backend"), out, stem)
+        time.sleep(2)
 
-        follow = LogFollow(device, "PlayerFPS: ", out / f"{stem}.playerfps.log")
-        time.sleep(MEASURE_S)
-        fps_text = follow.stop()
-        follow = None
+        if platform == "ios":
+            win_start = dt.datetime.now()
+            time.sleep(MEASURE_S)
+            fps_text = ios_player_fps_lines(serial, bundle or "com.spyder.player", win_start,
+                                            dt.datetime.now(), out / f"{stem}.player.log")
+            (out / f"{stem}.playerfps.log").write_text(fps_text + "\n")
+        else:
+            follow = LogFollow(device, "PlayerFPS: ", out / f"{stem}.playerfps.log")
+            win_start = dt.datetime.now()
+            time.sleep(MEASURE_S)
+            fps_text = fps_in_window(follow.stop(), win_start, dt.datetime.now())
+            follow = None
 
         try:
             how = tap_device(platform, serial, device)
@@ -406,7 +517,6 @@ def cmd_cell(game: str, cell_name: str, out: Path) -> int:
                              "seconds": round(span, 1), "all_cmdstream": all(c for *_, c in secs)}
         else:
             checks["fps"] = {"pass": False, "error": "no PlayerFPS lines from the player during the 30 s window"}
-        checks["parity"] = {"pass": False, "blocked": PARITY_BLOCKED}
 
         result["status"] = "PASS" if all(c.get("pass") for c in checks.values()) else "FAIL"
     except Exception as e:  # noqa: BLE001 — a cell records its own failure, the matrix goes on
@@ -476,7 +586,7 @@ def cmd_report(out: Path) -> int:
             f"| {r['game']} | {r['cell']} | {dev} | **{r['status']}** | {transport} | {srv.get('backend', '–')} "
             f"| {fps_s} | {mark(c.get('touch'))} | {mark(c.get('parity'))} | {fmt_bytes(srv.get('cold_bytes'))} "
             f"| {steady_s} | {notes.strip('; ')} |")
-    lines += ["", f"Parity: {PARITY_BLOCKED}.", ""]
+    lines += ["", f"Parity: frame {PARITY_SEQ}, server render vs player replay (tools/parity-oracle.py).", ""]
     (out / "table.md").write_text("\n".join(lines))
     (out / "table.json").write_text(json.dumps(rows, indent=1) + "\n")
     print("\n".join(lines))
