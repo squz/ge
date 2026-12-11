@@ -757,9 +757,17 @@ from the app's `Documents/player.log`:**
 | Command stream (Metal) | 63.2 ms | 61.7 | 75.0 | 48.3–81.0 | 15.7 ms | 0.1 ms |
 | H.264 | 60.2 ms | 64.8 | 84.1 | 39.1–182.5 | 9.4 ms | 4.2 ms |
 
-Owed: the iPhone over Wi-Fi. Pigeon's relay leg needs the TCP-framed tunnel
-on this network, and the iOS player has no such tunnel to a public relay
-without USB. The H.264 figure is retaken with the same tool after 🎯T128.10.
+**iPhone 13 over Wi-Fi:** pigeon's LAN path (`path lan`), PlayerLand 5b18bcc0
+with UIRequiresFullScreen, `SPYDER_TOUCH_PROBE=1` via devicectl. The relay leg
+ran through the player's in-app USB tunnel only for pairing; the session moved
+to the Wi-Fi LAN path. 15 taps per rung:
+
+| Rung | Touch → glass median | mean | p90 | min–max | touch → sent | pulse → emit |
+|---|---|---|---|---|---|---|
+| Command stream (Metal) | 92.4 ms | 87.5 | 96.7 | 62.8–97.2 | 11.1 ms | 0.1 ms |
+| H.264 | 116.6 ms | 124.0 | 243.3 | 53.2–331.3 | 7.3 ms | 4.5 ms |
+
+Owed: the H.264 figures are retaken with the same tool after 🎯T128.10.
 
 ## Compressed blobs and the durable player cache (🎯T204.9, 🎯T128.5)
 
