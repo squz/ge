@@ -13,6 +13,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
+
 namespace ge {
 class Context;  // T175 session-scoped test hooks
 }
@@ -104,5 +106,15 @@ void resetAppChannelStateForTest();
 // when several exist and none was named. The one resolver every
 // session-addressed dev RPC shares (T175.2/3/4/9/10).
 uint32_t resolveSessionParam(const nlohmann::json& params);
+
+// 🎯T205.1 Engine "layout" slice: what the session was last told about its
+// surface at a layout pass (size, safe rects, density, class, orientation,
+// fold, presentation), in the shape sample/tiltbuggy's own slice set, so a
+// fold / rotation check (tools/fold-soak.star) runs against any ge app.
+// `passes` counts the session's layout passes.
+nlohmann::json layoutSnapshot(const ge::Context& ctx, uint32_t bits, uint64_t passes);
+// Called by the run loop after each layout pass; records the snapshot for the
+// context's session. A no-op in NDEBUG builds.
+void recordLayout(const ge::Context& ctx, uint32_t bits);
 
 } // namespace ge::appchannel::detail

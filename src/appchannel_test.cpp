@@ -8,6 +8,7 @@
 // DecodeMsgpack accepts (PeekCode → IsString ? string : map).
 
 #include "appchannel_internal.h"
+#include <ge/SessionHost.h>
 #include "log_internal.h"
 
 #include <doctest.h>
@@ -108,6 +109,26 @@ TEST_CASE("buildHitTargetsPayload: extras merge as regions") {
     CHECK(j["targets"][0]["kind"] == "region");
     CHECK(j["targets"][0]["center_norm"][0] == doctest::Approx(0.5));
     CHECK(j["targets"][0]["center_norm"][1] == doctest::Approx(0.5));
+}
+
+// 🎯T205.1 The engine "layout" slice carries the fields tools/fold-soak.star
+// and fold-check.star read, in sample/tiltbuggy's slice shape.
+TEST_CASE("layoutSnapshot: fold-check fields from the Context") {
+    ge::Context c(320, 480, ge::DeviceClass::Phone, ":memory:", "");
+    const auto j = ge::appchannel::detail::layoutSnapshot(c, ge::LayoutChange::Initial, 3);
+    CHECK(j["passes"] == 3);
+    CHECK(j["bits"] == ge::LayoutChange::Initial);
+    CHECK(j["generation"] == c.layoutGeneration());
+    REQUIRE(j["fullPts"].size() == 4);
+    CHECK(j["fullPts"][2] == doctest::Approx(c.fullRectInPts().w));
+    CHECK(j["fullPts"][3] == doctest::Approx(c.fullRectInPts().h));
+    CHECK(j["deviceClass"] == int(ge::DeviceClass::Phone));
+    CHECK(j["surfacePx"].size() == 2);
+    CHECK(j["fold"].contains("state"));
+    CHECK(j["fold"]["boundsPts"].size() == 4);
+    for (const char* k : {"drawSafePts", "uiSafePts", "pixelsPerPt", "displayPts", "orientation",
+                          "presentRotation"})
+        CHECK_MESSAGE(j.contains(k), k);
 }
 
 TEST_CASE("buildSliceDescriptors: mixed bare + example slices in one array") {

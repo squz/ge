@@ -17,6 +17,7 @@
 #include <ge/Protocol.h>
 
 #include "Immersive.h"
+#include "appchannel_internal.h"
 #include "RunDirect.h"
 #include "effects_internal.h"
 #include "render/DirectRenderHost.h"
@@ -325,6 +326,7 @@ void DirectLoop::step() {
                     rc.onLayoutChange(host.context(), lc);
                 });
             }
+            ge::appchannel::detail::recordLayout(host.context(), lc.bits);  // 🎯T205.1
         }
 
         // 🎯T111 Emit a perf-metrics report when smoothed fps has moved

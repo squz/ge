@@ -19,6 +19,7 @@
 #include <ge/Tweak.h>
 
 #include <atomic>
+#include <cmath>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -1050,6 +1051,19 @@ void registerMethod(std::string method, Handler handler,
 // Defined with the hit-target registry helpers below (must precede installFromEnv use).
 void ensureHitTargetsSliceRegistered();
 
+namespace {
+// 🎯T205.1 Latest layout snapshot per session (see detail::recordLayout).
+std::mutex g_layoutMu;
+std::unordered_map<uint32_t, nlohmann::json> g_layouts;
+}  // namespace
+
+void detail::recordLayout(const Context& ctx, uint32_t bits) {
+    std::lock_guard lk(g_layoutMu);
+    auto& slot = g_layouts[ctx.sessionId()];
+    const uint64_t passes = slot.is_object() ? slot.value("passes", uint64_t{0}) + 1 : 1;
+    slot = layoutSnapshot(ctx, bits, passes);
+}
+
 void installFromEnv(const std::string& appName, const std::string& appVersion) {
     auto [host, port] = parseTarget(resolveTarget());
     if (port <= 0) return;
@@ -1070,6 +1084,17 @@ void installFromEnv(const std::string& appName, const std::string& appVersion) {
             {"screen", {g.screen[0], g.screen[1], g.screen[2]}},
         };
     });
+    // 🎯T205.1 layout: the session's last layout pass, unless the app
+    // publishes its own "layout" slice (sample/tiltbuggy does).
+    if (!scopedFor(0)->slices.count("layout")) {
+        registerStateSlice("layout", [] {
+            std::lock_guard lk(g_layoutMu);
+            if (auto it = g_layouts.find(g_currentRpcSession); it != g_layouts.end())
+                return it->second;
+            return g_layouts.size() == 1 ? g_layouts.begin()->second
+                                         : nlohmann::json::object();
+        });
+    }
     // 🎯T162 system_ui: what the platform says about its chrome (status bar
     // hidden: true / false / null when the platform has no such concept).
     registerStateSlice("system_ui", [] {
@@ -1471,7 +1496,34 @@ void pumpMainThreadTasks(const Context&) {}
 void setHitTargetSurfacePts(float, float) {}
 void setExtraHitTargets(nlohmann::json) {}
 void setExtraHitTargets(const Context&, nlohmann::json) {}
+void detail::recordLayout(const Context&, uint32_t) {}
 
 #endif
+
+// 🎯T205.1 Built in both builds so the unit test covers the shape.
+nlohmann::json detail::layoutSnapshot(const Context& c, uint32_t bits, uint64_t passes) {
+    const auto rect = [](const Rect& r) { return nlohmann::json::array({r.x, r.y, r.w, r.h}); };
+    const Rect full = c.fullRectInPts();
+    const Fold f = c.fold();
+    return {
+        {"passes", passes},
+        {"generation", c.layoutGeneration()},
+        {"bits", bits},
+        {"fullPts", rect(full)},
+        {"drawSafePts", rect(c.drawSafeRectInPts())},
+        {"uiSafePts", rect(c.uiSafeRectInPts())},
+        {"pixelsPerPt", c.pixelsPerPt()},
+        {"displayPts", {c.displaySizeInPts().x, c.displaySizeInPts().y}},
+        {"surfacePx", {std::lround(full.w * c.pixelsPerPt()), std::lround(full.h * c.pixelsPerPt())}},
+        {"deviceClass", int(c.deviceClass())},
+        {"orientation", int(c.orientation())},
+        {"presentRotation", int(c.presentRotation())},
+        {"fold", {{"state", int(f.state)},
+                  {"vertical", f.vertical},
+                  {"separating", f.separating},
+                  {"angleDeg", f.angleDeg},
+                  {"boundsPts", rect(f.boundsInPts)}}},
+    };
+}
 
 } // namespace ge::appchannel
