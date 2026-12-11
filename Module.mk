@@ -396,6 +396,13 @@ COMPILE_DB_DEPS = $(ge/SRC) $(ge/TEST_SRC) $(ge)/Module.mk $(APP_SRC) Makefile
 # presents a game rotated, raw SDL geometry calls in game code describe the
 # frame the game draws. Engine objects compile with -DGE_BUILDING_ENGINE,
 # which leaves the header inert, and so does GE_SERVER_BUILD.
+# A server build is one whatever the consumer does with CXXFLAGS: ge's own
+# compile rules add these after $(CXXFLAGS). esfera2 replaces CXXFLAGS (and
+# adds -DGE_DIRECT_ONLY), so its `make ge/server` produced a windowed game
+# under the -server name that never dialled the relay (found by
+# make stream-matrix, 🎯T204.8). Repeating -DGE_SERVER_BUILD or the
+# force-include for a consumer that keeps ge/CXXFLAGS_BASE is harmless.
+ge/SERVER_FLAGS = $(if $(GE_SERVER),-DGE_SERVER_BUILD -UGE_DIRECT_ONLY -include $(ge)/include/ge/server_sdl_redirect.h)
 ge/CXXFLAGS_BASE = -std=c++20 -O2 -g $(ge/INCLUDES) -I$(BUILD_DIR)/ge/shaders -I$(BUILD_DIR)/$(ge/SHADER_DIR) -include $(ge)/include/ge/present_sdl_redirect.h $(if $(GE_SERVER),-DGE_SERVER_BUILD -include $(ge)/include/ge/server_sdl_redirect.h)
 
 CXXFLAGS   ?= $(ge/CXXFLAGS_BASE) -Isrc
@@ -486,7 +493,7 @@ $(APP): $$(APP_OBJ) $$(APP_SHADERS) $(ge/RENDER_SHADERS) $(ge/LIB) $$(APP_LIBS) 
 # App objects — .cpp files under src/ compile into $(BUILD_DIR)/src/*.o.
 $(BUILD_DIR)/src/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(ge/SERVER_FLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # 🎯T221: an app object may #include a generated shader header (its own from
 # APP_SHADERS, or ge's), so the headers are made before any app object
@@ -505,12 +512,12 @@ run: $(APP)
 # Engine + render + bridge objects (.cpp)
 $(BUILD_DIR)/ge/src/%.o: $(ge)/src/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(ge/SERVER_FLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # Engine + render + bridge objects (.mm)
 $(BUILD_DIR)/ge/src/%.o: $(ge)/src/%.mm
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(ge/SERVER_FLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # Engine C objects (.c) — e.g. SokolBackendDummy.c
 $(BUILD_DIR)/ge/src/%.o: $(ge)/src/%.c
@@ -531,12 +538,12 @@ $(ge/OBJ): | $(ge/RENDER_SHADERS)
 # without consuming desktop apps having to add the stub object themselves).
 $(BUILD_DIR)/ge/tools/%.o: $(ge)/tools/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(ge/SERVER_FLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # Tools ObjC++ objects (.mm) — e.g. player_capture_apple.mm
 $(BUILD_DIR)/ge/tools/%.o: $(ge)/tools/%.mm
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(ge/SERVER_FLAGS) -DGE_BUILDING_ENGINE $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # Tools C objects (.c) — T107/T128.2.2 sokol dispatch + record table
 $(BUILD_DIR)/ge/tools/%.o: $(ge)/tools/%.c

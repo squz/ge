@@ -355,6 +355,17 @@ bool isSrgbCompressed(sg_pixel_format fmt) {
 // So kTexFmtAstc (reported from ASTC 4x4) stands for all ASTC LDR sizes.
 // Compressed formats the record cannot express (BC*) count as unsampleable.
 bool playerSupportsPixelFormat(sg_pixel_format fmt, const PlayerTextureCaps& tc) {
+    // A format past the last one the v12 wire carries has no value on the
+    // player: spyder's player vendors a sokol whose enum ends at ASTC 4x4,
+    // and it aborts on anything later. The headless dummy backend already
+    // hides these (GE_CMDSTREAM_LAST_PIXEL_FORMAT in SokolBackendDummy.c);
+    // a GPU-host server (parity oracle, GE_SERVER_HEADLESS=0) answers from
+    // real Metal, so this must refuse them too. An image made in one anyway
+    // takes the decoded fallback. Found by make stream-matrix: yourworld2's
+    // ASTC 8x8 cubemap aborted the Pixel Tablet's player (🎯T204.8).
+    if (fmt > SG_PIXELFORMAT_ASTC_4x4_SRGBA && fmt < _SG_PIXELFORMAT_NUM &&
+        astcBlockEdge(fmt) != 0)
+        return false;
     if (astcBlockEdge(fmt) != 0) return tc.astc;
     switch (fmt) {
     case SG_PIXELFORMAT_ETC2_RGB8:
