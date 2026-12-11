@@ -470,8 +470,13 @@ def cmd_cell(game: str, cell_name: str, out: Path) -> int:
         if server.proc.poll() is not None:
             raise RuntimeError(f"server exited {server.proc.returncode} before registering")
 
-        lp = spyder_rest("launch_player", {"device": device, "server": name, "owner": OWNER,
-                                           "parity_seq": PARITY_SEQ})
+        lp_body = {"device": device, "server": name, "owner": OWNER, "parity_seq": PARITY_SEQ}
+        # STREAM_MATRIX_PLAYER_<ANDROID|IOS>=<apk or .app> runs an unreleased
+        # player build instead of the one the daemon bundles.
+        if override := os.environ.get(f"STREAM_MATRIX_PLAYER_{platform.upper()}"):
+            lp_body["path"] = override
+            result["notes"].append(f"player: {Path(override).name}")
+        lp = spyder_rest("launch_player", lp_body)
         bundle = lp.get("bundle_id")
         result["player"] = {k: lp.get(k) for k in ("stream_addr", "bundle_id", "variant", "pid")}
 
