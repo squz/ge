@@ -52,6 +52,17 @@ public class IapBridge implements PurchasesUpdatedListener {
     // failed flow (onPurchasesUpdated with a non-OK code) without naming the
     // product, so this is how the failure finds its buy callback (🎯T65.8).
     private volatile String inFlightSku;
+    // A product query made before Play Billing connected. setCatalogue runs
+    // at launch, usually before onBillingSetupFinished; a query then fails
+    // with "Service connection is disconnected" and was never retried, so
+    // prices never loaded and every buy failed "product not yet fetched".
+    // Kept here and re-run when the connection is up.
+    private String[] pendingSkus;
+    private boolean[] pendingSubs;
+    // A purchases query (the launch walk, or Restore) asked for before the
+    // connection was up; run when it is, instead of failing.
+    private boolean pendingPurchases;
+    private final BillingClientStateListener connectionListener;
 
     public IapBridge(Activity activity) {
         this.activity = activity;
@@ -62,21 +73,54 @@ public class IapBridge implements PurchasesUpdatedListener {
                                 .enableOneTimeProducts()
                                 .build())
                 .build();
-        client.startConnection(new BillingClientStateListener() {
+        connectionListener = new BillingClientStateListener() {
             @Override public void onBillingSetupFinished(BillingResult br) {
                 if (br.getResponseCode() == BillingClient.BillingResponseCode.OK) {
+                    Log.i(TAG, "billing connected");
                     nativeOnBillingReady();
+                    String[] skus;
+                    boolean[] subs;
+                    synchronized (IapBridge.this) {
+                        skus = pendingSkus;
+                        subs = pendingSubs;
+                        pendingSkus = null;
+                        pendingSubs = null;
+                    }
+                    if (skus != null) querySkus(skus, subs);
+                    boolean purchases;
+                    synchronized (IapBridge.this) {
+                        purchases = pendingPurchases;
+                        pendingPurchases = false;
+                    }
+                    if (purchases) queryPurchases();
                 } else {
                     Log.e(TAG, "billing setup failed: " + br.getDebugMessage());
                 }
             }
             @Override public void onBillingServiceDisconnected() {
-                Log.w(TAG, "billing service disconnected; reconnect on next call");
+                Log.w(TAG, "billing service disconnected; reconnecting");
+                client.startConnection(connectionListener);
             }
-        });
+        };
+        client.startConnection(connectionListener);
     }
 
     public void querySkus(String[] skus, boolean[] subscriptionFlags) {
+        if (!client.isReady()) {
+            synchronized (this) {
+                pendingSkus = skus;
+                pendingSubs = subscriptionFlags;
+            }
+            Log.i(TAG, "product query waits for the billing connection (" + skus.length + " products)");
+            // The connection may have come up between the check and the
+            // store above; if so, nothing else will pick the query up.
+            if (!client.isReady()) return;
+            synchronized (this) {
+                if (pendingSkus != skus) return;  // onBillingSetupFinished took it
+                pendingSkus = null;
+                pendingSubs = null;
+            }
+        }
         List<QueryProductDetailsParams.Product> products = new ArrayList<>();
         for (int i = 0; i < skus.length; i++) {
             String productType = subscriptionFlags[i]
@@ -120,6 +164,15 @@ public class IapBridge implements PurchasesUpdatedListener {
     }
 
     public void queryPurchases() {
+        if (!client.isReady()) {
+            synchronized (this) { pendingPurchases = true; }
+            Log.i(TAG, "purchases query waits for the billing connection");
+            if (!client.isReady()) return;
+            synchronized (this) {
+                if (!pendingPurchases) return;  // onBillingSetupFinished took it
+                pendingPurchases = false;
+            }
+        }
         QueryPurchasesParams params = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.INAPP)
                 .build();
