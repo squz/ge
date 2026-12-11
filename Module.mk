@@ -474,7 +474,12 @@ run-server: server
 	GE_SERVER=$${GE_SERVER:-127.0.0.1:3030} ./bin/$(APP_NAME)-server
 
 # Default link rule. Parent can override by declaring its own $(APP) rule.
-$(APP): $(APP_OBJ) $(APP_SHADERS) $(ge/RENDER_SHADERS) $(ge/LIB) $(APP_LIBS) $(ge/SDL_LIBS)
+# The app's own lists expand when the rule runs ($$ + .SECONDEXPANSION), not
+# here: a consumer that sets APP_SRC / APP_SHADERS / APP_LIBS after including
+# this file (esfera2) otherwise gets empty prerequisites, and a clean
+# `make ge/server` links before any object exists (🎯T221).
+.SECONDEXPANSION:
+$(APP): $$(APP_OBJ) $$(APP_SHADERS) $(ge/RENDER_SHADERS) $(ge/LIB) $$(APP_LIBS) $(ge/SDL_LIBS)
 	@mkdir -p $(@D)
 	$(CXX) $(APP_OBJ) $(APP_LIBS) $(ge/LIB) $(ge/SDL_LIBS) $(FRAMEWORKS) -o $@
 

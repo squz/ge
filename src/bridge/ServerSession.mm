@@ -1089,10 +1089,21 @@ void ServerSession::Impl::sidebandLoop() {
         SPDLOG_WARN("ServerSession: relay connect {}:{} failed — not streaming", host, port);
         return;
     }
+    // 🎯T100.4 Advertise the game's orientation class so spyder's
+    // launch_player installs the player whose Info.plist matches it
+    // (PlayerLand / PlayerPort). Plist orientations are packaging: an iPad
+    // that refuses runtime rotation keeps the "any" player portrait and
+    // letterboxes a landscape-locked game.
+    const uint8_t o = sessionConfig.orientation;
+    const char* orientation =
+        (o == wire::kOrientationLandscape || o == wire::kOrientationLandscapeFlipped ||
+         o == wire::kOrientationAnyLandscape) ? "landscape"
+        : (o == wire::kOrientationPortrait || o == wire::kOrientationPortraitFlipped) ? "portrait"
+        : "any";
     const std::string hello =
         "{\"type\":\"hello\",\"name\":\"" + name + "\",\"pid\":" +
         std::to_string(getpid()) + ",\"version\":" +
-        std::to_string(wire::kProtocolVersion) + "}";
+        std::to_string(wire::kProtocolVersion) + ",\"orientation\":\"" + orientation + "\"}";
     sideband->sendText(hello);
     SPDLOG_INFO("ServerSession: connected to relay {}:{} as '{}'", host, port, name);
 
