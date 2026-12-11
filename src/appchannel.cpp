@@ -44,7 +44,6 @@
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>  // 🎯T92.6 IMG_SavePNG_IO
 
-#include "appchannel_internal.h"      // ge::appchannel::detail::buildSliceDescriptors
 #include "Immersive.h"                // 🎯T162 statusBarState for the system_ui slice
 #include "render/LifecycleInject.h"   // ge::detail::injectMemoryWarning
 #include "render/SensorControl.h"     // fine-grained accel stream authority
@@ -52,6 +51,9 @@
 #include "sokol_gfx.h"                 // 🎯T205.1 gfx_stats
 
 #endif  // NDEBUG
+
+// Both builds: the 🎯T205.1 layout hooks are declared here (no-ops in NDEBUG).
+#include "appchannel_internal.h"      // ge::appchannel::detail::buildSliceDescriptors
 
 namespace ge::appchannel {
 
@@ -1057,6 +1059,32 @@ std::mutex g_layoutMu;
 std::unordered_map<uint32_t, nlohmann::json> g_layouts;
 }  // namespace
 
+// 🎯T205.1 The "layout" slice body (dev builds only; unit-tested).
+nlohmann::json detail::layoutSnapshot(const Context& c, uint32_t bits, uint64_t passes) {
+    const auto rect = [](const Rect& r) { return nlohmann::json::array({r.x, r.y, r.w, r.h}); };
+    const Rect full = c.fullRectInPts();
+    const Fold f = c.fold();
+    return {
+        {"passes", passes},
+        {"generation", c.layoutGeneration()},
+        {"bits", bits},
+        {"fullPts", rect(full)},
+        {"drawSafePts", rect(c.drawSafeRectInPts())},
+        {"uiSafePts", rect(c.uiSafeRectInPts())},
+        {"pixelsPerPt", c.pixelsPerPt()},
+        {"displayPts", {c.displaySizeInPts().x, c.displaySizeInPts().y}},
+        {"surfacePx", {std::lround(full.w * c.pixelsPerPt()), std::lround(full.h * c.pixelsPerPt())}},
+        {"deviceClass", int(c.deviceClass())},
+        {"orientation", int(c.orientation())},
+        {"presentRotation", int(c.presentRotation())},
+        {"fold", {{"state", int(f.state)},
+                  {"vertical", f.vertical},
+                  {"separating", f.separating},
+                  {"angleDeg", f.angleDeg},
+                  {"boundsPts", rect(f.boundsInPts)}}},
+    };
+}
+
 void detail::recordLayout(const Context& ctx, uint32_t bits) {
     std::lock_guard lk(g_layoutMu);
     auto& slot = g_layouts[ctx.sessionId()];
@@ -1500,30 +1528,5 @@ void detail::recordLayout(const Context&, uint32_t) {}
 
 #endif
 
-// 🎯T205.1 Built in both builds so the unit test covers the shape.
-nlohmann::json detail::layoutSnapshot(const Context& c, uint32_t bits, uint64_t passes) {
-    const auto rect = [](const Rect& r) { return nlohmann::json::array({r.x, r.y, r.w, r.h}); };
-    const Rect full = c.fullRectInPts();
-    const Fold f = c.fold();
-    return {
-        {"passes", passes},
-        {"generation", c.layoutGeneration()},
-        {"bits", bits},
-        {"fullPts", rect(full)},
-        {"drawSafePts", rect(c.drawSafeRectInPts())},
-        {"uiSafePts", rect(c.uiSafeRectInPts())},
-        {"pixelsPerPt", c.pixelsPerPt()},
-        {"displayPts", {c.displaySizeInPts().x, c.displaySizeInPts().y}},
-        {"surfacePx", {std::lround(full.w * c.pixelsPerPt()), std::lround(full.h * c.pixelsPerPt())}},
-        {"deviceClass", int(c.deviceClass())},
-        {"orientation", int(c.orientation())},
-        {"presentRotation", int(c.presentRotation())},
-        {"fold", {{"state", int(f.state)},
-                  {"vertical", f.vertical},
-                  {"separating", f.separating},
-                  {"angleDeg", f.angleDeg},
-                  {"boundsPts", rect(f.boundsInPts)}}},
-    };
-}
 
 } // namespace ge::appchannel

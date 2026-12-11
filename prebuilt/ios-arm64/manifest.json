@@ -215,7 +215,7 @@
     "src/SessionHost.mm": "606ca905e934d3d70dc6eae020cfb5102afc6a75bf31f7478b24c7703bfd1549",
     "src/Signal.cpp": "2e6e04294d561310aea1a60f0b3ead68d6e91389a2c78c25e935141cce44d9e5",
     "src/SokolContext.mm": "d4ebf773c4579a3a3e9526c981e1ad380322d8d012a73da530f1c329dbbfbcee",
-    "src/appchannel.cpp": "25ecfe3f74f5e362444417cf108def061876a06b91bacc8ae06315f83c9179dc",
+    "src/appchannel.cpp": "1af72bc63f21bd30c9d084b3e3868cbc24b3e2cceefeb28b073ed0e7a66acd7b",
     "src/appchannel_internal.h": "9a9c91cda319ee3e5213297857239ea35d7cb2c1cf2e77edc20991d8579ed052",
     "src/audio.cpp": "e740044bf539367021096d8e68ed0309ccefba9bde6e772a2c287d20f0965af9",
     "src/audio_apple.mm": "f891fd144ec32d03ffdcf811dec90ec24cf255ba277f20e98f62d0d5fa4a7b3e",
