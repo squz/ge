@@ -88,6 +88,12 @@ GAMES = {
     "multimaze2": Path.home() / "work/github.com/squz/multimaze2",
     "esfera2": Path.home() / "work/github.com/squz/esfera2",
 }
+# STREAM_MATRIX_DIR_<GAME>=<checkout> runs a game from another checkout (a
+# worktree at the app's released pin) instead of its primary working copy,
+# which may be on someone else's branch.
+for _g in list(GAMES):
+    if _d := os.environ.get(f"STREAM_MATRIX_DIR_{_g.upper()}"):
+        GAMES[_g] = Path(_d)
 
 
 @dataclass(frozen=True)
