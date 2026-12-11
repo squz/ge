@@ -310,6 +310,15 @@ void ServerSession::Impl::onEncoded(VideoEncoder::Frame f) {
     if (!f.data || f.size == 0) return;
     if (transport.load() == wire::kTransportCommandStream) return;
     uint32_t s = seq.fetch_add(1);
+    // 🎯T128.11 The H.264 rung carries the same per-frame emit metadata as
+    // the command stream (🎯T159), ahead of its frame on the same wire, so
+    // the player can time each decoded frame against the server's clock.
+    if (f.captureUs) {
+        wire::FrameMeta fm{};
+        fm.seq = s;
+        fm.serverUs = f.captureUs;
+        sendWire(wire::kFrameMetaMagic, &fm, static_cast<uint32_t>(sizeof(fm)));
+    }
     uint8_t flags = f.isKeyframe ? 1 : 0;
     uint32_t payloadSize = uint32_t(sizeof(flags) + sizeof(s) + f.size);
     WireWriter wr(sizeof(wire::MessageHeader) + payloadSize);

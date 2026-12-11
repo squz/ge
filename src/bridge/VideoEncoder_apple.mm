@@ -1,6 +1,7 @@
 // Copyright 2026 Marcelo Cantos
 // SPDX-License-Identifier: Apache-2.0
 
+#include <chrono>
 #include <ge/VideoEncoder.h>
 
 #include "H264Sps.h"
@@ -88,7 +89,7 @@ void VideoEncoder::M::createSession() {
                 width, height, fps, maxKeyFrameInterval);
 }
 
-void VideoEncoder::M::outputCallback(void* ctx, void* /*sourceFrameRefCon*/,
+void VideoEncoder::M::outputCallback(void* ctx, void* sourceFrameRefCon,
                                       OSStatus status, VTEncodeInfoFlags /*flags*/,
                                       CMSampleBufferRef sampleBuffer) {
     if (status != noErr || !sampleBuffer) {
@@ -168,7 +169,9 @@ void VideoEncoder::M::outputCallback(void* ctx, void* /*sourceFrameRefCon*/,
                      reinterpret_cast<const uint8_t*>(dataPointer),
                      reinterpret_cast<const uint8_t*>(dataPointer) + totalLength);
 
-    Frame frame{frameData.data(), frameData.size(), isKeyframe};
+    // encode() passes its wall-clock time as the per-frame refcon.
+    Frame frame{frameData.data(), frameData.size(), isKeyframe,
+                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(sourceFrameRefCon))};
     self->callback(frame);
 }
 
@@ -186,6 +189,14 @@ VideoEncoder::~VideoEncoder() {
         VTCompressionSessionInvalidate(m->session);
         CFRelease(m->session);
     }
+}
+
+// 🎯T128.11 The frame's capture time travels through VideoToolbox as the
+// per-frame refcon and comes back on Frame::captureUs.
+static void* captureRefCon() {
+    using namespace std::chrono;
+    const auto us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(us));
 }
 
 void VideoEncoder::encode(const uint8_t* rgbaPixels, size_t bytesPerRow) {
@@ -226,7 +237,7 @@ void VideoEncoder::encode(const uint8_t* rgbaPixels, size_t bytesPerRow) {
     CMTime pts = CMTimeMake(m->frameCount++, m->fps);
     err = VTCompressionSessionEncodeFrame(
         m->session, pixelBuffer, pts,
-        kCMTimeInvalid, nullptr, nullptr, nullptr
+        kCMTimeInvalid, nullptr, captureRefCon(), nullptr
     );
 
     CVPixelBufferRelease(pixelBuffer);
@@ -242,7 +253,7 @@ void VideoEncoder::encode(CVPixelBufferRef pixelBuffer) {
     CMTime pts = CMTimeMake(m->frameCount++, m->fps);
     OSStatus err = VTCompressionSessionEncodeFrame(
         m->session, pixelBuffer, pts,
-        kCMTimeInvalid, nullptr, nullptr, nullptr
+        kCMTimeInvalid, nullptr, captureRefCon(), nullptr
     );
 
     if (err != noErr) {

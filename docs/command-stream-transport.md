@@ -712,6 +712,37 @@ foldable template (🎯T204.6), point `STREAM_MATRIX_FOLD_AVD` at it (or change
 
 ```
 
+## Touch-to-glass latency (🎯T128.11)
+
+**Method.** `sample/tiltbuggy` with `AV_PULSE=tap` plays a tone, draws a
+white flash and logs `AVPULSE … event_us=<Mac µs> cause=tap` on every finger
+down. spyder's player with its touch probe on (`launch_player
+touch_probe=true`, or the Android extra `SPYDER_TOUCH_PROBE=1`; spyder
+bbcdcee3+) logs each finger down it sends with the OS event time
+(`TOUCHPROBE down … event_us=`) and, for 600 ms after it, every presented
+frame (`AVSYNC present seq= server_us= present_us= rung=`). Every frame
+carries its server emit time in SP2F on both rungs (the H.264 rung since
+this change: `VideoEncoder::Frame::captureUs`). The frame that shows a tap
+is the first presented with `server_us` ≥ the tap's pulse; latency is its
+`present_us` minus the touch's `event_us`, both on the device clock.
+`tools/touch-latency.py <player log> <server log>` does the matching.
+
+`present_us` is when the player presented the frame (command stream) or
+uploaded it just before rendering (H.264), not when the panel lit it.
+Display scan-out is not included.
+
+**2026-12-11, Pixel Tablet (Android 17), adb-reverse relay to spyder :3030,
+15 taps per rung, ge master after v0.95.0:**
+
+| Rung | Touch → glass median | mean | p90 | min–max | touch → sent | pulse → emit |
+|---|---|---|---|---|---|---|
+| Command stream (Vulkan) | 78.1 ms | 74.3 | 93.7 | 48.8–98.1 | 3.0 ms | 0.1 ms |
+| H.264 (2048×1280, 16 Mb/s) | 63.0 ms | 63.2 | 72.3 | 52.4–74.1 | 10.5 ms | 5.3 ms |
+
+Owed: an iPhone (needs spyder v0.124's iOS touch probe); the Wi-Fi relay
+path (these runs used adb reverse over USB); the H.264 figure after
+🎯T128.10 is retaken with the same tool.
+
 ## Compressed blobs and the durable player cache (🎯T204.9, 🎯T128.5)
 
 Protocol v11 (both repos, lockstep). Everything is gated on

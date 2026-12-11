@@ -25,6 +25,9 @@ public:
         const uint8_t* data;
         size_t size;
         bool isKeyframe;
+        // Wall clock (unix epoch µs) when this frame was handed to encode():
+        // the stream's FrameMeta.serverUs for the H.264 rung (🎯T128.11).
+        uint64_t captureUs = 0;
     };
     using FrameCallback = std::function<void(Frame)>;
 
