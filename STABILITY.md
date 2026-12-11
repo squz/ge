@@ -2,7 +2,7 @@
 
 **Pre-1.0 stability tracking for the `ge` engine.**
 
-Snapshot as of: **v0.93.0** (stream pacing to the glass 🎯T224 / PerfPing v2, decoded fallbacks for textures a glass cannot sample 🎯T204.3, status bar hidden by default and plist-driven orientation on iOS 🎯T162/🎯T120, store-ready templates 🎯T225/🎯T228, cook identity 🎯T187/🎯T194, YourWorld's drawn hint hand 🎯T230, protocol v12).
+Snapshot as of: **v0.94.0** (engine `layout` app-channel slice for fold/rotation checks on any ge app 🎯T205.1, `ge/TEST_LINK_DEPS`, cook identity covers every include; v0.93.0: stream pacing 🎯T224, decoded texture fallbacks 🎯T204.3, iOS status bar / orientation defaults 🎯T162/🎯T120, store-ready templates 🎯T225/🎯T228, protocol v12).
 
 ---
 
@@ -103,6 +103,7 @@ All public API lives under `include/ge/*.h`.
 - `<ge/PlayerCaps.h>`, `<ge/CmdStream.h>`, `<ge/CmdStreamSg.h>`, `<ge/SokolRecord.h>` — command-stream capture and player capabilities (🎯T128, 🎯T204). Engine-internal in practice. **Fluid**.
 - v0.93.0 additions: `ge::premultiplyRgba8InPlace` (`<ge/png.h>`), `ge::parseBuildManifestJson` (`<ge/manifest.h>`), `SokolContext::endFrame()` now returns whether a frame was presented (🎯T182.8). **Needs review**.
 - App-channel engine slices `system_ui` (🎯T162), `sensor_frame` (🎯T232) and method `gfx_stats` (🎯T205.1). Dev-only (compiled out under `NDEBUG`). **Fluid**.
+- App-channel engine slice `layout` (v0.94.0, 🎯T205.1): the session's last layout pass; published unless the app registers its own `layout`. Dev-only. **Fluid**.
 
 ### Rendering
 
@@ -237,7 +238,7 @@ All namespaced `ge/`; read-only from the consumer.
 | Includes / flags | `ge/INCLUDES`, `ge/CXXFLAGS_BASE`, `ge/FRAMEWORKS` | **Stable** |
 | Library targets | `ge/LIB` (`libge.a`) | **Stable** |
 | | `ge/SDL_LIBS` (prebuilt SDL3 stack) | **Needs review** (hard-coded macos-arm64 paths) |
-| Source / object lists | `ge/SRC`, `ge/OBJ`, `ge/SRC_DIRECT`, `ge/SRC_BROKERED`, `ge/TEST_SRC`, `ge/TEST_OBJ` | **Needs review** (direct/brokered split is internal) |
+| Source / object lists | `ge/SRC`, `ge/OBJ`, `ge/SRC_DIRECT`, `ge/SRC_BROKERED`, `ge/TEST_SRC`, `ge/TEST_OBJ`, `ge/TEST_LINK_DEPS` (v0.94.0) | **Needs review** (direct/brokered split is internal) |
 | | `ge/BOX2D_OBJ` | **Stable** |
 | | `ge/TRIANGLE_OBJ` | **Fluid** |
 | Shaders | `ge/SHADER_DIR`, sokol-shdc outputs under `$(BUILD_DIR)/…/shaders` | **Stable** / **Needs review** |
