@@ -319,6 +319,13 @@ void ServerSession::Impl::onEncoded(VideoEncoder::Frame f) {
         fm.serverUs = f.captureUs;
         sendWire(wire::kFrameMetaMagic, &fm, static_cast<uint32_t>(sizeof(fm)));
     }
+    // 🎯T128.10 GE_H264_DUMP=<file>: append each encoded frame exactly as it
+    // goes on the wire (AVCC, 4-byte NAL lengths, SPS/PPS on keyframes), so
+    // a hardware decoder can be timed on ge's own stream. Dev diagnostic.
+    if (static const char* dump = std::getenv("GE_H264_DUMP"); dump && *dump) {
+        static FILE* fh = std::fopen(dump, "wb");
+        if (fh) std::fwrite(f.data, 1, f.size, fh), std::fflush(fh);
+    }
     uint8_t flags = f.isKeyframe ? 1 : 0;
     uint32_t payloadSize = uint32_t(sizeof(flags) + sizeof(s) + f.size);
     WireWriter wr(sizeof(wire::MessageHeader) + payloadSize);

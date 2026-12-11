@@ -712,6 +712,33 @@ foldable template (🎯T204.6), point `STREAM_MATRIX_FOLD_AVD` at it (or change
 
 ```
 
+## Android hardware decode delay on ge's H.264 (🎯T128.10)
+
+ge's VideoToolbox output has its SPS rewritten (`src/bridge/H264Sps.cpp`) to
+declare no frame reordering. ffmpeg `trace_headers` on a capture of the
+server's own stream reads `bitstream_restriction_flag = 1`,
+`max_num_reorder_frames = 0`, `max_dec_frame_buffering = 1`.
+
+**Method (2026-12-11).**
+- The tiltbuggy server ran with `TRANSPORT=h264 GE_H264_DUMP=<file>` (dumps each frame exactly as sent) to a real player.
+- The AVCC dump was converted to Annex B and muxed to MP4 (`ffmpeg -c copy`, 600 frames).
+- It was decoded on each device with the ge-codec-probe `mcdec` tool, paced at 60 fps, with byte-buffer and surface output.
+- Latency is decoder input to output per frame.
+
+| Device | Decoder | Stream | p50 bytebuf | p95 | p50 surface |
+|---|---|---|---|---|---|
+| Pixel Tablet | c2.exynos.h264 | 2560×1600, 16 Mb/s | **14.9 ms** (was ≈119) | 26.0 | 10.0 |
+| Pixel Tablet | c2.exynos.h264 | 1920×1200 | 12.7 ms | 22.7 | 8.8 |
+| Galaxy S24 (SM-S921B) | c2.exynos.h264 | 2560×1600 | 11.5 ms | 13.6 | 8.2 |
+| Galaxy S21 Ultra (SM-G9980) | c2.qti.avc | 2560×1600 | 31.4 ms | 44.2 | 27.0 |
+| ROG Phone (ASUSAI2501C) | c2.qti.avc | 2560×1600 | 26.1 ms | 31.1 | 24.8 |
+| Galaxy Tab A9 (SM-X110) | c2.mtk.avc | 1920×1200 (no 2560×1600 decoder) | 49.4 ms | 99.9 | 58.1 |
+| Galaxy A23 (SM-A235F) | — | — | `mcdec` fails to configure any clip here (error 1100), including the 2026-12-01 reference clips | | |
+
+The Tab A9's MediaTek decoder is slow but holds no reorder queue (≈3 frames
+at 60 fps). Where H.264 delay matters, these devices take the command stream,
+which every one of them negotiates.
+
 ## Touch-to-glass latency (🎯T128.11)
 
 **Method.** `sample/tiltbuggy` with `AV_PULSE=tap` plays a tone, draws a
