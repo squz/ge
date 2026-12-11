@@ -2,7 +2,7 @@
 
 **Pre-1.0 stability tracking for the `ge` engine.**
 
-Snapshot as of: **v0.95.0** (Android IAP: queries wait for the Play Billing connection and reconnect after a drop 🎯T65.8; v0.94.0: engine `layout` slice 🎯T205.1, `ge/TEST_LINK_DEPS`; v0.93.0: stream pacing 🎯T224, decoded texture fallbacks 🎯T204.3, iOS status bar / orientation defaults 🎯T162/🎯T120, store-ready templates 🎯T225/🎯T228, protocol v12).
+Snapshot as of: **v0.96.0** (server builds independent of consumer CXXFLAGS; relay hello advertises the orientation lock 🎯T100.4; H.264 rung carries SP2F FrameMeta; command stream bounded to ASTC ≤ 4x4 until 🎯T240; device stream matrix with parity 🎯T204.8; v0.95.0: Android IAP waits for the billing connection 🎯T65.8; protocol v12).
 
 ---
 
@@ -103,6 +103,7 @@ All public API lives under `include/ge/*.h`.
 - `<ge/PlayerCaps.h>`, `<ge/CmdStream.h>`, `<ge/CmdStreamSg.h>`, `<ge/SokolRecord.h>` — command-stream capture and player capabilities (🎯T128, 🎯T204). Engine-internal in practice. **Fluid**.
 - v0.93.0 additions: `ge::premultiplyRgba8InPlace` (`<ge/png.h>`), `ge::parseBuildManifestJson` (`<ge/manifest.h>`), `SokolContext::endFrame()` now returns whether a frame was presented (🎯T182.8). **Needs review**.
 - App-channel engine slices `system_ui` (🎯T162), `sensor_frame` (🎯T232) and method `gfx_stats` (🎯T205.1). Dev-only (compiled out under `NDEBUG`). **Fluid**.
+- `VideoEncoder::Frame::captureUs` (v0.96.0, 🎯T128.11): wall-clock capture time of each encoded frame, sent as SP2F on the H.264 rung. **Fluid**.
 - App-channel engine slice `layout` (v0.94.0, 🎯T205.1): the session's last layout pass; published unless the app registers its own `layout`. Dev-only. **Fluid**.
 
 ### Rendering
