@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <doctest.h>
 #include "internal.h"
+#include <ge/iap.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 #include <fstream>
@@ -162,7 +163,7 @@ TEST_CASE("every frozen v1 command, grant, policy and ack") {
         auto jws = row.at("grant");
         auto grant =
             p.grant(jws.is_string() ? jws.get<string>() : "", row.at("product"), ctx.at("nowMs"));
-        CHECK((grant.value_or(row.at("storeOwned").get<bool>()) == row.at("effective")));
+        CHECK(((grant ? grant->owned : row.at("storeOwned").get<bool>()) == row.at("effective")));
     }
     for (auto& row : v.at("policies")) {
         CAPTURE(row.at("name"));
@@ -393,4 +394,132 @@ TEST_CASE("malformed type, lifetime, signature order and reserved registration")
     CHECK(client.protocol.check(altered, f.now).reason == "bad-signature");
     client.protocol.revoked["keys"].insert("current");
     CHECK(client.protocol.check(altered, f.now).reason == "revoked-key");
+}
+
+TEST_CASE("signed grants overlay owned() without changing purchases or restore") {
+    namespace iap = ge::iap;
+    // The public client is installed once for the process. Keep its fake
+    // transport, time source and device storage alive for exactly as long.
+    static Fixture f;
+    iap::setCatalogue({{.id = "base", .title = "Countries pack"}, {.id = "extra"}});
+    iap::testing::clearAll();
+    CHECK_FALSE(iap::owned("base"));
+    detail::installClient(f.tenant, f.device, [] { return f.now; });
+    f.net->reads["https://doc/tenants/example/codes/" + code] = {
+        {"label", "test"}, {"createdBy", "staff"}, {"expiresAt", f.now + 60'000}};
+    REQUIRE(handleLink(f.tenant.previewLink + code));
+    REQUIRE(f.notice == "PAIRED");
+    auto& policy = f.net->reads["https://db/t/example/policy.json"];
+    auto& commands = f.net->reads[f.root + "/commands.json"];
+    policy = {{"jws", f.token(f.policy())}};
+    commands = {{a, {{"jws", f.token(f.command(a))}}}};
+    std::vector<bool> notices;
+    struct ClearListener {
+        ~ClearListener() { iap::onEntitlementsChanged({}); }
+    } clear;
+    iap::onEntitlementsChanged([&] { notices.push_back(iap::owned("base")); });
+    auto purchase = [] {
+        iap::Result result;
+        auto op = iap::buy("base", [&](iap::Result r) { result = r; });
+        REQUIRE(result.ok);
+        CHECK(result.op == op);
+        CHECK(result.id == "base");
+    };
+    auto restore = [] {
+        iap::Result result;
+        auto op = iap::restore([&](iap::Result r) { result = r; });
+        CHECK(result.op == op);
+        return result.ok;
+    };
+    const bool storeRestore = restore();
+#if GE_DS_GRANTS
+    auto spec = capabilities().at("operations").at(0);
+    CHECK((spec.at("params")[0]["values"][0]["value"] == "base"));
+    CHECK((spec.at("params")[0]["values"][0]["label"] == "Countries pack"));
+    // A failed ack PUT cannot hide an already committed grant from the UI.
+    f.net->failAck = true;
+    CHECK_THROWS(pump());
+    REQUIRE(iap::owned("base"));
+    CHECK_FALSE(iap::owned("extra"));
+    CHECK((notices == std::vector<bool>{true}));
+    CHECK(restore() == storeRestore);
+    CHECK(grantFor("base") == true);
+    f.net->failAck = false;
+    f.now += 2'000;
+    pump();
+    CHECK((f.ack(a)["result"] == "applied"));
+    CHECK(notices.size() == 1);
+    f.net->changed = true;
+    auto disabled = f.policy(2);
+    disabled["grants"]["macos"]["enabled"] = false;
+    policy = {{"jws", f.token(disabled)}};
+    pump();
+    CHECK_FALSE(iap::owned("base")); // grant only, never entered the store
+    CHECK((notices == std::vector<bool>{true, false}));
+    policy = {{"jws", f.token(f.policy(3))}};
+    pump();
+    CHECK(iap::owned("base"));
+    auto revoked = f.policy(4);
+    revoked["revoked"]["grants"] = {a};
+    policy = {{"jws", f.token(revoked)}};
+    pump();
+    CHECK_FALSE(iap::owned("base"));
+    CHECK((notices == std::vector<bool>{true, false, true, false}));
+
+    purchase(); // purchase only
+    REQUIRE(iap::owned("base"));
+    CHECK_FALSE(grantFor("base").has_value());
+    notices.clear();
+    auto full = f.command(b);
+    full["args"]["until"] = f.now + 1000;
+    commands = {{b, {{"jws", f.token(full)}}}};
+    pump(); // both
+    CHECK(grantFor("base") == true);
+    CHECK(iap::owned("base"));
+    CHECK((notices == std::vector<bool>{true}));
+    f.net->changed = false;
+    f.now += 1000;
+    CHECK_FALSE(grantFor("base").has_value());
+    CHECK(iap::owned("base")); // full expired while purchased
+    pump();
+    pump();
+    CHECK((notices == std::vector<bool>{true, true}));
+
+    f.net->changed = true;
+    auto trial = f.command(c, "trial");
+    trial["args"]["until"] = f.now + 1000;
+    commands = {{c, {{"jws", f.token(trial)}}}};
+    pump();
+    CHECK_FALSE(iap::owned("base"));
+    CHECK(restore() == storeRestore);
+    CHECK_FALSE(iap::owned("base"));
+    f.net->changed = false;
+    f.now += 1000;
+    // Re-verified on query even before pump gets a chance to notify the UI.
+    CHECK(iap::owned("base"));
+    pump();
+    CHECK((notices == std::vector<bool>{true, true, false, true}));
+
+    iap::testing::clearAll();
+    f.net->changed = true;
+    const string d(26, 'd'), e(26, 'e');
+    commands = {{d, {{"jws", f.token(f.command(d, "trial"))}}}};
+    pump();
+    purchase(); // a real store purchase during a trial remains credited
+    CHECK_FALSE(iap::owned("base"));
+    commands = {{e, {{"jws", f.token(f.command(e, "store"))}}}};
+    pump();
+    CHECK(iap::owned("base"));
+    CHECK_FALSE(grantFor("base").has_value());
+#else
+    pump();
+    CHECK(capabilities().at("operations").empty());
+    CHECK((f.ack(a)["reason"] == "unsupported-operation"));
+    CHECK_FALSE(iap::owned("base"));
+    CHECK(notices.empty());
+    purchase();
+    CHECK(iap::owned("base"));
+    CHECK(restore() == storeRestore);
+    CHECK_FALSE(grantFor("base").has_value());
+#endif
 }

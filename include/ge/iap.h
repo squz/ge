@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Cross-platform in-app purchases. The consumer game registers a
-// product catalogue, queries owned() in O(1) against a cached
-// entitlement set, and initiates purchases through buy() with a
-// callback. The same code compiles and runs on macOS (StubStore),
-// iOS (StoreKit 2), and Android (Play Billing) without #ifdef.
+// product catalogue, queries owned() for current entitlements, and
+// initiates purchases through buy() with a callback. The same code
+// compiles and runs on macOS (StubStore), iOS (StoreKit 2), and
+// Android (Play Billing) without #ifdef.
 //
 // Backend selection happens once at init from the GE_IAP_MODE env var:
 //   stub      — pure C++ in-memory, no platform calls. CI default.
@@ -106,9 +106,9 @@ using RestoreCallback = std::function<void(Result)>;
 // (assertion failure — catch in development, not at runtime in the field).
 void setCatalogue(std::vector<Product> catalogue);
 
-// True iff the product is currently entitled. Cached query — safe
-// to call from render loops. Returns false before setCatalogue has
-// run, or for an unregistered ID.
+// True iff the product is currently entitled. An installed Dropship client
+// verifies any signed override on each query. Otherwise this reads only the
+// store cache. Returns false before setCatalogue or for unregistered IDs.
 bool owned(const std::string& id);
 
 // Localised product metadata for price labels in UI. Empty before
@@ -140,8 +140,9 @@ Operation restore(RestoreCallback cb);
 // Called on the game thread whenever owned() answers change for any reason:
 // a purchase, a purchase approved later (Ask to Buy, a pending payment that
 // cleared), a refund or revocation, or a reconcile with the store at launch,
-// resume or reconnect. Re-read owned() in it. Replaces any earlier listener;
-// pass {} to remove it. Purchases are state, not callbacks: a buy whose
+// resume or reconnect. Dropship also reports grant transitions on the game
+// thread, including expiry while purchased. Re-read owned() in the listener.
+// Replaces any earlier listener. Pass {} to remove it. A purchase whose
 // callback was lost (the app was killed mid-purchase) shows up here.
 void onEntitlementsChanged(std::function<void()> cb);
 

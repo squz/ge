@@ -257,13 +257,13 @@ Verdict Protocol::check(const string& jws, Ms now, bool stored, const string& re
 #endif
     return {"applied", "", p};
 }
-std::optional<bool> Protocol::grant(const string& jws, const string& product, Ms now) const {
+std::optional<Grant> Protocol::grant(const string& jws, const string& product, Ms now) const {
 #if GE_DS_GRANTS
     auto v = check(jws, now, true);
     if (v.result == "applied" && v.payload["operation"] == "entitlement.set") {
         auto& a = v.payload["args"];
         if (a["product"] == product && (a["state"] == "full" || a["state"] == "trial"))
-            return a["state"] == "full";
+            return Grant{a["state"] == "full", a.at("until"), v.payload.at("id")};
     }
 #endif
     return {};

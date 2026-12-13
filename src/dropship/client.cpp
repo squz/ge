@@ -63,6 +63,9 @@ void Client::save() {
     // A failed write leaves the process unable to guarantee replay protection.
     // Stop accepting commands and overrides until a clean reopen.
     healthy = false;
+#if GE_DS_GRANTS
+    nextCheck = 0;
+#endif
     data["seen"] = protocol.seen;
     data["revoked"] = protocol.revoked;
     data["serial"] = protocol.serial;
@@ -120,11 +123,42 @@ std::optional<bool> Client::grantFor(const string& product) const {
 #if GE_DS_GRANTS
     if (healthy && data.contains("grants")) {
         auto grant = field(data.at("grants"), product);
-        if (!grant.empty()) return protocol.grant(grant, product, now());
+        if (!grant.empty()) {
+            if (auto verified = protocol.grant(grant, product, now())) return verified->owned;
+        }
     }
 #endif
     return {};
 }
+
+#if GE_DS_GRANTS
+bool Client::grantsChanged() {
+    const Ms at = now();
+    // The pump may run every frame. Recompute only on writes, clock rollback
+    // and the first tick after a grant or its policy ceases to be valid.
+    bool backwards = at < lastCheck;
+    lastCheck = at;
+    if (healthy && !backwards && at < nextCheck) return false;
+    std::map<string, string> activeGrants;
+    Ms deadline = at < protocol.confirmed ? protocol.confirmed : INT64_MAX;
+    if (healthy && data.contains("grants") && protocol.enabled(at)) {
+        for (const auto& [id, jws] : data.at("grants").items()) {
+            if (auto grant = protocol.grant(jws, id, at)) {
+                activeGrants.emplace(id, grant->command);
+                deadline = std::min(deadline, grant->until);
+            }
+        }
+        // Policy age is inclusive, whereas grant.until is exclusive.
+        deadline = std::min(deadline, protocol.confirmed + protocol.policyLifetime() + 1);
+    }
+    nextCheck = deadline;
+    if (announced == activeGrants) return false;
+    announced = std::move(activeGrants);
+    dirty = true;
+    return true;
+}
+#endif
+
 void Client::policy(const string& jws) {
     auto why = protocol.adopt(jws, now());
     if (why.empty()) data["policy"] = jws;
