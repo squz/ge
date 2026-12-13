@@ -586,6 +586,7 @@ struct DirectRenderHost::Impl {
     // a drag (SystemEdgeGuard.h). Zones are re-read at each finger down, so
     // a rotation, fold or navigation-mode change is picked up.
     detail::SystemEdgeGuard edgeGuard;
+    bool edgeZonesLogged = false;
     void refreshEdgeZones() {
         detail::EdgeZones z;
         SDL_Window* win = sokolCtx ? sokolCtx->window() : nullptr;
@@ -624,11 +625,12 @@ struct DirectRenderHost::Impl {
             dpH = float(ph) / SDL_GetWindowDisplayScale(win);
         }
 #endif
-        if (z.left != edgeGuard.zones().left || z.right != edgeGuard.zones().right ||
+        if (!edgeZonesLogged || z.left != edgeGuard.zones().left || z.right != edgeGuard.zones().right ||
             z.top != edgeGuard.zones().top || z.bottom != edgeGuard.zones().bottom) {
             SPDLOG_INFO("DirectRenderHost: system-gesture zones (fraction of window) "
                         "left {:.3f} right {:.3f} top {:.3f} bottom {:.3f}",
                         z.left, z.right, z.top, z.bottom);
+            edgeZonesLogged = true;
         }
         edgeGuard.setZones(z, dpW, dpH);
     }

@@ -141,6 +141,9 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
                 boolean gestures = (nav.left | nav.right | nav.bottom) != 0
                         && (tap.left | tap.right | tap.bottom) == 0;
                 if (gestures != gestureNavigation) {
+                    android.util.Log.i("ge", "navigation: " + (gestures ? "gestures" : "buttons")
+                        + "; system-gesture insets l/r/t/b " + g.left + "/" + g.right
+                        + "/" + g.top + "/" + g.bottom);
                     gestureNavigation = gestures;
                     if (immersiveWanted) applySystemBars();
                 }
@@ -489,6 +492,8 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
         c.setSystemBarsBehavior(
             WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         c.hide(WindowInsets.Type.statusBars());
+        android.util.Log.i("ge", "immersive: navigation bar "
+            + (gestureNavigation ? "kept (gesture navigation)" : "hidden"));
         if (gestureNavigation) {
             //noinspection deprecation (still honoured below API 35)
             getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
