@@ -1640,6 +1640,13 @@ void DirectRenderHost::pumpEvents() {
             });
         }
     }
+    // SDL queues a synthetic mouse event with the finger event it mirrors;
+    // anything still unpaired after the drain goes out now.
+    if (i_->eventHandler) {
+        i_->edgeGuard.flushMouse([&](const SDL_Event& d) {
+            ge::guardCallback("onEvent", [&] { i_->eventHandler(d); });
+        });
+    }
 
     // Fine-grained accel authority: while override/mute, re-assert one sample
     // each pump so the game holds the scripted tilt without flood-inject.

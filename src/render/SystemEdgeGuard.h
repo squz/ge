@@ -6,16 +6,27 @@
 // A touch that starts inside the platform's system-gesture zones (Android:
 // WindowInsets systemGestures + mandatorySystemGestures, i.e. the bottom
 // home/recents strip and the left/right back strips; iOS: the home
-// indicator strip) belongs to the OS whenever it moves. The OS recognises
+// indicator strip) may be the start of a system gesture. The OS recognises
 // its gesture only after a few move events, and until then the app sees an
 // ordinary drag: on the Pixel Fold a swipe home panned the globe before the
 // app was put away (YourWorld2 4.0.0, 2026-12-13).
 //
-// So such a touch is held back from the app. If it lifts without moving
-// further than the touch slop it was a tap, and the app receives its down
-// and up together at lift. If it moves past the slop it is the system's,
-// and the app sees nothing of it. Touches that start anywhere else pass
-// through untouched, as do all other events.
+// So such a touch is held back from the app until it shows what it is:
+// - it moves past the touch slop *toward* the system gesture (up from the
+//   bottom, down from the top, inward from a side): it is the system's, and
+//   the app sees nothing of it;
+// - it moves past the slop mostly along the edge, or away from it: it is
+//   the game's, and the app receives its down and then its moves;
+// - another finger touches while it is held: a pinch or other multi-touch
+//   gesture, which no system edge gesture is, so it is the game's;
+// - it lifts within the slop: a tap, delivered whole at lift.
+// Touches that start anywhere else pass through untouched.
+//
+// SDL synthesises mouse events from the first finger and queues them just
+// before the finger event they mirror (SDL_touch.c: motion, button down,
+// then FINGER_DOWN; button up, then FINGER_UP). Each synthetic mouse event
+// is therefore buffered until the next finger event and shares its fate,
+// so a press is never delivered without its release.
 //
 // Coordinates are SDL's normalised finger coordinates (0..1 over the
 // window), on the physical surface, before any presentation rotation.
@@ -26,6 +37,8 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace ge::detail {
 
@@ -47,78 +60,168 @@ public:
     // the slop is the same physical distance on every screen.
     void setZones(const EdgeZones& zones, float windowWPts, float windowHPts) {
         zones_ = zones;
-        slopX_ = windowWPts > 0 ? kSystemEdgeTouchSlopPts / windowWPts : 0.0f;
-        slopY_ = windowHPts > 0 ? kSystemEdgeTouchSlopPts / windowHPts : 0.0f;
+        wPts_ = windowWPts;
+        hPts_ = windowHPts;
     }
     const EdgeZones& zones() const { return zones_; }
 
-    // How many touches it is holding back right now (tests, state slices).
+    // How many touches it is holding back or has given to the system right
+    // now (tests, state slices).
     int heldCount() const { return int(held_.size()); }
 
-    // Feed one event; `deliver(const SDL_Event&)` is called zero, one or two
-    // times with what the app should see.
+    // Feed one event; `deliver(const SDL_Event&)` is called zero or more
+    // times with what the app should see, in order.
     template <typename Deliver>
     void filter(const SDL_Event& e, Deliver&& deliver) {
+        if (isTouchMouse(e)) {
+            mouse_.push_back(e);  // decided by the finger event that follows
+            return;
+        }
         switch (e.type) {
-        case SDL_EVENT_FINGER_DOWN: {
-            if (zones_.any() && zones_.contains(e.tfinger.x, e.tfinger.y)) {
-                held_[e.tfinger.fingerID] = Held{e, false};
-                return;
-            }
-            deliver(e);
-            return;
-        }
-        case SDL_EVENT_FINGER_MOTION: {
-            auto it = held_.find(e.tfinger.fingerID);
-            if (it == held_.end()) { deliver(e); return; }
-            Held& h = it->second;
-            if (!h.system) {
-                const float dx = (e.tfinger.x - h.down.tfinger.x) / std::max(slopX_, 1e-6f);
-                const float dy = (e.tfinger.y - h.down.tfinger.y) / std::max(slopY_, 1e-6f);
-                if (dx * dx + dy * dy > 1.0f) h.system = true;
-            }
-            return;  // never a drag
-        }
+        case SDL_EVENT_FINGER_DOWN:   fingerDown(e, deliver); return;
+        case SDL_EVENT_FINGER_MOTION: fingerMotion(e, deliver); return;
         case SDL_EVENT_FINGER_UP:
-        case SDL_EVENT_FINGER_CANCELED: {
-            auto it = held_.find(e.tfinger.fingerID);
-            if (it == held_.end()) { deliver(e); return; }
-            const Held h = it->second;
-            held_.erase(it);
-            if (e.type == SDL_EVENT_FINGER_UP && !h.system) {
-                // A tap in the edge zone: the app gets it whole, at lift.
-                SDL_Event down = h.down;
-                down.tfinger.timestamp = e.tfinger.timestamp;
-                deliver(down);
-                deliver(e);
-            }
-            return;
-        }
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-            // SDL's touch-synthesised mouse mirrors the finger; while a touch
-            // is held back its mirror is too.
-            if (e.button.which == SDL_TOUCH_MOUSEID && !held_.empty()) return;
-            deliver(e);
-            return;
-        case SDL_EVENT_MOUSE_MOTION:
-            if (e.motion.which == SDL_TOUCH_MOUSEID && !held_.empty()) return;
-            deliver(e);
-            return;
+        case SDL_EVENT_FINGER_CANCELED: fingerUp(e, deliver); return;
         default:
+            flushMouse(deliver);
             deliver(e);
             return;
         }
     }
 
+    // Deliver any synthetic mouse events still waiting for their finger
+    // event (call at the end of each event pump; SDL queues the pair
+    // together, so this normally finds nothing).
+    template <typename Deliver>
+    void flushMouse(Deliver&& deliver) {
+        for (const SDL_Event& m : mouse_) deliver(m);
+        mouse_.clear();
+    }
+
 private:
+    enum class Fate { Held, System };
     struct Held {
         SDL_Event down;
-        bool system;  // moved past the slop: the OS's gesture
+        std::vector<SDL_Event> mouse;  // synthetic mouse events paired with it
+        Fate fate = Fate::Held;
     };
+
+    static bool isTouchMouse(const SDL_Event& e) {
+        switch (e.type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:   return e.button.which == SDL_TOUCH_MOUSEID;
+        case SDL_EVENT_MOUSE_MOTION:      return e.motion.which == SDL_TOUCH_MOUSEID;
+        default:                          return false;
+        }
+    }
+
+    // The pending mouse events belong to finger event `e`; pass them on.
+    template <typename Deliver>
+    void passWith(const SDL_Event& e, Deliver& deliver) {
+        flushMouse(deliver);
+        deliver(e);
+    }
+
+    // Hand a held touch to the game: its down (with its mouse mirror) now.
+    template <typename Deliver>
+    void release(SDL_FingerID id, Deliver& deliver) {
+        auto it = held_.find(id);
+        if (it == held_.end() || it->second.fate != Fate::Held) return;
+        for (const SDL_Event& m : it->second.mouse) deliver(m);
+        deliver(it->second.down);
+        held_.erase(it);
+        game_.insert(id);
+    }
+
+    template <typename Deliver>
+    void releaseAll(Deliver& deliver) {
+        std::vector<SDL_FingerID> ids;
+        for (const auto& [id, h] : held_)
+            if (h.fate == Fate::Held) ids.push_back(id);
+        for (SDL_FingerID id : ids) release(id, deliver);
+    }
+
+    template <typename Deliver>
+    void fingerDown(const SDL_Event& e, Deliver& deliver) {
+        const bool otherTouch = !game_.empty() || !held_.empty();
+        const bool inZone = zones_.any() && zones_.contains(e.tfinger.x, e.tfinger.y);
+        if (!inZone || otherTouch) {
+            // A second finger: whatever is held is part of a multi-touch
+            // gesture, which belongs to the game.
+            releaseAll(deliver);
+            game_.insert(e.tfinger.fingerID);
+            passWith(e, deliver);
+            return;
+        }
+        Held h;
+        h.down = e;
+        h.mouse.swap(mouse_);
+        held_[e.tfinger.fingerID] = std::move(h);
+    }
+
+    template <typename Deliver>
+    void fingerMotion(const SDL_Event& e, Deliver& deliver) {
+        auto it = held_.find(e.tfinger.fingerID);
+        if (it == held_.end()) { passWith(e, deliver); return; }
+        Held& h = it->second;
+        if (h.fate == Fate::System) { mouse_.clear(); return; }
+        // Displacement in points (y down).
+        const float dx = (e.tfinger.x - h.down.tfinger.x) * wPts_;
+        const float dy = (e.tfinger.y - h.down.tfinger.y) * hPts_;
+        if (dx * dx + dy * dy <= kSystemEdgeTouchSlopPts * kSystemEdgeTouchSlopPts) {
+            h.mouse.insert(h.mouse.end(), mouse_.begin(), mouse_.end());
+            mouse_.clear();
+            return;  // still deciding
+        }
+        if (towardSystem(h.down.tfinger.x, h.down.tfinger.y, dx, dy)) {
+            h.fate = Fate::System;
+            h.mouse.clear();
+            mouse_.clear();
+            return;
+        }
+        // Along the edge or away from it: a game drag.
+        h.mouse.insert(h.mouse.end(), mouse_.begin(), mouse_.end());
+        mouse_.clear();
+        release(e.tfinger.fingerID, deliver);
+        deliver(e);
+    }
+
+    template <typename Deliver>
+    void fingerUp(const SDL_Event& e, Deliver& deliver) {
+        auto it = held_.find(e.tfinger.fingerID);
+        if (it == held_.end()) {
+            game_.erase(e.tfinger.fingerID);
+            passWith(e, deliver);
+            return;
+        }
+        const bool tap = it->second.fate == Fate::Held && e.type == SDL_EVENT_FINGER_UP;
+        if (tap) {
+            // A tap in the edge zone: the app gets it whole, at lift.
+            release(e.tfinger.fingerID, deliver);
+            game_.erase(e.tfinger.fingerID);
+            passWith(e, deliver);
+            return;
+        }
+        held_.erase(it);
+        mouse_.clear();  // its mouse release goes with it
+    }
+
+    // Whether a move of (dx, dy) points from (x, y) heads the way the
+    // system gesture of the zone it started in goes.
+    bool towardSystem(float x, float y, float dx, float dy) const {
+        const float ax = std::fabs(dx), ay = std::fabs(dy);
+        if (y > 1.0f - zones_.bottom && dy < 0 && ay >= ax) return true;  // up
+        if (y < zones_.top && dy > 0 && ay >= ax) return true;            // down
+        if (x < zones_.left && dx > 0 && ax >= ay) return true;           // right
+        if (x > 1.0f - zones_.right && dx < 0 && ax >= ay) return true;   // left
+        return false;
+    }
+
     EdgeZones zones_;
-    float slopX_ = 0, slopY_ = 0;
+    float wPts_ = 0, hPts_ = 0;
     std::unordered_map<SDL_FingerID, Held> held_;
+    std::unordered_set<SDL_FingerID> game_;  // fingers the game is seeing
+    std::vector<SDL_Event> mouse_;           // synthetic mouse awaiting its finger
 };
 
 } // namespace ge::detail
