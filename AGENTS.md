@@ -795,6 +795,8 @@ The engine narrows supported orientations at runtime via the swizzle (knob 2). T
 
 ## Public API
 
+- **Dropship v1** (`<ge/dropship.h>`) — optional, app-compiled signed operations and installation-bound entitlement overrides. See [docs/dropship.md](docs/dropship.md).
+
 ### Session Host
 
 - **`ge::run(Factory, SessionHostConfig)`** (`SessionHost.h`) — Blocks until SIGINT or all sessions end. Runs the direct host (or server-mode stream under `GE_SERVER_BUILD`), sets up sokol_gfx rendering, and drives the factory callbacks. The factory receives a `ge::Context` and returns a `RunConfig`. `SessionHostConfig` controls default dimensions, headless mode, and app identity for the persistent database path.
