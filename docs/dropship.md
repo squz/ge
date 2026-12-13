@@ -47,16 +47,22 @@ Older code-based pairings display PAIR AGAIN and require a new claim.
 Do not log URLs or claims.
 There is no Firebase client, project configuration or authority in ge.
 
-The client stores each signed acknowledgement while the command remains
-on record. A changed command JWS under the same ID resends the original
-acknowledgement without repeating the operation. A 401 or 403 ends that
-upload and raises an ACKNOWLEDGEMENT REFUSED notice. Other failures retry
-after reconnect, once every pending upload has had a turn.
+The adapter must support the channel's acks stream alongside commands,
+control and tenant policy. On connection, stream events and each heartbeat,
+the client reads commands and acks together. It restores missing or replaced
+acknowledgements from its signed decisions while their commands remain on
+record. A 401 or 403 marks the slot refused, raises an ACKNOWLEDGEMENT
+REFUSED notice and stops repairs across restarts. A changed command JWS
+under the same ID reopens the slot and resends the original acknowledgement
+without repeating the operation. Other failures retry after reconnect,
+once every pending upload has had a turn.
 
 With grant support enabled, install attaches grantFor(id) to ge::iap::owned.
-Each query verifies the signed grant again. A missing or invalid grant
-delegates to the store. The store ledger, buy, restore, transaction handling
-and purchase analytics never consult the override.
+Each query verifies the signed grant again. Both incoming commands and
+stored grants require the device's platform in their signed payload.
+A missing or invalid grant delegates to the store. The store ledger,
+buy, restore, transaction handling and purchase analytics never consult
+the override.
 
 Register ge::iap::onEntitlementsChanged on the game thread and re-read
 owned("base") there. Read once at startup as well. The listener receives
@@ -78,7 +84,7 @@ remain in force even after the policy goes stale or the app restarts.
 make dropship-test (also part of make unit-test and make bullseye) exercises
 both release configurations, using temporary in-memory P-256 keys.
 test/dropship/vectors.json is the v1 fixture from Dropship commit
-0df34d18bf19fe254a4242911b5127be906388cf with only the unused keys object
+76a2dc29a6250b40ee8456d2423007340470dde3 with only the unused keys object
 removed via `jq 'del(.keys)'`. Keep test assets out of the app. The test
 claim and derived channel emitted in build/dropship/claim.json can be
 verified by the Dropship Python reference. A live journey requires the
