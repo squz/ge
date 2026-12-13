@@ -33,6 +33,25 @@
 
 namespace ge::iap::detail {
 
+// Stub and stream sessions have a complete local inventory. As on the
+// platforms, credit only actual receipts and fail closed on missing covers.
+inline Ownership simulatedOwnership(const std::unordered_map<std::string, Product>& catalogue,
+                                    const std::unordered_set<std::string>& receipts,
+                                    const std::string& id) {
+    auto it = catalogue.find(id);
+    if (it == catalogue.end()) return Ownership::Unavailable;
+    if (receipts.contains(id)) return Ownership::Owned;
+    bool complete = true;
+    if (it->second.type == Type::NonConsumable) {
+        for (const auto& cover : it->second.coveredBy) {
+            auto sku = catalogue.find(cover);
+            if (sku == catalogue.end() || sku->second.type != Type::NonConsumable) complete = false;
+            else if (receipts.contains(cover)) return Ownership::Owned;
+        }
+    }
+    return complete ? Ownership::Unowned : Ownership::Unavailable;
+}
+
 // Internal backend interface. Platform impls subclass and provide a
 // makePlatformStore() factory; the dispatcher in iap.cpp delegates
 // public-API calls to whichever Store the env-var selected.
@@ -40,9 +59,7 @@ struct Store {
     virtual ~Store() = default;
     virtual void setCatalogue(std::vector<Product>)              = 0;
     virtual bool owned(const std::string& id) const              = 0;
-    virtual Ownership ownership(const std::string& id) const {
-        return owned(id) ? Ownership::Owned : Ownership::Unowned;
-    }
+    virtual Ownership ownership(const std::string& id) const     = 0;
     virtual std::vector<LocalisedProduct> products() const       = 0;
     // `op` is the id the dispatcher allocated; results must carry it.
     virtual void buy(Operation op, const std::string& id, BuyCallback) = 0;

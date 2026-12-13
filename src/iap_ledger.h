@@ -178,11 +178,10 @@ public:
         if (!catalogueKnown_) return e;
         const QueryId fresh = freshQuery();
         for (auto& [op, b] : buys_) {
-            if (b.checkout) {
+            if (b.checking) {
                 // Never open a deferred payment sheet after the player left.
                 b.checkout = {};
                 b.settleAfter = fresh;
-                b.settleError = "ownershipUnconfirmed";
             } else if (opts_.settleBuysOnForeground && b.settleAfter == 0) {
                 b.settleAfter = fresh;
                 b.settleError = "interrupted";
@@ -207,6 +206,10 @@ public:
     QueryId outstandingQuery() const { return outstanding_; }
     SyncId  outstandingSync()  const { return syncOutstanding_; }
     std::size_t openBuys()     const { return buys_.size(); }
+    bool checkingBuy(Operation op) const {
+        auto it = buys_.find(op);
+        return it != buys_.end() && it->second.checking;
+    }
     std::size_t openRestores() const { return restoresAwaitingSync_.size() + restoresAwaitingQuery_.size(); }
 
     // ── Buy ──────────────────────────────────────────────────────────────
@@ -215,6 +218,24 @@ public:
     // Only a fresh, authoritative absence permits a non-consumable checkout,
     // and only within the original tap's lifetime.
     using Clock = std::chrono::steady_clock;
+    // The tap has its own timeout, even if it spans more than one query.
+    // Platform timers carry the operation id, so a late timer cannot cancel
+    // a retry or a sheet that has already opened.
+    Effects expireCheck(Operation op) {
+        Effects e;
+        auto it = buys_.find(op);
+        if (it != buys_.end() && it->second.checking)
+            finishBuy(it, failure(op, it->second.id, "ownershipUnconfirmed"), e);
+        return e;
+    }
+
+    void resignActive() {
+        for (auto& [_, b] : buys_) {
+            if (!b.checking) continue;
+            b.checkout = {};
+        }
+    }
+
     Effects beginBuy(Operation op, const std::string& id, BuyCallback cb,
                      std::function<void()> checkout, Clock::time_point now = Clock::now()) {
         Effects e;
@@ -228,6 +249,12 @@ public:
                                               .op = op, .alreadyOwned = true}});
             return e;
         }
+        if (types_.at(id) == Type::NonConsumable && syncOutstanding_) {
+            e.calls.push_back({std::move(cb), failure(op, id, "ownershipUnconfirmed")});
+            return e;
+        }
+        if (!buys_.empty() && buys_.begin()->second.checking && now >= buys_.begin()->second.deadline)
+            e.merge(expireCheck(buys_.begin()->first));
         if (!buys_.empty()) {
             // One purchase sheet at a time on both stores. A buy left open by a
             // lost callback settles on the next foreground (Android) or when
@@ -235,16 +262,19 @@ public:
             e.calls.push_back({std::move(cb), failure(op, id, "purchaseInProgress")});
             return e;
         }
-        buys_[op] = {.id = id, .cb = std::move(cb)};
+        Buy& b = buys_[op];
+        b.id = id;
+        b.cb = std::move(cb);
         if (types_.at(id) != Type::NonConsumable) {
             e.launchPurchase = std::move(checkout);
             return e;
         }
-        Buy& b = buys_.at(op);
+        b.checking = true;
         b.checkout = std::move(checkout);
         b.deadline = now + std::chrono::milliseconds(kQueryTimeoutMs);
         b.settleAfter = freshQuery();
-        ensureQuery(b.settleAfter, e);
+        // queryFinished schedules a follow-up only if this tap is still live.
+        if (!outstanding_) ensureQuery(b.settleAfter, e);
         return e;
     }
 
@@ -306,6 +336,9 @@ public:
             return e;
         }
         if (opts_.restoreNeedsSync) {
+            // A pre-sync walk is no longer a valid checkout guard. Do not
+            // carry the tap over an authentication sheet, even on success.
+            if (!buys_.empty()) e.merge(expireCheck(buys_.begin()->first));
             if (!syncOutstanding_) e.startSync = syncOutstanding_ = nextSync_++;
             restoresAwaitingSync_.push_back({op, std::move(cb), 0});
             return e;
@@ -349,6 +382,8 @@ public:
         if (id && id == outstanding_) unverified_ = true;
     }
 
+    bool queryIncomplete() const { return unverified_; }
+
     void queryRevoked(QueryId id, const std::string& product) {
         if (id && id == outstanding_ && known(product)) revoked_.insert(product);
     }
@@ -365,12 +400,12 @@ public:
 
     // Query `id` ended (ok, failed, or timed out). A stale id changes nothing.
     Effects queryFinished(QueryId id, bool ok, const std::string& error,
-                          QueryTrust trust = QueryTrust::Full) {
+                          QueryTrust trust = QueryTrust::Full, Clock::time_point now = Clock::now()) {
         Effects e;
         if (id == 0 || id != outstanding_) return e;
         outstanding_ = 0;
         const bool incomplete = std::exchange(unverified_, false);
-        if (incomplete) trust = QueryTrust::AddOnly;
+        if (incomplete && trust == QueryTrust::Full) trust = QueryTrust::AddOnly;
         confirmed_ = ok && trust == QueryTrust::Full;
         const bool addOnly = ok && trust == QueryTrust::AddOnly;
         const bool foundNothing = pending_.empty();
@@ -407,19 +442,24 @@ public:
         for (auto it = buys_.begin(); it != buys_.end();) {
             Buy& b = it->second;
             const Operation op = it->first;
-            if (b.checkout && owned(b.id)) {
+            if (b.checking && owned(b.id)) {
                 // Even a launch query already in flight can prove ownership.
                 it = finishBuy(it, {.ok = true, .id = b.id, .error = {}, .op = op}, e);
                 continue;
             }
+            if (b.checking && now >= b.deadline) {
+                it = finishBuy(it, failure(op, b.id, "ownershipUnconfirmed"), e);
+                continue;
+            }
             if (b.settleAfter == 0 || b.settleAfter > id) { ++it; continue; }
-            if (b.checkout) {
+            if (b.checking) {
                 if (ok && includes(pendingPayments_, b.id)) {
                     it = finishBuy(it, failure(op, b.id, "pending"), e);
-                } else if (!confirmed_ || !coverageKnown(b.id) || Clock::now() >= b.deadline) {
+                } else if (!b.checkout || syncOutstanding_ || !confirmed_ || !coverageKnown(b.id)) {
                     it = finishBuy(it, failure(op, b.id, "ownershipUnconfirmed"), e);
                 } else {
                     b.settleAfter = 0;
+                    b.checking = false;
                     e.launchPurchase = std::exchange(b.checkout, {});
                     ++it;
                 }
@@ -472,6 +512,7 @@ private:
         QueryId     settleAfter = 0;    // nonzero: answer by ownership after this query
         std::string settleError;
         bool alreadyOwned = false;
+        bool checking = false;  // still before checkout, even if the tap was interrupted
         std::function<void()> checkout;
         Clock::time_point deadline{};
     };
@@ -509,14 +550,14 @@ private:
     }
 
     std::map<Operation, Buy>::iterator finishBuy(std::map<Operation, Buy>::iterator it, Result r, Effects& e) {
-        r.alreadyOwned = it->second.alreadyOwned || (r.ok && it->second.checkout);
+        r.alreadyOwned = it->second.alreadyOwned || (r.ok && it->second.checking);
         e.calls.push_back({std::move(it->second.cb), std::move(r)});
         return buys_.erase(it);
     }
 
     void completeBuysFor(const std::string& id, Effects& e) {
         for (auto it = buys_.begin(); it != buys_.end();) {
-            if (it->second.id != id && !(it->second.checkout && owned(it->second.id))) { ++it; continue; }
+            if (it->second.id != id && !(it->second.checking && owned(it->second.id))) { ++it; continue; }
             const Operation op = it->first;
             it = finishBuy(it, {.ok = true, .id = it->second.id, .error = {}, .op = op}, e);
         }

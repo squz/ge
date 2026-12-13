@@ -22,6 +22,9 @@
 import Foundation
 import os.log
 import StoreKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @available(iOS 15.0, iPadOS 15.0, tvOS 15.0, watchOS 8.0, *)
 @objc(GEStoreKit2BridgeImpl)
@@ -86,14 +89,21 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     // MARK: - Purchase
 
     @objc public func purchase(_ sku: String, op: UInt64) {
-        guard let product = products[sku] else {
-            listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
-                                       error: "product not yet fetched from store")
-            if !catalogueSkus.isEmpty { fetchProducts(catalogueSkus) }   // recover for the next tap
-            return
-        }
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
+            // Even after the ledger check, the app may have become inactive
+            // before StoreKit's presentation task reached the main actor.
+            #if canImport(UIKit)
+            guard UIApplication.shared.applicationState == .active else {
+                self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed, error: "ownershipUnconfirmed")
+                return
+            }
+            #endif
+            guard let product = self.products[sku] else {
+                self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed, error: "ownershipUnconfirmed")
+                if !self.catalogueSkus.isEmpty { self.fetchProducts(self.catalogueSkus) }
+                return
+            }
             do {
                 let result = try await product.purchase()
                 switch result {

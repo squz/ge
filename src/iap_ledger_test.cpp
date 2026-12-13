@@ -718,6 +718,8 @@ TEST_CASE("both stores: delayed launch, failed check, verified empty and retry")
         r.finishQuery({"pro"});
         CHECK(r.only(1).alreadyOwned);
         CHECK(r.L.ownership("pro") == Ownership::Owned);
+        CHECK(r.query == 0);  // the early credit already answered the tap
+        r.apply(r.L.foreground());
         r.finishQuery({}, false, "offline");
         CHECK(r.L.ownership("pro") == Ownership::Owned);
         CHECK(r.L.ownership("gold") == Ownership::Unavailable);
@@ -971,4 +973,121 @@ TEST_CASE("randomized event orderings keep the ledger consistent with the store"
             CHECK(r.L.openRestores() == 0);
         }
     }
+}
+
+TEST_CASE("StoreKit sync fences both new and already deferred Buy requests") {
+    Rig r(kApple);
+    r.L.setProduct("pro", Type::NonConsumable, {"gold"});
+    r.catalogue();
+    r.finishQuery({});
+    SUBCASE("Restore first") {
+        r.restore(2);
+        r.requestBuy(1);
+    }
+    SUBCASE("Buy first") {
+        r.requestBuy(1);
+        r.restore(2);
+    }
+    if (r.query) r.finishQuery({});
+    CHECK(r.checkouts == 0);
+    CHECK(r.L.ownership("pro") == Ownership::Checking);
+    r.finishSync();
+    r.finishQuery({"gold"});
+    CHECK(r.checkouts == 0);
+    CHECK(r.only(1).error == "ownershipUnconfirmed");
+    CHECK(r.L.owned("pro"));
+    r.requestBuy(3);
+    CHECK(r.only(3).alreadyOwned);
+}
+
+TEST_CASE("interrupted preflight preserves recovery provenance and a stable retry reason") {
+    Rig r(kApple);
+    r.L.setProduct("pro", Type::NonConsumable, {"gold"});
+    r.catalogue();
+    r.finishQuery({});
+    r.requestBuy(1);
+    r.apply(r.L.foreground());
+    r.finishQuery({});
+    SUBCASE("bundle credited live") {
+        r.apply(r.L.liveTransaction("gold"));
+        CHECK(r.only(1).alreadyOwned);
+    }
+    SUBCASE("verified on return") {
+        r.finishQuery({"gold"});
+        CHECK(r.only(1).alreadyOwned);
+    }
+    SUBCASE("timeout") {
+        r.finishQuery({}, false, "timeout");
+        CHECK(r.only(1).error == "ownershipUnconfirmed");
+    }
+    CHECK(r.checkouts == 0);
+}
+
+TEST_CASE("expired Buy behind a stalled launch does not reserve another timeout") {
+    for (auto opts : {kAndroid, kApple}) {
+        Rig r(opts);
+        r.catalogue();
+        r.requestBuy(1, "pro", EntitlementLedger::Clock::now() - std::chrono::milliseconds(kQueryTimeoutMs));
+        r.finishQuery({}, false, "timeout");
+        CHECK(r.query == 0);
+        CHECK(r.L.openBuys() == 0);
+        CHECK(r.only(1).error == "ownershipUnconfirmed");
+        r.requestBuy(2);
+        r.finishQuery({});
+        CHECK(r.checkouts == 1);
+    }
+}
+
+TEST_CASE("inactive Apple app cannot present a sheet when the checkout query returns") {
+    Rig r(kApple);
+    r.catalogue();
+    r.finishQuery({});
+    r.requestBuy(1);
+    r.L.resignActive();
+    r.finishQuery({});
+    CHECK(r.only(1).error == "ownershipUnconfirmed");
+    CHECK(r.checkouts == 0);
+    r.apply(r.L.foreground());
+    r.finishQuery({});
+    CHECK(r.checkouts == 0);
+    CHECK(r.buy(2, "pro"));
+}
+
+TEST_CASE("Buy deadline releases a check spanning two queries, never a retry or an open sheet") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.requestBuy(1);
+    r.finishQuery({});
+    REQUIRE(r.query != 0);
+    r.apply(r.L.expireCheck(1));
+    CHECK(r.only(1).error == "ownershipUnconfirmed");
+    r.requestBuy(2);
+    r.apply(r.L.expireCheck(1));
+    r.finishQuery({});
+    CHECK(r.checkouts == 0);
+    r.finishQuery({});
+    CHECK(r.checkouts == 1);
+    r.apply(r.L.expireCheck(2));
+    CHECK(r.answers[2].empty());
+    r.apply(r.L.purchaseResult(2, "pro", {PurchaseOutcome::Cancelled, "userCancelled"}));
+    CHECK(r.only(2).error == "userCancelled");
+}
+
+TEST_CASE("Play unknown state cannot reset the incomplete-query grace window") {
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    long long since = 10;
+    r.L.queryUnverified(r.query);
+    REQUIRE(r.L.queryIncomplete());
+    auto trust = playbilling::trustForAnswer(!r.L.queryIncomplete(), since + 1, since);
+    CHECK(since == 10);
+    r.finishQuery({}, true, {}, trust);
+    CHECK(r.L.owned("pro"));
+    CHECK_FALSE(r.L.queryIncomplete());
+    r.apply(r.L.foreground());
+    r.L.queryUnverified(r.query);
+    trust = playbilling::trustForAnswer(!r.L.queryIncomplete(), since + playbilling::kUnverifiedGraceS, since);
+    r.finishQuery({}, true, {}, trust);
+    CHECK(r.L.ownership("pro") == Ownership::Unavailable);
+    CHECK_FALSE(r.L.owned("pro"));
 }

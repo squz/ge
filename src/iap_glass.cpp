@@ -203,10 +203,19 @@ struct GlassStore : Store {
     }
 
     bool owned(const std::string& id) const override {
+        return ownership(id) == Ownership::Owned;
+    }
+
+    Ownership ownership(const std::string& id) const override {
         std::lock_guard lock(hub().mu);
         std::string why;
         const SessionIap* s = soleSession(nullptr, why);
-        return s && s->entitled.contains(id);
+        if (!s) return Ownership::Unavailable;
+        auto status = simulatedOwnership(hub().catalogue, s->entitled, id);
+        if (status == Ownership::Unowned)
+            for (const auto& [_, p] : s->pending)
+                if (p.kind == wire::kIapKindRestore) return Ownership::Checking;
+        return status;
     }
 
     std::vector<LocalisedProduct> products() const override {
@@ -225,22 +234,35 @@ struct GlassStore : Store {
         return out;
     }
 
-    void buy(Operation, const std::string& id, BuyCallback cb) override {
+    void buy(Operation op, const std::string& id, BuyCallback cb) override {
         std::uint32_t sid = 0, req = 0;
         GlassLink link;
         std::vector<std::uint8_t> payload;
         {
-            std::lock_guard lock(hub().mu);
+            std::unique_lock lock(hub().mu);
+            auto answer = [&](Result r) {
+                lock.unlock();  // callbacks may immediately read owned()
+                r.op = op;
+                fireNow(cb, std::move(r));
+            };
             auto pit = hub().catalogue.find(id);
             if (pit == hub().catalogue.end()) {
-                return fireNow(cb, failure(id, "unknown product"));
+                return answer(failure(id, "unknown product"));
             }
             std::string why;
             SessionIap* s = soleSession(&sid, why);
-            if (!s) return fireNow(cb, failure(id, "cannot buy on a stream server: " + why));
+            if (!s) return answer(failure(id, "cannot buy on a stream server: " + why));
+            if (pit->second.type == Type::NonConsumable) {
+                const auto status = simulatedOwnership(hub().catalogue, s->entitled, id);
+                if (status == Ownership::Owned)
+                    return answer({.ok = true, .id = id, .error = {}, .op = op, .alreadyOwned = true});
+                if (status == Ownership::Unavailable) return answer(failure(id, "ownershipUnconfirmed"));
+            }
             for (const auto& [_, p] : s->pending) {
+                if (p.kind == wire::kIapKindRestore && pit->second.type == Type::NonConsumable)
+                    return answer(failure(id, "ownershipUnconfirmed"));
                 if (p.kind == wire::kIapKindBuy) {
-                    return fireNow(cb, failure(id, "a purchase is already awaiting the player"));
+                    return answer(failure(id, "a purchase is already awaiting the player"));
                 }
             }
             link = s->link;

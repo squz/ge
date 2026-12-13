@@ -40,19 +40,13 @@ struct StubStore : Store {
         }
     }
 
-    bool entitledTo(const std::string& id) const {
-        if (entitled.contains(id)) return true;
-        const auto it = catalogue.find(id);
-        if (it != catalogue.end() && it->second.type == Type::NonConsumable)
-            for (const auto& cover : it->second.coveredBy)
-                if (catalogue.contains(cover) && catalogue.at(cover).type == Type::NonConsumable &&
-                    entitled.contains(cover)) return true;
-        return false;
+    Ownership ownership(const std::string& id) const override {
+        std::lock_guard lock(mu);
+        return simulatedOwnership(catalogue, entitled, id);
     }
 
     bool owned(const std::string& id) const override {
-        std::lock_guard lock(mu);
-        return entitledTo(id);
+        return ownership(id) == Ownership::Owned;
     }
 
     std::vector<LocalisedProduct> products() const override {
@@ -82,12 +76,15 @@ struct StubStore : Store {
                 r = {.ok = false, .id = id, .error = "unknown product"};
             } else {
                 const Product& p = catalogue.at(id);
-                if (p.type == Type::NonConsumable && entitledTo(id)) {
+                const auto status = simulatedOwnership(catalogue, entitled, id);
+                if (status == Ownership::Unavailable) {
+                    r.error = "ownershipUnconfirmed";
+                } else if (p.type == Type::NonConsumable && status == Ownership::Owned) {
                     r.alreadyOwned = true;
                 } else if (p.type != Type::Consumable) {
                     changed = entitled.insert(id).second;
                 }
-                r.ok = true;
+                r.ok = r.error.empty();
                 r.id = id;
             }
         }

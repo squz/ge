@@ -325,7 +325,8 @@ void AndroidStore::setCatalogue(std::vector<Product> next) {
         bool gainedIds = false;
         for (const auto& p : next) {
             catalogue.try_emplace(p.id, p);
-            ledger.setProduct(p.id, catalogue.at(p.id).type, p.coveredBy);
+            const Product& registered = catalogue.at(p.id);
+            ledger.setProduct(p.id, registered.type, registered.coveredBy);
             // 🎯T67: explicit override on Android takes precedence;
             // otherwise auto-prefix via Activity.getPackageName().
             std::string platformId = (p.sku && !p.sku->android.empty())
@@ -376,10 +377,13 @@ std::vector<LocalisedProduct> AndroidStore::products() const {
 
 void AndroidStore::buy(Operation op, const std::string& id, BuyCallback cb) {
     Effects e;
+    bool checking;
     {
         std::lock_guard lock(mu);
         e = ledger.beginBuy(op, id, std::move(cb), [this, op, id] { launchPurchase(op, id); });
+        checking = ledger.checkingBuy(op);
     }
+    if (checking) callBridge("timeBuyCheck", "(JI)V", static_cast<jlong>(op), static_cast<jint>(kQueryTimeoutMs));
     run(std::move(e));
 }
 
@@ -514,6 +518,16 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnForeground(JNIEnv*, jclass) {
     g_instance->run(std::move(e));
 }
 
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnBuyDeadline(JNIEnv*, jclass, jlong op) {
+    if (!g_instance) return;
+    ge::iap::detail::Effects e;
+    {
+        std::lock_guard lock(g_instance->mu);
+        e = g_instance->ledger.expireCheck(op);
+    }
+    g_instance->run(std::move(e));
+}
+
 JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnProductFetched(
         JNIEnv* env, jclass,
         jstring sku, jstring title, jstring desc, jstring price, jstring currency) {
@@ -611,7 +625,8 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryFinished(JNIEnv* env, jcla
         if (!qid || static_cast<QueryId>(qid) != g_instance->ledger.outstandingQuery()) return;
         since = g_instance->unverifiedSince;
         if (ok == JNI_TRUE)
-            trust = playbilling::trustForAnswer(authoritative == JNI_TRUE, now, since);
+            trust = playbilling::trustForAnswer(authoritative == JNI_TRUE && !g_instance->ledger.queryIncomplete(),
+                                                now, since);
         saveWindow = since != g_instance->unverifiedSince;
         g_instance->unverifiedSince = since;
         e = g_instance->ledger.queryFinished(static_cast<QueryId>(qid), ok == JNI_TRUE, err, trust);
@@ -625,7 +640,7 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryFinished(JNIEnv* env, jcla
         SPDLOG_WARN("ge::iap: query {} still unconfirmed after {} h; cached access expired ({} owned)",
                     (long long)qid, playbilling::kUnverifiedGraceS / 3600, owned);
     } else if (trust == QueryTrust::AddOnly) {
-        SPDLOG_WARN("ge::iap: entitlement query {} done before Play loaded the app's products: "
+        SPDLOG_WARN("ge::iap: entitlement query {} incomplete (products not loaded or unknown purchase state): "
                     "added what it found, removed nothing ({} owned)", (long long)qid, owned);
     } else if (ok == JNI_TRUE) {
         SPDLOG_INFO("ge::iap: entitlement query {} done ({} owned)", (long long)qid, owned);
