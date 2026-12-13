@@ -209,6 +209,7 @@ struct AppleStore : Store {
     void startSync(SyncId id);
     void deliver(Effects::Call c) { if (c.cb) c.cb(std::move(c.result)); }
     void changed() { notifyEntitlementsChanged(); }
+    void storeChanged() { notifyStoreChanged(); }
 };
 
 } // namespace ge::iap::detail
@@ -444,14 +445,17 @@ void AppleStore::restore(Operation op, RestoreCallback cb) {
 // ── Listener callbacks (called from Swift on the main thread) ──
 
 void AppleStore::onProductFetched(const std::string& sku, LocalisedProduct lp) {
-    std::lock_guard lock(mu);
-    const std::string localId = localIdFor(sku);
-    if (localId.empty()) {
-        SPDLOG_WARN("StoreKit 2 returned unmapped product identifier: {}", sku);
-        return;
+    {
+        std::lock_guard lock(mu);
+        const std::string localId = localIdFor(sku);
+        if (localId.empty()) {
+            SPDLOG_WARN("StoreKit 2 returned unmapped product identifier: {}", sku);
+            return;
+        }
+        lp.id = localId;
+        localised[localId] = std::move(lp);
     }
-    lp.id = localId;
-    localised[localId] = std::move(lp);
+    storeChanged();
 }
 
 void AppleStore::onPurchaseResult(Operation op, const std::string& sku, PurchaseReport r) {

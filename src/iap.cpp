@@ -33,11 +33,16 @@ struct StubStore : Store {
     std::unordered_set<std::string>                 entitled;
 
     void setCatalogue(std::vector<Product> next) override {
-        std::lock_guard lock(mu);
-        for (const auto& p : next) {
-            auto [it, inserted] = catalogue.try_emplace(p.id, p);
-            assert(inserted || it->second.type == p.type);
+        bool added = false;
+        {
+            std::lock_guard lock(mu);
+            for (const auto& p : next) {
+                auto [it, inserted] = catalogue.try_emplace(p.id, p);
+                assert(inserted || it->second.type == p.type);
+                added |= inserted;
+            }
         }
+        if (added) notifyStoreChanged();
     }
 
     Ownership ownership(const std::string& id) const override {
@@ -119,6 +124,7 @@ struct StubStore : Store {
 namespace {
 std::mutex            g_listenerMu;
 std::function<void()> g_listener;
+std::function<void()> g_storeListener;
 } // namespace
 
 void notifyEntitlementsChanged() {
@@ -126,6 +132,16 @@ void notifyEntitlementsChanged() {
     {
         std::lock_guard lock(g_listenerMu);
         cb = g_listener;
+    }
+    if (cb) cb();
+    notifyStoreChanged();
+}
+
+void notifyStoreChanged() {
+    std::function<void()> cb;
+    {
+        std::lock_guard lock(g_listenerMu);
+        cb = g_storeListener;
     }
     if (cb) cb();
 }
@@ -280,6 +296,11 @@ Operation restore(RestoreCallback cb) {
 void onEntitlementsChanged(std::function<void()> cb) {
     std::lock_guard lock(detail::g_listenerMu);
     detail::g_listener = std::move(cb);
+}
+
+void onStoreChanged(std::function<void()> cb) {
+    std::lock_guard lock(detail::g_listenerMu);
+    detail::g_storeListener = std::move(cb);
 }
 
 namespace testing {

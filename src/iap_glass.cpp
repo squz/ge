@@ -192,14 +192,18 @@ Result failure(const std::string& id, std::string why) {
 
 struct GlassStore : Store {
     void setCatalogue(std::vector<Product> next) override {
-        std::lock_guard lock(hub().mu);
+        std::unique_lock lock(hub().mu);
+        bool added = false;
         for (auto& p : next) {
             auto [it, inserted] = hub().catalogue.try_emplace(p.id, p);
+            added |= inserted;
             if (!inserted && it->second.type != p.type) {
                 SPDLOG_ERROR("ge::iap(glass): product '{}' re-registered with a "
                              "different type — keeping the first", p.id);
             }
         }
+        lock.unlock();
+        if (added) notifyStoreChanged();
     }
 
     bool owned(const std::string& id) const override {
@@ -316,6 +320,7 @@ struct GlassStore : Store {
             payload = encodeIapRequest(wire::kIapKindRestore, 0, req, {}, {}, {});
             s->pending[req] = {.kind = wire::kIapKindRestore, .cb = std::move(cb)};
         }
+        notifyStoreChanged();
         std::string why;
         if (!link.glassSupportsIap || !link.glassSupportsIap()) {
             why = "the stream player cannot restore purchases (it did not advertise "
@@ -340,6 +345,7 @@ struct GlassStore : Store {
             sit->second.pending.erase(it);
         }
         fireNow(failed, failure({}, why));
+        notifyStoreChanged();
     }
 
     // Dev surface (DebugPanel): authoritative on the sole session's set, the
@@ -500,6 +506,9 @@ void glassOnResult(std::uint32_t sessionId, const std::uint8_t* payload, std::si
         // 🎯T241: the same entitlement-change signal the device stores give.
         if (link.post) link.post([] { notifyEntitlementsChanged(); });
         else           notifyEntitlementsChanged();
+    } else if (p.kind == wire::kIapKindRestore) {
+        if (link.post) link.post([] { notifyStoreChanged(); });
+        else           notifyStoreChanged();
     }
 }
 

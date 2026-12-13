@@ -71,6 +71,7 @@ struct Store {
 // Tell the consumer's onEntitlementsChanged listener (iap.cpp). Call on the
 // game thread, with no store lock held.
 void notifyEntitlementsChanged();
+void notifyStoreChanged();
 
 // Per-platform factory. Defined in iap_apple.mm on Apple,
 // iap_android.cpp on Android, and src/iap.cpp (weak default) on

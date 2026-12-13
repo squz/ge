@@ -168,6 +168,13 @@ Operation restore(RestoreCallback cb);
 // callback was lost (the app was killed mid-purchase) shows up here.
 void onEntitlementsChanged(std::function<void()> cb);
 
+// Game-thread invalidation for store UI, including render-on-demand games.
+// Re-read ownership() and products() and request a redraw. Fires for
+// entitlement changes, price arrivals, and checks starting or finishing
+// even when no receipts changed. May fire synchronously or coalesce.
+// Independent of onEntitlementsChanged. Pass {} to remove this listener.
+void onStoreChanged(std::function<void()> cb);
+
 // Testing surface — for unit tests and the in-engine debug menu (T65.6).
 // On StubStore these are authoritative. On platform stores they are
 // no-ops with a warning log; the entitlement cache there is owned by
