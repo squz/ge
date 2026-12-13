@@ -403,6 +403,7 @@ void AndroidStore::onRestoreFinished(bool ok, const std::string& error) {
     for (auto& r : end.release) if (r.cb) r.cb(std::move(r.result));
 }
 
+#if !defined(GE_IAP_STORE_BUILD)
 // ── AndroidLocalStore ──────────────────────────────────────────────────────
 //
 // GE_IAP_MODE=local on Android. Overrides AndroidStore::setCatalogue to
@@ -469,6 +470,12 @@ struct AndroidLocalStore : AndroidStore {
     }
 };
 
+#endif
+
+#if defined(GE_IAP_STORE_BUILD)
+// Store build (iap_internal.h): always real Play Billing.
+std::unique_ptr<Store> makePlatformStore() { return std::make_unique<AndroidStore>(); }
+#else
 std::unique_ptr<Store> makePlatformStore() {
     const char* envMode = std::getenv("GE_IAP_MODE");
     if (envMode && std::string(envMode) == "local") {
@@ -477,6 +484,8 @@ std::unique_ptr<Store> makePlatformStore() {
     }
     return std::make_unique<AndroidStore>();
 }
+
+#endif
 
 } // namespace ge::iap::detail
 

@@ -131,6 +131,15 @@ Store& store() {
         instance = detail::makeGlassStore();
         return;
 #endif
+#if defined(GE_IAP_STORE_BUILD)
+        // Store build (iap_internal.h): the real store, no switch to read.
+        instance = detail::makePlatformStore();
+        if (!instance) {
+            SPDLOG_ERROR("ge::iap: store build has no platform store; purchases are unavailable");
+            instance = std::make_unique<StubStore>();
+        }
+        return;
+#else
         const char* envMode = std::getenv("GE_IAP_MODE");
         std::string mode    = envMode ? envMode : "";
         // Default mode: platform on mobile, stub on desktop. macOS is
@@ -195,6 +204,7 @@ Store& store() {
             SPDLOG_WARN("GE_IAP_MODE={} not recognised; falling back to stub", mode);
             instance = std::make_unique<StubStore>();
         }
+#endif
     });
     return *instance;
 }

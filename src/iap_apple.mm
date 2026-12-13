@@ -263,6 +263,10 @@ AppleStore::AppleStore() {
         SPDLOG_INFO("AppleStore: primed {} entitlements from Keychain cache", cache.set().size());
     }
 
+#if defined(GE_IAP_STORE_BUILD)
+    // Store build (iap_internal.h): always the production bridge.
+    Class implClass = NSClassFromString(@"GEStoreKit2BridgeImpl");
+#else
     // 🎯T65.4: GE_IAP_MODE=local uses SKTestSession via
     // GEStoreKit2LocalBridgeImpl; platform (the default) uses the
     // production GEStoreKit2BridgeImpl.
@@ -278,6 +282,7 @@ AppleStore::AppleStore() {
         SPDLOG_WARN("AppleStore: GEStoreKit2LocalBridgeImpl not found — iap_apple_local.swift missing from build; falling back to production bridge");
         implClass = NSClassFromString(@"GEStoreKit2BridgeImpl");
     }
+#endif
     if (!implClass) {
         SPDLOG_ERROR("AppleStore: GEStoreKit2BridgeImpl not found — Swift bridge missing from build");
         return;

@@ -9,6 +9,21 @@
 
 #include <ge/iap.h>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+// A store build: a mobile (iOS / Android) Release build, i.e. NDEBUG, that is
+// not a stream server. It always talks to the real store, and the test-store
+// switch (GE_IAP_MODE, the bundled-.storekit stub rule, the local stores) is
+// compiled out — not just unused: store review tools flag the switch's name
+// in the binary, and a store binary must not carry a control that swaps the
+// real store for a test one.
+#if defined(NDEBUG) && !defined(GE_SERVER_BUILD) && \
+    (defined(__ANDROID__) || (defined(__APPLE__) && (TARGET_OS_IPHONE || TARGET_OS_TV || TARGET_OS_WATCH)))
+#define GE_IAP_STORE_BUILD 1
+#endif
+
 #include <memory>
 #include <mutex>
 #include <string>

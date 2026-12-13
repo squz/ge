@@ -14,6 +14,10 @@
 // On platforms where the requested backend isn't implemented, the
 // dispatcher falls back to stub and logs a warning.
 //
+// A mobile Release build (iOS / Android with NDEBUG) is a store build: it
+// always uses the platform store, and GE_IAP_MODE and the test stores are
+// compiled out of it entirely (store review tools flag the switch's name).
+//
 // A stream-server build (GE_SERVER_BUILD, 🎯T219.4) ignores GE_IAP_MODE and
 // always uses the glass store: buy / restore go to the session's player,
 // which shows a simulated purchase sheet; nothing is granted on the server
