@@ -138,8 +138,7 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
                         WindowInsets.Type.navigationBars());
                 Insets tap = ins.getInsetsIgnoringVisibility(
                         WindowInsets.Type.tappableElement());
-                boolean gestures = (nav.left | nav.right | nav.bottom) != 0
-                        && (tap.left | tap.right | tap.bottom) == 0;
+                boolean gestures = isGestureNavigation(nav, tap);
                 if (gestures != gestureNavigation) {
                     android.util.Log.i("ge", "navigation: " + (gestures ? "gestures" : "buttons")
                         + "; system-gesture insets l/r/t/b " + g.left + "/" + g.right
@@ -477,6 +476,24 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
             immersiveWanted = enabled;
             applySystemBars();
         });
+    }
+
+    // Gesture navigation, from the system's own setting (Settings.Secure
+    // "navigation_mode": 0 three-button, 1 two-button, 2 gestural). The
+    // insets alone mislead on large screens: the taskbar of a tablet or the
+    // Pixel Fold's inner screen is a tappable element even under gesture
+    // navigation (seen on the lab Pixel Tablet, 2026-12-14). Insets are the
+    // fallback when the setting cannot be read.
+    private boolean isGestureNavigation(Insets nav, Insets tap) {
+        try {
+            int mode = android.provider.Settings.Secure.getInt(
+                    getContentResolver(), "navigation_mode", -1);
+            if (mode >= 0) return mode == 2;
+        } catch (RuntimeException e) {
+            // Not readable on this build: fall through to the insets.
+        }
+        return (nav.left | nav.right | nav.bottom) != 0
+                && (tap.left | tap.right | tap.bottom) == 0;
     }
 
     // SDL's fullscreen window style hides both bars with the legacy
