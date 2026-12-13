@@ -519,6 +519,18 @@ TEST_CASE("Apple buys do not settle on foreground: purchase() always returns") {
     CHECK(r.only(80).error == "userCancelled");
 }
 
+TEST_CASE("Play interrupted after the sheet reports a stable result even if the check fails") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(1, "pro"));
+    r.apply(r.L.foreground());
+    r.finishQuery({}, false, "timeout");
+    CHECK_FALSE(r.only(1).ok);
+    CHECK(r.only(1).error == "interrupted");
+    CHECK_FALSE(r.only(1).alreadyOwned);
+}
+
 // ── Finding 7: every operation has its own identity ──────────────────────────
 
 TEST_CASE("finding 7: a late answer to an earlier buy cannot complete the current one") {

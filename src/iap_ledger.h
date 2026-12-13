@@ -465,8 +465,10 @@ public:
                 }
                 continue;
             }
+            // The store logs query diagnostics. Preserve the stable outcome
+            // even if the follow-up query itself timed out or disconnected.
             Result r = owned(b.id) ? Result{.ok = true, .id = b.id, .error = {}, .op = op}
-                                   : failure(op, b.id, ok ? b.settleError : b.settleError + ": " + why);
+                                   : failure(op, b.id, b.settleError);
             it = finishBuy(it, std::move(r), e);
         }
 
