@@ -40,6 +40,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -83,10 +84,17 @@ struct LocalisedProduct {
     std::string currency;     // ISO 4217, e.g. "USD"
 };
 
+// Identifies one buy() or restore() call. Every Result carries the id of the
+// call it answers, so a consumer tracking several requests (or a busy state)
+// can tell a late answer to an earlier call from the answer to the current
+// one. Never 0 for a real call.
+using Operation = std::uint64_t;
+
 struct Result {
     bool        ok       = false;
     std::string id;
     std::string error;        // Populated when !ok
+    Operation   op       = 0; // The buy()/restore() this answers
 };
 
 using BuyCallback     = std::function<void(Result)>;
@@ -112,15 +120,30 @@ std::vector<LocalisedProduct> products();
 // Initiate a purchase. cb fires exactly once:
 //   ok = true,  id = product ID on success
 //   ok = false, error = reason on failure or user cancel
+// Common errors, the same on every platform: "userCancelled"; "pending"
+// (Ask to Buy, or a slow payment method: the grant arrives later through
+// onEntitlementsChanged); "purchaseInProgress" (another buy is open);
+// "interrupted" (the purchase sheet closed without an answer — owned() and
+// onEntitlementsChanged still report it if it went through).
 // May fire synchronously (StubStore) or asynchronously (platform stores).
-// Callback runs on the main thread.
-void buy(const std::string& id, BuyCallback cb);
+// Callback runs on the game thread. Returns the call's Operation id.
+Operation buy(const std::string& id, BuyCallback cb);
 
 // Re-query the platform for previously-purchased non-consumables.
 // Apple App Review requires a visible "Restore Purchases" button —
-// route it to this function. cb fires once after the query completes;
-// the entitlement cache is updated before cb runs.
-void restore(RestoreCallback cb);
+// route it to this function. cb fires exactly once after the query
+// completes (or fails or times out); the entitlement cache is updated
+// before cb runs. Repeated calls while one is in flight share one store
+// query and all get an answer. Returns the call's Operation id.
+Operation restore(RestoreCallback cb);
+
+// Called on the game thread whenever owned() answers change for any reason:
+// a purchase, a purchase approved later (Ask to Buy, a pending payment that
+// cleared), a refund or revocation, or a reconcile with the store at launch,
+// resume or reconnect. Re-read owned() in it. Replaces any earlier listener;
+// pass {} to remove it. Purchases are state, not callbacks: a buy whose
+// callback was lost (the app was killed mid-purchase) shows up here.
+void onEntitlementsChanged(std::function<void()> cb);
 
 // Testing surface — for unit tests and the in-engine debug menu (T65.6).
 // On StubStore these are authoritative. On platform stores they are

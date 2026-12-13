@@ -225,7 +225,7 @@ struct GlassStore : Store {
         return out;
     }
 
-    void buy(const std::string& id, BuyCallback cb) override {
+    void buy(Operation, const std::string& id, BuyCallback cb) override {
         std::uint32_t sid = 0, req = 0;
         GlassLink link;
         std::vector<std::uint8_t> payload;
@@ -280,7 +280,7 @@ struct GlassStore : Store {
         fireNow(failed, failure(id, why));
     }
 
-    void restore(RestoreCallback cb) override {
+    void restore(Operation, RestoreCallback cb) override {
         std::uint32_t sid = 0, req = 0;
         GlassLink link;
         std::vector<std::uint8_t> payload;
@@ -408,6 +408,7 @@ void glassOnResult(std::uint32_t sessionId, const std::uint8_t* payload, std::si
     GlassLink link;
     Pending p;
     Result r;
+    bool changed = false;
     {
         std::lock_guard lock(hub().mu);
         auto sit = hub().sessions.find(sessionId);
@@ -425,6 +426,7 @@ void glassOnResult(std::uint32_t sessionId, const std::uint8_t* payload, std::si
         p = std::move(it->second);
         s.pending.erase(it);
         link = s.link;
+        const auto before = s.entitled;
 
         if (p.kind == wire::kIapKindBuy) {
             switch (msg.status) {
@@ -469,8 +471,14 @@ void glassOnResult(std::uint32_t sessionId, const std::uint8_t* payload, std::si
             SPDLOG_WARN("ge::iap(glass): session {} restore request {} failed: {}",
                         sessionId, msg.requestId, r.error);
         }
+        changed = before != s.entitled;
     }
     deliver(link, std::move(p.cb), std::move(r));
+    if (changed) {
+        // 🎯T241: the same entitlement-change signal the device stores give.
+        if (link.post) link.post([] { notifyEntitlementsChanged(); });
+        else           notifyEntitlementsChanged();
+    }
 }
 
 void glassResetForTest() {

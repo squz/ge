@@ -29,8 +29,7 @@
 // the right behaviour — apps wanting Mac IAP would extend this path.
 
 #include "iap_internal.h"
-#include "iap_entitlement_cache.h"
-#include "iap_entitlement_sync.h"
+#include "iap_ledger.h"
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -161,14 +160,14 @@ void saveKeychainEntitlements(const std::unordered_set<std::string>& entitled) {
 
 struct AppleStore : Store {
     mutable std::mutex                                  mu;
-    std::unordered_map<std::string, Product>            catalogue;          // local id -> spec
-    EntitlementSync                                     cache;              // 🎯T126/🎯T206: entitlement set + walk/restore ordering
+    EntitlementLedger                                   ledger{{.restoreNeedsSync = true,
+                                                                .settleBuysOnForeground = false}};
     std::unordered_map<std::string, LocalisedProduct>   localised;          // local id -> price/title
-    std::unordered_map<std::string, BuyCallback>        pendingBuys;        // local id -> cb
     std::unordered_map<std::string, std::string>        platformSkuByLocal; // T67
     std::unordered_map<std::string, std::string>        localBySkuPlatform; // T67
     id<GEStoreKit2Bridge> __strong                      bridge   = nil;
     NSObject<GEStoreKit2Listener>* __strong             listener = nil;
+    id __strong                                         foregroundObserver = nil;
 
     AppleStore();
     ~AppleStore() override;
@@ -176,8 +175,8 @@ struct AppleStore : Store {
     void setCatalogue(std::vector<Product> next) override;
     bool owned(const std::string& id) const override;
     std::vector<LocalisedProduct> products() const override;
-    void buy(const std::string& id, BuyCallback) override;
-    void restore(RestoreCallback) override;
+    void buy(Operation, const std::string& id, BuyCallback) override;
+    void restore(Operation, RestoreCallback) override;
 
     void testingSetOwned(const std::string&, bool) override {
         SPDLOG_WARN("ge::iap::testing::setOwned has no effect against AppleStore — entitlements are owned by StoreKit");
@@ -187,15 +186,27 @@ struct AppleStore : Store {
     }
 
     // Listener callbacks (invoked from Swift on the main thread).
-    void onProductFetched(const std::string& sku,
-                          const std::string& title,
-                          const std::string& description,
-                          const std::string& price,
-                          const std::string& currency);
-    void onTransactionUpdate(const std::string& sku, bool ok, const std::string& error);
-    void onCurrentEntitlement(const std::string& sku);
-    void onCurrentEntitlementsFinished();
-    void onRestoreFinished(bool ok, const std::string& error);
+    void onProductFetched(const std::string& sku, LocalisedProduct lp);
+    void onPurchaseResult(Operation op, const std::string& sku, PurchaseReport r);
+    void onLiveTransaction(const std::string& sku, bool revoked);
+    void onQueryEntitlement(QueryId qid, const std::string& sku);
+    void onQueryFinished(QueryId qid, bool ok, const std::string& error);
+    void onSyncFinished(SyncId id, bool ok, const std::string& error);
+    void onForeground();
+
+    std::string localIdFor(const std::string& sku) const {
+        auto it = localBySkuPlatform.find(sku);
+        return it == localBySkuPlatform.end() ? std::string{} : it->second;
+    }
+
+    // Platform side of runEffects (iap_ledger.h). Everything here runs on the
+    // main thread, which on iOS is the game thread, so callbacks run inline.
+    void run(Effects&& e) { runEffects(std::move(e), *this); }
+    void persist(const EntitlementSet& set) { saveKeychainEntitlements(set); }
+    void startQuery(QueryId id);
+    void startSync(SyncId id);
+    void deliver(Effects::Call c) { if (c.cb) c.cb(std::move(c.result)); }
+    void changed() { notifyEntitlementsChanged(); }
 };
 
 } // namespace ge::iap::detail
@@ -213,35 +224,43 @@ struct AppleStore : Store {
                    price:(NSString*)price
                 currency:(NSString*)currency {
     if (!self.owner) return;
-    self.owner->onProductFetched(
-        ge::iap::detail::nsstr(sku),
-        ge::iap::detail::nsstr(title),
-        ge::iap::detail::nsstr(description),
-        ge::iap::detail::nsstr(price),
-        ge::iap::detail::nsstr(currency));
+    using ge::iap::detail::nsstr;
+    self.owner->onProductFetched(nsstr(sku), {.id = {}, .title = nsstr(title),
+                                              .description = nsstr(description),
+                                              .price = nsstr(price), .currency = nsstr(currency)});
 }
 
-- (void)onTransactionUpdate:(NSString*)sku ok:(BOOL)ok error:(NSString*)error {
+- (void)onPurchaseResult:(uint64_t)op sku:(NSString*)sku outcome:(GEPurchaseOutcome)outcome error:(NSString*)error {
     if (!self.owner) return;
-    self.owner->onTransactionUpdate(
-        ge::iap::detail::nsstr(sku),
-        ok == YES,
-        ge::iap::detail::nsstr(error));
+    using ge::iap::detail::PurchaseOutcome;
+    PurchaseOutcome o = PurchaseOutcome::Failed;
+    switch (outcome) {
+    case GEPurchaseOutcomePurchased: o = PurchaseOutcome::Purchased; break;
+    case GEPurchaseOutcomePending:   o = PurchaseOutcome::Pending;   break;
+    case GEPurchaseOutcomeCancelled: o = PurchaseOutcome::Cancelled; break;
+    case GEPurchaseOutcomeFailed:    o = PurchaseOutcome::Failed;    break;
+    }
+    self.owner->onPurchaseResult(op, ge::iap::detail::nsstr(sku), {o, ge::iap::detail::nsstr(error)});
 }
 
-- (void)onCurrentEntitlement:(NSString*)sku {
+- (void)onLiveTransaction:(NSString*)sku revoked:(BOOL)revoked {
     if (!self.owner) return;
-    self.owner->onCurrentEntitlement(ge::iap::detail::nsstr(sku));
+    self.owner->onLiveTransaction(ge::iap::detail::nsstr(sku), revoked == YES);
 }
 
-- (void)onCurrentEntitlementsFinished {
+- (void)onQueryEntitlement:(uint64_t)qid sku:(NSString*)sku {
     if (!self.owner) return;
-    self.owner->onCurrentEntitlementsFinished();
+    self.owner->onQueryEntitlement(qid, ge::iap::detail::nsstr(sku));
 }
 
-- (void)onRestoreFinished:(BOOL)ok error:(NSString*)error {
+- (void)onQueryFinished:(uint64_t)qid {
     if (!self.owner) return;
-    self.owner->onRestoreFinished(ok == YES, ge::iap::detail::nsstr(error));
+    self.owner->onQueryFinished(qid, true, {});
+}
+
+- (void)onSyncFinished:(uint64_t)syncId ok:(BOOL)ok error:(NSString*)error {
+    if (!self.owner) return;
+    self.owner->onSyncFinished(syncId, ok == YES, ge::iap::detail::nsstr(error));
 }
 @end
 
@@ -250,17 +269,13 @@ struct AppleStore : Store {
 namespace ge::iap::detail {
 
 AppleStore::AppleStore() {
-    // 🎯T65.5: prime the entitlement set from Keychain so owned() returns
-    // the right answer on frame 0. 🎯T126: the async StoreKit walk
-    // (loadCurrentEntitlements) then clear-then-populates the cache —
-    // additions land, and IDs StoreKit no longer credits (revoked, refunded,
-    // Family-Sharing removed) are pruned and dropped from the Keychain save.
-    // 🎯T206: that walk does NOT start here. The reverse SKU map is empty until
-    // setCatalogue, so a walk now would credit nothing and replace the primed
-    // set with the empty set. setCatalogue starts it (see cache.onCatalogueMapped).
-    cache.prime(loadKeychainEntitlements());
-    if (!cache.set().empty()) {
-        SPDLOG_INFO("AppleStore: primed {} entitlements from Keychain cache", cache.set().size());
+    // 🎯T65.5: prime from the Keychain so owned() is right on frame 0 and
+    // offline. 🎯T206: no query starts here — the reverse SKU map is empty
+    // until setCatalogue, and a query now would credit nothing and wipe the
+    // primed set. The ledger starts the launch reconcile from setCatalogue.
+    ledger.prime(loadKeychainEntitlements());
+    if (!ledger.set().empty()) {
+        SPDLOG_INFO("AppleStore: primed {} entitlements from Keychain cache", ledger.set().size());
     }
 
 #if defined(GE_IAP_STORE_BUILD)
@@ -292,11 +307,20 @@ AppleStore::AppleStore() {
     l.owner = this;
     listener = l;
     bridge.listener = l;
-    [bridge start];
-    cache.onStoreReady();   // 🎯T206: returns false (no catalogue yet) — no walk from the constructor
+    [bridge start];   // Transaction.updates: live purchases and revocations
+
+    // 🎯T242: reconcile on every return to the foreground — a refund, a
+    // purchase on another device or an approval may have happened meanwhile.
+    // The notification name is spelled out so this file needs no UIKit import.
+    foregroundObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"UIApplicationWillEnterForegroundNotification"
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification*) { this->onForeground(); }];
 }
 
 AppleStore::~AppleStore() {
+    if (foregroundObserver) [[NSNotificationCenter defaultCenter] removeObserver:foregroundObserver];
     [bridge stop];
     if (listener) {
         ((GEStoreKit2ListenerImpl*)listener).owner = nullptr;
@@ -308,30 +332,44 @@ AppleStore::~AppleStore() {
     }
 }
 
+// The store is a process-lifetime singleton (iap.cpp), so the timeout blocks
+// may capture `this`. A timeout for a query or sync that already answered is
+// a stale id and changes nothing.
+void AppleStore::startQuery(QueryId id) {
+    SPDLOG_INFO("AppleStore: entitlement query {} starts", id);
+    [bridge queryEntitlements:id];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)kQueryTimeoutMs * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{ this->onQueryFinished(id, false, "timeout"); });
+}
+
+void AppleStore::startSync(SyncId id) {
+    [bridge sync:id];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)kSyncTimeoutMs * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{ this->onSyncFinished(id, false, "timeout"); });
+}
+
 void AppleStore::setCatalogue(std::vector<Product> next) {
     NSMutableArray<NSString*>* skus = [NSMutableArray array];
-    bool startWalk = false;
+    Effects e;
     {
         std::lock_guard lock(mu);
         bool gainedIds = false;
         for (const auto& p : next) {
-            catalogue.try_emplace(p.id, p);
+            ledger.setProduct(p.id, p.type);
             std::string platformId = platformSkuFor(p);
             platformSkuByLocal[p.id] = platformId;
             gainedIds |= localBySkuPlatform.insert_or_assign(platformId, p.id).second;
             [skus addObject:[NSString stringWithUTF8String:platformId.c_str()]];
         }
-        // 🎯T206: the reverse map now has ids a walk can resolve — reconcile
-        // the primed set against StoreKit's entitlements.
-        startWalk = cache.onCatalogueMapped(gainedIds);
+        e = ledger.catalogueMapped(gainedIds);
     }
     [bridge fetchProducts:skus];
-    if (startWalk) [bridge loadCurrentEntitlements];
+    run(std::move(e));
 }
 
 bool AppleStore::owned(const std::string& id) const {
     std::lock_guard lock(mu);
-    return cache.owned(id);
+    return ledger.owned(id);
 }
 
 std::vector<LocalisedProduct> AppleStore::products() const {
@@ -342,128 +380,120 @@ std::vector<LocalisedProduct> AppleStore::products() const {
     return out;
 }
 
-void AppleStore::buy(const std::string& id, BuyCallback cb) {
+void AppleStore::buy(Operation op, const std::string& id, BuyCallback cb) {
+    Effects e;
     std::string platformId;
+    bool launch;
     {
         std::lock_guard lock(mu);
-        auto it = platformSkuByLocal.find(id);
-        if (it == platformSkuByLocal.end()) {
-            Result r{.ok = false, .id = id, .error = "unknown product"};
-            if (cb) cb(std::move(r));
-            return;
-        }
-        platformId = it->second;
-        pendingBuys[id] = std::move(cb);
+        launch = ledger.beginBuy(op, id, std::move(cb), e);
+        if (launch) platformId = platformSkuByLocal.at(id);
     }
-    [bridge purchase:[NSString stringWithUTF8String:platformId.c_str()]];
+    run(std::move(e));
+    if (launch) [bridge purchase:[NSString stringWithUTF8String:platformId.c_str()] op:op];
 }
 
-void AppleStore::restore(RestoreCallback cb) {
+void AppleStore::restore(Operation op, RestoreCallback cb) {
+    Effects e;
     {
         std::lock_guard lock(mu);
-        cache.requestRestore(std::move(cb));
+        // AppStore.sync (coalesced), then a query that starts after it.
+        e = ledger.beginRestore(op, std::move(cb));
     }
-    [bridge restore];
+    run(std::move(e));
 }
 
 // ── Listener callbacks (called from Swift on the main thread) ──
 
-void AppleStore::onProductFetched(const std::string& sku,
-                                  const std::string& title,
-                                  const std::string& description,
-                                  const std::string& price,
-                                  const std::string& currency) {
+void AppleStore::onProductFetched(const std::string& sku, LocalisedProduct lp) {
     std::lock_guard lock(mu);
-    auto it = localBySkuPlatform.find(sku);
-    if (it == localBySkuPlatform.end()) {
+    const std::string localId = localIdFor(sku);
+    if (localId.empty()) {
         SPDLOG_WARN("StoreKit 2 returned unmapped product identifier: {}", sku);
         return;
     }
-    localised[it->second] = {
-        .id          = it->second,
-        .title       = title,
-        .description = description,
-        .price       = price,
-        .currency    = currency,
-    };
+    lp.id = localId;
+    localised[localId] = std::move(lp);
 }
 
-void AppleStore::onTransactionUpdate(const std::string& sku, bool ok, const std::string& error) {
-    std::string localId;
-    bool isConsumable = false;
-    bool persist = false;
-    std::unordered_set<std::string> snapshot;
-    BuyCallback cb;
+void AppleStore::onPurchaseResult(Operation op, const std::string& sku, PurchaseReport r) {
+    Effects e;
     {
         std::lock_guard lock(mu);
-        auto skuIt = localBySkuPlatform.find(sku);
-        if (skuIt == localBySkuPlatform.end()) {
-            SPDLOG_WARN("Transaction update for unmapped product identifier: {}", sku);
+        const std::string localId = localIdFor(sku);
+        if (localId.empty()) {
+            SPDLOG_WARN("Purchase result for unmapped product identifier: {}", sku);
             return;
         }
-        localId = skuIt->second;
-        auto pIt = catalogue.find(localId);
-        if (pIt != catalogue.end()) isConsumable = pIt->second.type == Type::Consumable;
-        if (ok && !isConsumable && cache.creditPurchase(localId)) {
-            persist = true;
-            snapshot = cache.set();  // copy under lock for off-lock write
-        }
-        auto cbIt = pendingBuys.find(localId);
-        if (cbIt != pendingBuys.end()) {
-            cb = std::move(cbIt->second);
-            pendingBuys.erase(cbIt);
-        }
+        SPDLOG_INFO("AppleStore: purchase op {} '{}' -> {}", op, localId,
+                    r.error.empty() ? "purchased" : r.error);
+        e = ledger.purchaseResult(op, localId, std::move(r));
     }
-    if (persist) saveKeychainEntitlements(snapshot);
-    if (cb) cb({.ok = ok, .id = localId, .error = error});
+    run(std::move(e));
 }
 
-void AppleStore::onCurrentEntitlement(const std::string& sku) {
-    // Walk (silent auto-restore): credit non-consumables to the cache. A walk
-    // only starts after setCatalogue mapped ids (🎯T206), so an unmapped SKU
-    // here is a product the consumer's catalogue doesn't list — log and skip.
+void AppleStore::onLiveTransaction(const std::string& sku, bool revoked) {
+    // 🎯T242: an approved Ask to Buy, a cleared pending payment, a purchase on
+    // another device, or a revocation. Credited (or removed) and persisted
+    // now, before Swift finishes the transaction.
+    Effects e;
+    {
+        std::lock_guard lock(mu);
+        const std::string localId = localIdFor(sku);
+        if (localId.empty()) {
+            SPDLOG_INFO("StoreKit 2 update for {} — not in the catalogue, ignored", sku);
+            return;
+        }
+        SPDLOG_INFO("AppleStore: live transaction '{}'{}", localId, revoked ? " revoked" : "");
+        e = revoked ? ledger.revoked(localId) : ledger.liveTransaction(localId);
+    }
+    run(std::move(e));
+}
+
+void AppleStore::onQueryEntitlement(QueryId qid, const std::string& sku) {
     std::lock_guard lock(mu);
-    auto it = localBySkuPlatform.find(sku);
-    if (it == localBySkuPlatform.end()) {
+    const std::string localId = localIdFor(sku);
+    if (localId.empty()) {
         SPDLOG_INFO("StoreKit 2 currentEntitlements: {} is not in the catalogue — ignored", sku);
         return;
     }
-    cache.creditFromWalk(it->second);   // 🎯T126: accumulate; swapped in at finish
+    ledger.queryCredit(qid, localId);
 }
 
-void AppleStore::onCurrentEntitlementsFinished() {
-    // 🎯T126: clear-then-populate — replace the cache with exactly what
-    // StoreKit credited in this walk (pruning revoked / refunded IDs), then
-    // persist that reconciled set so the prune survives into the next launch.
-    // 🎯T206: a finish with no walk in flight changes nothing (not applied,
-    // not persisted); restore callbacks waiting on this walk run after the
-    // cache is replaced and persisted.
-    EntitlementSync::WalkEnd end;
+void AppleStore::onQueryFinished(QueryId qid, bool ok, const std::string& error) {
+    // 🎯T126: a successful query replaces the set with exactly what StoreKit
+    // credits (pruning refunds) and the ledger persists it; a timeout keeps it.
+    Effects e;
+    std::size_t n = 0;
     {
         std::lock_guard lock(mu);
-        end = cache.onWalkFinished();
+        if (qid != ledger.outstandingQuery()) return;   // answered already (or a stale timeout)
+        e = ledger.queryFinished(qid, ok, error);
+        n = ledger.set().size();
     }
-    if (end.applied) {
-        saveKeychainEntitlements(end.persist);
-        SPDLOG_INFO("AppleStore: currentEntitlements walk complete ({} entitled)", end.persist.size());
-    }
-    for (auto& r : end.release) if (r.cb) r.cb(std::move(r.result));
+    if (ok) SPDLOG_INFO("AppleStore: entitlement query {} done ({} entitled)", qid, n);
+    else    SPDLOG_WARN("AppleStore: entitlement query {} failed ({}); keeping {} entitled", qid, error, n);
+    run(std::move(e));
 }
 
-void AppleStore::onRestoreFinished(bool ok, const std::string& error) {
-    // 🎯T126: AppStore.sync() refreshed StoreKit's records but doesn't touch
-    // our cache. Re-run the currentEntitlements walk so the cache reconciles
-    // (clear-then-populate) — restore drops revoked entitlements exactly like a
-    // fresh launch. That walk's onCurrentEntitlementsFinished persists the
-    // result. 🎯T206: restore's callback waits for that walk (include/ge/iap.h:
-    // the cache is updated before cb runs); on sync failure it runs at once.
-    EntitlementSync::SyncStep step;
+void AppleStore::onSyncFinished(SyncId id, bool ok, const std::string& error) {
+    Effects e;
     {
         std::lock_guard lock(mu);
-        step = cache.onRestoreSync(ok, error);
+        if (id != ledger.outstandingSync()) return;   // answered already (or a stale timeout)
+        if (!ok) SPDLOG_WARN("AppleStore: AppStore.sync {} failed: {}", id, error);
+        e = ledger.syncFinished(id, ok, error);
     }
-    if (step.startWalk) [bridge loadCurrentEntitlements];
-    for (auto& r : step.release) if (r.cb) r.cb(std::move(r.result));
+    run(std::move(e));
+}
+
+void AppleStore::onForeground() {
+    Effects e;
+    {
+        std::lock_guard lock(mu);
+        e = ledger.foreground();
+    }
+    run(std::move(e));
 }
 
 std::unique_ptr<Store> makePlatformStore() {

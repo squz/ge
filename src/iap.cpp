@@ -17,6 +17,7 @@
 #include <TargetConditionals.h>
 #endif
 
+#include <atomic>
 #include <cassert>
 #include <cstdlib>
 
@@ -62,8 +63,9 @@ struct StubStore : Store {
         return out;
     }
 
-    void buy(const std::string& id, BuyCallback cb) override {
+    void buy(Operation, const std::string& id, BuyCallback cb) override {
         Result r;
+        bool changed = false;
         {
             std::lock_guard lock(mu);
             if (catalogue.find(id) == catalogue.end()) {
@@ -71,29 +73,52 @@ struct StubStore : Store {
             } else {
                 const Product& p = catalogue.at(id);
                 if (p.type != Type::Consumable) {
-                    entitled.insert(id);
+                    changed = entitled.insert(id).second;
                 }
                 r = {.ok = true, .id = id, .error = {}};
             }
         }
         if (cb) cb(std::move(r));
+        if (changed) notifyEntitlementsChanged();
     }
 
-    void restore(RestoreCallback cb) override {
+    void restore(Operation, RestoreCallback cb) override {
         if (cb) cb({.ok = true, .id = {}, .error = {}});
     }
 
     void testingSetOwned(const std::string& id, bool yes) override {
-        std::lock_guard lock(mu);
-        if (yes) entitled.insert(id);
-        else     entitled.erase(id);
+        bool changed;
+        {
+            std::lock_guard lock(mu);
+            changed = yes ? entitled.insert(id).second : entitled.erase(id) > 0;
+        }
+        if (changed) notifyEntitlementsChanged();
     }
 
     void testingClearAll() override {
-        std::lock_guard lock(mu);
-        entitled.clear();
+        bool changed;
+        {
+            std::lock_guard lock(mu);
+            changed = !entitled.empty();
+            entitled.clear();
+        }
+        if (changed) notifyEntitlementsChanged();
     }
 };
+
+namespace {
+std::mutex            g_listenerMu;
+std::function<void()> g_listener;
+} // namespace
+
+void notifyEntitlementsChanged() {
+    std::function<void()> cb;
+    {
+        std::lock_guard lock(g_listenerMu);
+        cb = g_listener;
+    }
+    if (cb) cb();
+}
 
 #if !defined(__APPLE__) && !defined(__ANDROID__)
 // Desktop / fallback default: no platform store. iap_apple.mm and
@@ -214,8 +239,37 @@ Store& store() {
 void setCatalogue(std::vector<Product> c)                     { store().setCatalogue(std::move(c)); }
 bool owned(const std::string& id)                             { return store().owned(id); }
 std::vector<LocalisedProduct> products()                      { return store().products(); }
-void buy(const std::string& id, BuyCallback cb)               { store().buy(id, std::move(cb)); }
-void restore(RestoreCallback cb)                              { store().restore(std::move(cb)); }
+namespace {
+
+std::atomic<Operation> g_nextOperation{1};
+
+// Stamp every answer with the call it answers, whichever store produced it.
+std::function<void(Result)> stamped(Operation op, std::function<void(Result)> cb) {
+    if (!cb) return {};
+    return [op, cb = std::move(cb)](Result r) {
+        r.op = op;
+        cb(std::move(r));
+    };
+}
+
+} // namespace
+
+Operation buy(const std::string& id, BuyCallback cb) {
+    const Operation op = g_nextOperation++;
+    store().buy(op, id, stamped(op, std::move(cb)));
+    return op;
+}
+
+Operation restore(RestoreCallback cb) {
+    const Operation op = g_nextOperation++;
+    store().restore(op, stamped(op, std::move(cb)));
+    return op;
+}
+
+void onEntitlementsChanged(std::function<void()> cb) {
+    std::lock_guard lock(detail::g_listenerMu);
+    detail::g_listener = std::move(cb);
+}
 
 namespace testing {
 

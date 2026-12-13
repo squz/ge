@@ -1,0 +1,613 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+//
+// 🎯T242 — the entitlement ledger both platform stores drive. The stores
+// (iap_apple.mm, iap_android.cpp) don't compile on desktop; they hold no
+// purchase state of their own and only translate platform events into the
+// calls below, so the orderings that matter are pinned here: the review
+// findings as named sequences, then a randomized walk over event orderings
+// checked against a model of the store.
+
+#include <doctest.h>
+
+#include "iap_entitlement_file.h"
+#include "iap_ledger.h"
+
+#include <filesystem>
+#include <map>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+using ge::iap::Operation;
+using ge::iap::Result;
+using ge::iap::Type;
+using namespace ge::iap::detail;
+using Set = EntitlementSet;
+
+namespace {
+
+constexpr LedgerOptions kApple{.restoreNeedsSync = true, .settleBuysOnForeground = false};
+constexpr LedgerOptions kAndroid{.restoreNeedsSync = false, .settleBuysOnForeground = true};
+
+// Plays the store's part: carries out Effects the way runEffects does and
+// records what it saw.
+struct Rig {
+    EntitlementLedger            L;
+    Set                          disk;        // what persist() last wrote
+    int                          writes = 0;
+    int                          changes = 0;
+    QueryId                      query = 0;   // started and not yet answered (by the rig)
+    SyncId                       sync = 0;
+    std::vector<QueryId>         queriesStarted;
+    std::map<Operation, std::vector<Result>> answers;
+
+    explicit Rig(LedgerOptions o, Set primed = {}) : L(o) {
+        L.prime(primed);
+        disk = std::move(primed);
+        L.setProduct("pro", Type::NonConsumable);
+        L.setProduct("gold", Type::NonConsumable);
+        L.setProduct("coins", Type::Consumable);
+    }
+
+    void apply(Effects e) {
+        if (e.persist) { disk = e.persistSet; ++writes; }
+        if (e.startSync) { REQUIRE(sync == 0); sync = e.startSync; }
+        if (e.startQuery) {
+            REQUIRE(query == 0);                    // never two queries outstanding
+            query = e.startQuery;
+            queriesStarted.push_back(query);
+        }
+        for (auto& c : e.calls) {
+            answers[c.result.op].push_back(c.result);
+            if (c.cb) c.cb(c.result);
+        }
+        if (e.changed) ++changes;
+        CHECK(disk == L.set());                      // the disk never lags the live set
+    }
+
+    // Convenience drivers.
+    void catalogue() { apply(L.catalogueMapped(true)); }
+    bool buy(Operation op, const std::string& id) {
+        Effects e;
+        bool launch = L.beginBuy(op, id, {}, e);
+        apply(std::move(e));
+        return launch;
+    }
+    void restore(Operation op) { apply(L.beginRestore(op, {})); }
+    void finishQuery(Set credits, bool ok = true, std::string err = {}) {
+        const QueryId q = query;
+        query = 0;
+        for (const auto& id : credits) L.queryCredit(q, id);
+        apply(L.queryFinished(q, ok, err));
+    }
+    void finishSync(bool ok = true, std::string err = {}) {
+        const SyncId s = sync;
+        sync = 0;
+        apply(L.syncFinished(s, ok, err));
+    }
+    const Result& only(Operation op) {
+        REQUIRE(answers[op].size() == 1);
+        return answers[op].front();
+    }
+};
+
+std::string tempPath(const char* name) {
+    return (std::filesystem::temp_directory_path() / name).string();
+}
+
+} // namespace
+
+// ── Start-up and reconcile (🎯T126 / 🎯T206 / 🎯T211, carried over) ─────────
+
+TEST_CASE("T206: priming starts nothing and owned() is right before any store event") {
+    Rig r(kApple, {"pro"});
+    r.apply(r.L.storeReady());
+    CHECK(r.query == 0);                         // no catalogue yet: no query that could wipe the prime
+    CHECK(r.L.owned("pro"));
+}
+
+TEST_CASE("T206: the launch query starts when the catalogue maps ids, and not for an empty catalogue") {
+    Rig r(kAndroid, {"pro"});
+    r.apply(r.L.catalogueMapped(false));
+    CHECK(r.query == 0);
+    r.catalogue();
+    CHECK(r.query != 0);
+}
+
+TEST_CASE("T126: a successful query prunes a refunded entitlement and persists the prune") {
+    Rig r(kApple, {"pro", "gold"});
+    r.catalogue();
+    r.finishQuery({"pro"});
+    CHECK(r.L.owned("pro"));
+    CHECK_FALSE(r.L.owned("gold"));
+    CHECK(r.disk == Set{"pro"});
+    CHECK(r.changes == 1);
+}
+
+TEST_CASE("T126: a query that re-credits the same set changes nothing and writes nothing") {
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    r.finishQuery({"pro"});
+    CHECK(r.writes == 0);
+    CHECK(r.changes == 0);
+}
+
+TEST_CASE("T206: a later setCatalogue that maps new ids reconciles again") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    r.apply(r.L.catalogueMapped(true));
+    CHECK(r.query != 0);
+}
+
+TEST_CASE("consumables never enter the set, from a purchase or a query") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({"coins"});
+    CHECK(r.buy(1, "coins"));
+    r.apply(r.L.purchaseResult(1, "coins", {PurchaseOutcome::Purchased, {}}));
+    CHECK(r.only(1).ok);
+    CHECK_FALSE(r.L.owned("coins"));
+}
+
+// ── Finding 1: iOS live updates (Ask to Buy, pending, revocation) ────────────
+
+TEST_CASE("finding 1: a pending purchase approved later on Transaction.updates unlocks and persists") {
+    Rig r(kApple);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(7, "pro"));
+    r.apply(r.L.purchaseResult(7, "pro", {PurchaseOutcome::Pending, "pending"}));
+    CHECK_FALSE(r.only(7).ok);
+    CHECK(r.only(7).error == "pending");
+    CHECK_FALSE(r.L.owned("pro"));
+
+    // No entitlement query is running: the old store dropped this on the floor.
+    r.apply(r.L.liveTransaction("pro"));
+    CHECK(r.L.owned("pro"));
+    CHECK(r.disk == Set{"pro"});                 // persisted before Swift finishes the transaction
+    CHECK(r.changes == 1);                       // onEntitlementsChanged fires
+    CHECK(r.answers[7].size() == 1);             // the buy is not answered twice
+}
+
+TEST_CASE("finding 1: an approval landing mid-query survives a query snapshot that lacks it") {
+    Rig r(kApple);
+    r.catalogue();                               // launch query in flight
+    r.apply(r.L.liveTransaction("pro"));
+    r.finishQuery({});                           // snapshot taken before the approval
+    CHECK(r.L.owned("pro"));
+    CHECK(r.disk == Set{"pro"});
+}
+
+TEST_CASE("finding 1: a revocation on Transaction.updates removes and persists at once") {
+    Rig r(kApple, {"pro"});
+    r.catalogue();
+    r.finishQuery({"pro"});
+    r.apply(r.L.revoked("pro"));
+    CHECK_FALSE(r.L.owned("pro"));
+    CHECK(r.disk.empty());
+}
+
+TEST_CASE("finding 1: a revocation during a query beats the query's stale snapshot") {
+    Rig r(kApple, {"pro"});
+    r.catalogue();
+    r.apply(r.L.revoked("pro"));
+    r.finishQuery({"pro"});
+    CHECK_FALSE(r.L.owned("pro"));
+}
+
+// ── Finding 2: Android offline relaunch ──────────────────────────────────────
+
+TEST_CASE("finding 2: ownership survives a relaunch with the store unreachable") {
+    const std::string path = tempPath("ge_iap_ledger_test_relaunch");
+    std::filesystem::remove(path);
+
+    {   // First run: buy, persist through the store's file.
+        Rig r(kAndroid);
+        r.catalogue();
+        r.finishQuery({});
+        REQUIRE(r.buy(1, "pro"));
+        r.apply(r.L.purchaseResult(1, "pro", {PurchaseOutcome::Purchased, {}}));
+        REQUIRE(saveEntitlementFile(path, r.disk).empty());
+    }
+    {   // Relaunch offline: prime before gameplay, then every store call fails.
+        auto read = loadEntitlementFile(path);
+        REQUIRE(read.error.empty());
+        Rig r(kAndroid, read.ids);
+        CHECK(r.L.owned("pro"));                 // frame 0, before Play answers
+        r.catalogue();
+        r.finishQuery({}, false, "serviceUnavailable");
+        CHECK(r.L.owned("pro"));                 // a failed query keeps the set
+        r.apply(r.L.foreground());
+        r.finishQuery({}, false, "timeout");
+        CHECK(r.L.owned("pro"));
+        CHECK(r.writes == 0);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("finding 2: the entitlement file round-trips, and a foreign file reads as nothing owned") {
+    const std::string path = tempPath("ge_iap_ledger_test_file");
+    CHECK(loadEntitlementFile(path + ".missing").ids.empty());
+    CHECK(loadEntitlementFile(path + ".missing").error.empty());
+
+    REQUIRE(saveEntitlementFile(path, {"pro", "gold"}).empty());
+    CHECK(loadEntitlementFile(path).ids == Set{"pro", "gold"});
+    REQUIRE(saveEntitlementFile(path, {}).empty());
+    CHECK(loadEntitlementFile(path).ids.empty());
+    CHECK_FALSE(std::filesystem::exists(path + ".tmp"));
+
+    {
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        std::fputs("garbage\npro\n", f);
+        std::fclose(f);
+    }
+    auto read = loadEntitlementFile(path);
+    CHECK(read.ids.empty());
+    CHECK_FALSE(read.error.empty());
+    CHECK_FALSE(saveEntitlementFile("/nonexistent-dir/x", {"pro"}).empty());
+    std::filesystem::remove(path);
+}
+
+// ── Finding 3: repeated restores while disconnected ──────────────────────────
+
+TEST_CASE("finding 3: three restores while disconnected share one query and all get an answer") {
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    r.finishQuery({"pro"});
+
+    r.restore(10);
+    r.restore(11);
+    r.restore(12);
+    CHECK(r.queriesStarted.size() == 2);         // launch + one coalesced restore query
+    r.finishQuery({}, false, "timeout");         // Play never connected
+    for (Operation op : {10, 11, 12}) {
+        CHECK_FALSE(r.only(op).ok);
+        CHECK(r.only(op).error == "timeout");
+    }
+    CHECK(r.L.owned("pro"));                     // failure keeps the set
+    CHECK(r.L.openRestores() == 0);              // nothing left queued
+
+    // The next restore works normally once Play is back.
+    r.restore(13);
+    r.finishQuery({"pro"});
+    CHECK(r.only(13).ok);
+}
+
+TEST_CASE("finding 3: a late result for a timed-out query changes nothing and completes nothing") {
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    const QueryId stale = r.query;
+    r.finishQuery({}, false, "timeout");
+    r.restore(20);                               // starts a newer query
+    const QueryId fresh = r.query;
+    REQUIRE(fresh != stale);
+
+    r.L.queryCredit(stale, "gold");              // Play finally answers the old one
+    r.apply(r.L.queryFinished(stale, true, {}));
+    CHECK(r.answers[20].empty());                // the newer restore is still waiting
+    CHECK_FALSE(r.L.owned("gold"));
+    CHECK(r.L.owned("pro"));
+    CHECK(r.L.outstandingQuery() == fresh);
+
+    r.finishQuery({"pro"});
+    CHECK(r.only(20).ok);
+}
+
+TEST_CASE("Apple restore: sync, then a query that starts after it; repeated taps share both") {
+    Rig r(kApple, {"pro"});
+    r.catalogue();                               // launch query in flight (started before the sync)
+    r.restore(30);
+    r.restore(31);
+    CHECK(r.sync != 0);
+    r.finishSync();
+    r.finishQuery({"pro"});                      // the pre-sync query does not satisfy them
+    CHECK(r.answers[30].empty());
+    REQUIRE(r.query != 0);                       // a fresh one follows
+    r.finishQuery({"pro", "gold"});
+    CHECK(r.only(30).ok);
+    CHECK(r.only(31).ok);
+    CHECK(r.L.owned("gold"));
+}
+
+TEST_CASE("Apple restore: a failed or timed-out sync answers every waiter and keeps the set") {
+    Rig r(kApple, {"pro"});
+    r.catalogue();
+    r.finishQuery({"pro"});
+    r.restore(40);
+    r.restore(41);
+    const SyncId s = r.sync;
+    r.finishSync(false, "timeout");
+    CHECK(r.only(40).error == "timeout");
+    CHECK(r.only(41).error == "timeout");
+    r.apply(r.L.syncFinished(s, true, {}));      // the real answer, too late
+    CHECK(r.answers[40].size() == 1);
+    CHECK(r.query == 0);
+    CHECK(r.L.owned("pro"));
+}
+
+TEST_CASE("restore before setCatalogue fails visibly instead of wiping the primed set") {
+    Rig r(kAndroid, {"pro"});
+    r.restore(50);
+    CHECK_FALSE(r.only(50).ok);
+    CHECK(r.query == 0);
+    CHECK(r.L.owned("pro"));
+}
+
+// ── Finding 4: launch failures reach the callback ────────────────────────────
+
+TEST_CASE("finding 4: a billing flow that fails to launch answers its buy and frees the next one") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(60, "pro"));
+    r.apply(r.L.purchaseResult(60, "pro", {PurchaseOutcome::Failed, "product not yet fetched from store"}));
+    CHECK(r.only(60).error == "product not yet fetched from store");
+    CHECK(r.buy(61, "pro"));
+}
+
+// ── Finding 5: reconcile on resume and reconnect ─────────────────────────────
+
+TEST_CASE("finding 5: resume and reconnect each reconcile; reconnect coalesces with a held query") {
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    r.apply(r.L.storeReady());                   // connection came up while the launch query was held
+    CHECK(r.queriesStarted.size() == 1);
+    r.finishQuery({"pro"});
+
+    r.apply(r.L.foreground());
+    CHECK(r.queriesStarted.size() == 2);
+    r.finishQuery({});                           // refunded while away
+    CHECK_FALSE(r.L.owned("pro"));
+
+    r.apply(r.L.storeReady());                   // reconnect after a drop
+    CHECK(r.queriesStarted.size() == 3);
+}
+
+TEST_CASE("finding 5: a buy whose flow ended unheard settles by ownership after the resume reconcile") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(70, "pro"));
+    r.apply(r.L.foreground());                   // the flow activity closed; no callback came
+    r.finishQuery({"pro"});
+    CHECK(r.only(70).ok);
+    CHECK(r.L.owned("pro"));
+
+    REQUIRE(r.buy(71, "gold"));
+    r.apply(r.L.foreground());
+    r.finishQuery({"pro"});
+    CHECK(r.only(71).error == "interrupted");
+    CHECK(r.buy(72, "gold"));                    // not wedged
+}
+
+TEST_CASE("Apple buys do not settle on foreground: purchase() always returns") {
+    Rig r(kApple);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(80, "pro"));
+    r.apply(r.L.foreground());
+    r.finishQuery({});
+    CHECK(r.answers[80].empty());
+    r.apply(r.L.purchaseResult(80, "pro", {PurchaseOutcome::Cancelled, "userCancelled"}));
+    CHECK(r.only(80).error == "userCancelled");
+}
+
+// ── Finding 7: every operation has its own identity ──────────────────────────
+
+TEST_CASE("finding 7: a late answer to an earlier buy cannot complete the current one") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(90, "pro"));
+    r.apply(r.L.purchaseResult(90, "pro", {PurchaseOutcome::Cancelled, "userCancelled"}));
+    REQUIRE(r.buy(91, "pro"));
+    r.apply(r.L.purchaseResult(90, "pro", {PurchaseOutcome::Cancelled, "userCancelled"}));   // duplicate, late
+    CHECK(r.answers[90].size() == 1);
+    CHECK(r.answers[91].empty());                // still open: its busy state stands
+    r.apply(r.L.purchaseResult(91, "pro", {PurchaseOutcome::Purchased, {}}));
+    CHECK(r.only(91).ok);
+    CHECK(r.only(91).op == 91);
+}
+
+TEST_CASE("finding 7: a second buy while one is open is refused without touching the first") {
+    Rig r(kApple);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(100, "pro"));
+    CHECK_FALSE(r.buy(101, "gold"));
+    CHECK(r.only(101).error == "purchaseInProgress");
+    CHECK(r.answers[100].empty());
+}
+
+TEST_CASE("finding 7: an unsolicited purchase completes the open buy for that product") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(110, "pro"));
+    r.apply(r.L.purchaseResult(0, "pro", {PurchaseOutcome::Purchased, {}}));
+    CHECK(r.only(110).ok);
+    CHECK(r.L.owned("pro"));
+}
+
+TEST_CASE("ITEM_ALREADY_OWNED reconciles and answers the buy by ownership") {
+    Rig r(kAndroid);                             // owned on another device; our set does not know
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(120, "pro"));
+    r.apply(r.L.purchaseResult(120, "pro", {PurchaseOutcome::AlreadyOwned, "alreadyOwned"}));
+    CHECK(r.answers[120].empty());
+    REQUIRE(r.query != 0);
+    r.finishQuery({"pro"});
+    CHECK(r.only(120).ok);
+    CHECK(r.L.owned("pro"));
+}
+
+TEST_CASE("unknown products are refused at once") {
+    Rig r(kAndroid);
+    r.catalogue();
+    CHECK_FALSE(r.buy(130, "nope"));
+    CHECK(r.only(130).error == "unknown product");
+}
+
+// ── Randomized orderings against a model of the store ───────────────────────
+//
+// The model keeps the store's truth (what the account owns). Purchases,
+// approvals and revocations change it and are reported live; refunds and
+// purchases on another device change it silently, as when the app is closed.
+// A query answers with the truth as it was when the query started. Checked
+// after every event: one query at most, the disk equals the live set, every
+// operation answered at most once, a successful query leaves exactly the
+// truth-at-start plus the live events since, a failed or stale one changes
+// nothing. After draining, every operation has exactly one answer.
+
+TEST_CASE("randomized event orderings keep the ledger consistent with the store") {
+    const std::vector<std::string> products = {"pro", "gold", "coins"};
+    auto nonConsumable = [](const std::string& p) { return p != "coins"; };
+
+    for (LedgerOptions opts : {kApple, kAndroid}) {
+        for (unsigned seed = 1; seed <= 1500; ++seed) {
+            CAPTURE(seed);
+            CAPTURE(opts.restoreNeedsSync);
+            std::mt19937 rng(seed);
+            auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+
+            Set truth;
+            if (pick(2)) truth.insert("pro");
+            Rig r(opts, truth);                       // primed with what was persisted last run
+            r.catalogue();
+
+            Set queryStart = truth;                   // what the store's snapshot holds
+            Set queryExpect = truth;                  // truth at query start + live events since
+            QueryId expectFor = r.query;
+            std::vector<QueryId> retired;
+            Operation nextOp = 1;
+            std::set<Operation> issued;
+            std::map<Operation, std::string> openBuys; // launched, store not yet answered
+            std::set<std::string> pendingApproval;
+
+            auto onLive = [&](const std::string& p, bool has) {
+                if (has) queryExpect.insert(p); else queryExpect.erase(p);
+            };
+            auto queryStartedIfAny = [&] {
+                if (r.query && r.query != expectFor) {
+                    expectFor = r.query;
+                    queryStart = queryExpect = truth;
+                }
+            };
+            auto finish = [&](bool ok) {
+                Set before = r.L.set();
+                Set credits = queryStart;             // the harshest snapshot: taken at start
+                const QueryId q = r.query;
+                retired.push_back(q);
+                r.finishQuery(credits, ok, ok ? "" : "timeout");
+                if (ok) {
+                    Set want;
+                    for (const auto& p : queryExpect) if (nonConsumable(p)) want.insert(p);
+                    CHECK(r.L.set() == want);
+                } else {
+                    CHECK(r.L.set() == before);
+                }
+                queryStartedIfAny();
+            };
+
+            for (int step = 0; step < 80; ++step) {
+                const int ev = pick(13);
+                if (ev == 0) {                                       // buy
+                    const std::string p = products[pick(3)];
+                    const Operation op = nextOp++;
+                    issued.insert(op);
+                    if (r.buy(op, p)) openBuys[op] = p;
+                    queryStartedIfAny();
+                } else if (ev == 1 && !openBuys.empty()) {           // the store answers a buy
+                    auto it = std::next(openBuys.begin(), pick(static_cast<int>(openBuys.size())));
+                    const auto [op, p] = *it;
+                    openBuys.erase(it);
+                    const int k = pick(5);
+                    PurchaseReport rep{PurchaseOutcome::Failed, "failed"};
+                    if (k == 0) {
+                        rep = {PurchaseOutcome::Purchased, {}};
+                        if (nonConsumable(p)) { truth.insert(p); onLive(p, true); }
+                    } else if (k == 1) {
+                        rep = {PurchaseOutcome::Pending, "pending"};
+                        pendingApproval.insert(p);
+                    } else if (k == 2) {
+                        rep = {PurchaseOutcome::Cancelled, "userCancelled"};
+                    } else if (k == 3 && truth.contains(p)) {
+                        rep = {PurchaseOutcome::AlreadyOwned, "alreadyOwned"};
+                    }
+                    const bool wasPurchased = rep.outcome == PurchaseOutcome::Purchased;
+                    r.apply(r.L.purchaseResult(op, p, rep));
+                    if (wasPurchased && nonConsumable(p)) CHECK(r.L.owned(p));
+                    queryStartedIfAny();
+                } else if (ev == 2 && !pendingApproval.empty()) {    // Ask to Buy approved later
+                    const std::string p = *pendingApproval.begin();
+                    pendingApproval.erase(pendingApproval.begin());
+                    if (nonConsumable(p)) { truth.insert(p); onLive(p, true); }
+                    r.apply(r.L.liveTransaction(p));
+                    if (nonConsumable(p)) CHECK(r.L.owned(p));
+                } else if (ev == 3) {                                // live revocation
+                    const std::string p = products[pick(2)];
+                    truth.erase(p);
+                    onLive(p, false);
+                    r.apply(r.L.revoked(p));
+                    CHECK_FALSE(r.L.owned(p));
+                } else if (ev == 4) {                                // silent refund / other device
+                    const std::string p = products[pick(2)];
+                    if (pick(2)) truth.insert(p); else truth.erase(p);
+                } else if (ev == 5) {                                // restore
+                    const Operation op = nextOp++;
+                    issued.insert(op);
+                    r.restore(op);
+                    queryStartedIfAny();
+                } else if (ev == 6) {
+                    r.apply(r.L.foreground());
+                    queryStartedIfAny();
+                } else if (ev == 7) {
+                    r.apply(r.L.storeReady());
+                    queryStartedIfAny();
+                } else if ((ev == 8 || ev == 9) && r.query) {        // query answers
+                    finish(ev == 8);
+                } else if (ev == 10 && !retired.empty()) {           // a stale answer arrives late
+                    Set before = r.L.set();
+                    const QueryId stale = retired[pick(static_cast<int>(retired.size()))];
+                    r.L.queryCredit(stale, "gold");
+                    r.apply(r.L.queryFinished(stale, pick(2) == 0, "late"));
+                    CHECK(r.L.set() == before);
+                } else if (ev == 11 && r.sync) {                     // sync answers
+                    r.finishSync(pick(3) != 0, "timeout");
+                    queryStartedIfAny();
+                } else if (ev == 12 && !r.answers.empty()) {         // a duplicate answer for a done buy
+                    const Operation op = r.answers.begin()->first;
+                    if (!openBuys.contains(op)) {
+                        r.apply(r.L.purchaseResult(op, "pro", {PurchaseOutcome::Cancelled, "userCancelled"}));
+                    }
+                }
+                for (const auto& [op, rs] : r.answers) CHECK(rs.size() <= 1);
+            }
+
+            // Drain: the store answers everything still outstanding.
+            for (int guard = 0; guard < 100; ++guard) {
+                if (r.sync) { r.finishSync(); queryStartedIfAny(); continue; }
+                if (r.query) { finish(true); continue; }
+                if (!openBuys.empty()) {
+                    const auto [op, p] = *openBuys.begin();
+                    openBuys.erase(openBuys.begin());
+                    r.apply(r.L.purchaseResult(op, p, {PurchaseOutcome::Cancelled, "userCancelled"}));
+                    queryStartedIfAny();
+                    continue;
+                }
+                break;
+            }
+            for (Operation op : issued) {
+                CAPTURE(op);
+                CHECK(r.answers[op].size() == 1);
+                if (!r.answers[op].empty()) CHECK(r.answers[op].front().op == op);
+            }
+            CHECK(r.L.openBuys() == 0);
+            CHECK(r.L.openRestores() == 0);
+        }
+    }
+}

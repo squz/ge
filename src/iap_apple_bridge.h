@@ -28,22 +28,40 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Receiver of StoreKit 2 events. The C++ side implements this; the
-// Swift bridge invokes it on the main thread when async work resolves.
+// What a purchase came to (🎯T242). Mirrors detail::PurchaseOutcome for the
+// outcomes StoreKit can report.
+typedef NS_ENUM(NSInteger, GEPurchaseOutcome) {
+    GEPurchaseOutcomePurchased = 0,   // verified; credit it
+    GEPurchaseOutcomePending   = 1,   // Ask to Buy / SCA: arrives later on Transaction.updates
+    GEPurchaseOutcomeCancelled = 2,
+    GEPurchaseOutcomeFailed    = 3,
+};
+
+// Receiver of StoreKit 2 events. The C++ side implements this; the Swift
+// bridge invokes it on the main thread. Every answer carries the id of the
+// request it answers, and live transactions (which nobody asked for) have a
+// call of their own — never routed through the query path (🎯T242).
 @protocol GEStoreKit2Listener <NSObject>
 - (void)onProductFetched:(NSString*)sku
                    title:(NSString*)title
              description:(NSString*)description
                    price:(NSString*)price
                 currency:(NSString*)currency;
-- (void)onTransactionUpdate:(NSString*)sku
-                         ok:(BOOL)ok
-                      error:(NSString*)error;
-// Reports one entitlement at a time during the initial walk, then
-// invokes onCurrentEntitlementsFinished once the walk completes.
-- (void)onCurrentEntitlement:(NSString*)sku;
-- (void)onCurrentEntitlementsFinished;
-- (void)onRestoreFinished:(BOOL)ok error:(NSString*)error;
+// The answer to purchase:op:. Called before a verified transaction is
+// finished, so the C++ side persists the grant first.
+- (void)onPurchaseResult:(uint64_t)op
+                     sku:(NSString*)sku
+                 outcome:(GEPurchaseOutcome)outcome
+                   error:(NSString*)error;
+// A verified transaction from Transaction.updates: an approved Ask to Buy, a
+// pending payment that cleared, a purchase from another device, or a
+// revocation (revoked = YES). Called before the transaction is finished.
+- (void)onLiveTransaction:(NSString*)sku revoked:(BOOL)revoked;
+// One verified, unrevoked entitlement in query qid, then the end of it.
+- (void)onQueryEntitlement:(uint64_t)qid sku:(NSString*)sku;
+- (void)onQueryFinished:(uint64_t)qid;
+// AppStore.sync for restore finished.
+- (void)onSyncFinished:(uint64_t)syncId ok:(BOOL)ok error:(NSString*)error;
 @end
 
 // Public Swift class surfaced to Obj-C++. The implementation
@@ -53,9 +71,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)start;
 - (void)stop;
 - (void)fetchProducts:(NSArray<NSString*>*)skus;
-- (void)purchase:(NSString*)sku;
-- (void)loadCurrentEntitlements;
-- (void)restore;
+- (void)purchase:(NSString*)sku op:(uint64_t)op;
+- (void)queryEntitlements:(uint64_t)qid;
+- (void)sync:(uint64_t)syncId;
 @end
 
 NS_ASSUME_NONNULL_END

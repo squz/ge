@@ -101,9 +101,9 @@ public final class GEStoreKit2LocalBridgeImpl: NSObject, GEStoreKit2Bridge {
     @objc public func start()                               { inner.start() }
     @objc public func stop()                                { inner.stop() }
     @objc public func fetchProducts(_ skus: [String])      { inner.fetchProducts(skus) }
-    @objc public func purchase(_ sku: String)              { inner.purchase(sku) }
-    @objc public func loadCurrentEntitlements()            { inner.loadCurrentEntitlements() }
-    @objc public func restore()                            { inner.restore() }
+    @objc public func purchase(_ sku: String, op: UInt64)  { inner.purchase(sku, op: op) }
+    @objc public func queryEntitlements(_ qid: UInt64)     { inner.queryEntitlements(qid) }
+    @objc public func sync(_ syncId: UInt64)               { inner.sync(syncId) }
 }
 
 // Minimal os.log wrapper using the unified Logger API (iOS 14+, the same

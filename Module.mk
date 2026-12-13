@@ -345,8 +345,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/long_press_test.cpp \
 	$(ge)/src/sdl_input_test.cpp \
 	$(ge)/src/iap_test.cpp \
-	$(ge)/src/iap_entitlement_cache_test.cpp \
-	$(ge)/src/iap_entitlement_sync_test.cpp \
+	$(ge)/src/iap_ledger_test.cpp \
 	$(ge)/src/iap_play_billing_test.cpp \
 	$(ge)/src/iap_local_test.cpp \
 	$(ge)/src/iap_glass_test.cpp \

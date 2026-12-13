@@ -41,11 +41,16 @@ struct Store {
     virtual void setCatalogue(std::vector<Product>)              = 0;
     virtual bool owned(const std::string& id) const              = 0;
     virtual std::vector<LocalisedProduct> products() const       = 0;
-    virtual void buy(const std::string& id, BuyCallback)         = 0;
-    virtual void restore(RestoreCallback)                        = 0;
+    // `op` is the id the dispatcher allocated; results must carry it.
+    virtual void buy(Operation op, const std::string& id, BuyCallback) = 0;
+    virtual void restore(Operation op, RestoreCallback)          = 0;
     virtual void testingSetOwned(const std::string& id, bool)    = 0;
     virtual void testingClearAll()                               = 0;
 };
+
+// Tell the consumer's onEntitlementsChanged listener (iap.cpp). Call on the
+// game thread, with no store lock held.
+void notifyEntitlementsChanged();
 
 // Per-platform factory. Defined in iap_apple.mm on Apple,
 // iap_android.cpp on Android, and src/iap.cpp (weak default) on
