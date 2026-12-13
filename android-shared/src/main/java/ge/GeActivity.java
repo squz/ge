@@ -479,6 +479,22 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
         });
     }
 
+    // SDL's fullscreen window style hides both bars with the legacy
+    // SYSTEM_UI_FLAG_HIDE_NAVIGATION, and SDLActivity re-hides them two
+    // seconds after any change. Under gesture navigation with immersive on,
+    // that would hide the handle again, so put our choice back instead.
+    @Override
+    public void onSystemUiVisibilityChange(int visibility) {
+        if (immersiveWanted && gestureNavigation) {
+            //noinspection deprecation
+            if ((visibility & android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0) {
+                applySystemBars();
+            }
+            return;
+        }
+        super.onSystemUiVisibilityChange(visibility);
+    }
+
     private void applySystemBars() {
         // WindowInsetsController is API 30+ (minSdk is 26).
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
