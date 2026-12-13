@@ -311,10 +311,13 @@ struct GlassStore : Store {
         GlassLink link;
         std::vector<std::uint8_t> payload;
         {
-            std::lock_guard lock(hub().mu);
+            std::unique_lock lock(hub().mu);
             std::string why;
             SessionIap* s = soleSession(&sid, why);
-            if (!s) return fireNow(cb, failure({}, "cannot restore on a stream server: " + why));
+            if (!s) {
+                lock.unlock();  // restore callbacks read owned(), even on failure
+                return fireNow(cb, failure({}, "cannot restore on a stream server: " + why));
+            }
             link = s->link;
             req = hub().nextRequest++;
             payload = encodeIapRequest(wire::kIapKindRestore, 0, req, {}, {}, {});

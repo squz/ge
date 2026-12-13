@@ -322,3 +322,17 @@ TEST_CASE("iap glass: restoring a covering bundle blocks duplicate simulated che
     f.store->testingSetOwned("legacy", false);
     CHECK(f.store->ownership("pack") == iap::Ownership::Unowned);
 }
+
+TEST_CASE("iap glass: an unbound restore can read ownership in its failure callback") {
+    detail::glassResetForTest();
+    auto store = detail::makeGlassStore();
+    store->setCatalogue({{.id = "pack"}});
+    int answers = 0;
+    store->restore(kOp, [&](iap::Result r) {
+        ++answers;
+        CHECK_FALSE(r.ok);
+        CHECK_FALSE(store->owned("pack"));
+    });
+    CHECK(answers == 1);
+    detail::glassResetForTest();
+}
