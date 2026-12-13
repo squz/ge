@@ -40,10 +40,18 @@ later pump. A storage failure disables grants and requires reopening.
 Treat control as untrusted preview data. It cannot authorize a purchase.
 
 Transport is an outbound adapter. The tests provide a fake. The adapter must
-supply fresh records, decoded Firestore fields, HTTP status and optional
-HTTP Date in Unix ms. A successful claim may return the issued channel,
-otherwise the pairing code is the channel as in v0. Do not log URLs.
+supply fresh records, decoded Firestore fields, HTTP status and server
+time in Unix ms (resolved status timestamp or HTTP Date). The client
+derives the channel locally from the exact proof submitted in the claim.
+Older code-based pairings display PAIR AGAIN and require a new claim.
+Do not log URLs or claims.
 There is no Firebase client, project configuration or authority in ge.
+
+The client stores each signed acknowledgement while the command remains
+on record. A changed command JWS under the same ID resends the original
+acknowledgement without repeating the operation. A 401 or 403 ends that
+upload and raises an ACKNOWLEDGEMENT REFUSED notice. Other failures retry
+after reconnect, once every pending upload has had a turn.
 
 With grant support enabled, install attaches grantFor(id) to ge::iap::owned.
 Each query verifies the signed grant again. A missing or invalid grant
@@ -62,7 +70,8 @@ backup-excluded Application Support directory and random key tag. On iOS a
 fresh container loses the tag even when the Keychain survives. Android uses
 noBackupFilesDir. Do not sync these files. Until a fresh policy verifies
 again, the last confirmation expires at the earlier of maxStaleS or seven
-days. A fresh invalid policy disables grants immediately.
+days. A fresh invalid policy disables grants immediately. Revocations
+remain in force even after the policy goes stale or the app restarts.
 
 ## Verification
 
@@ -70,6 +79,7 @@ make dropship-test (also part of make unit-test and make bullseye) exercises
 both release configurations, using temporary in-memory P-256 keys.
 test/dropship/vectors.json is the v1 fixture from Dropship commit
 0df34d18bf19fe254a4242911b5127be906388cf with only the unused keys object
-removed via `jq 'del(.keys)'`. Keep test assets out of the app. The public
-claim emitted in build/dropship/claim.json can be verified by the Dropship
-Python reference. A live journey requires the tenant, rules and authority.
+removed via `jq 'del(.keys)'`. Keep test assets out of the app. The test
+claim and derived channel emitted in build/dropship/claim.json can be
+verified by the Dropship Python reference. A live journey requires the
+tenant, rules and authority.

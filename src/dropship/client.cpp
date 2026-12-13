@@ -49,9 +49,18 @@ Client::Client(Tenant t, Device d, std::function<Ms()> time,
         p.revoked = data.at("revoked").get<decltype(p.revoked)>();
         p.serial = data.at("serial");
         if (data.contains("policy")) p.adopt(data.at("policy"), data.at("confirmed"));
+        if (!data.contains("decisions")) {
+            // Older clients stored a public pairing code as the channel. The original
+            // proof is unavailable, so retain installation state but require a new claim.
+            bool paired = data.erase("channel") != 0;
+            data.erase("sent");
+            data.erase("acks");
+            data["decisions"] = Json::object();
+            save();
+            if (paired) config.notice("PAIR AGAIN");
+        }
     } else {
-        data = {
-            {"tenant", p.tenant}, {"app", p.app}, {"acks", Json::object()}, {"sent", Json::object()}};
+        data = {{"tenant", p.tenant}, {"app", p.app}, {"decisions", Json::object()}};
         save();
     }
 #if GE_DS_GRANTS
@@ -176,18 +185,26 @@ void Client::commands(const Json& records) {
     std::vector<std::pair<Ms, string>> order;
     auto& p = protocol;
     std::erase_if(p.seen, [&](auto& v) { return now() - v.second > skew; });
-    auto& sent = data["sent"];
-    for (auto it = sent.begin(); it != sent.end();) {
-        if (!records.contains(it.key()))
-            it = sent.erase(it);
-        else
-            ++it;
-    }
+    auto& decisions = data["decisions"];
+    bool changed = false;
     for (auto& [id, row] : records.items()) {
-        if (!idValid(id) || sent.contains(id) || data["acks"].contains(id)) continue;
-        auto v = p.check(field(row, "jws"), now(), false, id);
+        if (!idValid(id)) continue;
+        auto jws = field(row, "jws");
+        if (decisions.contains(id)) {
+            auto& decision = decisions.at(id);
+            auto digest = encode(sha256(jws));
+            if (decision.at("digest") != digest) {
+                // A resend can replace an overwritten ack, never the original outcome.
+                decision["digest"] = digest;
+                decision["pending"] = true;
+                changed = true;
+            }
+            continue;
+        }
+        auto v = p.check(jws, now(), false, id);
         order.emplace_back(v.result == "applied" ? v.payload["iat"].get<Ms>() : 0, id);
     }
+    if (changed) save();
     std::sort(order.begin(), order.end());
     for (auto& [_, id] : order) {
         string jws = field(records.at(id), "jws");
@@ -231,17 +248,42 @@ void Client::commands(const Json& records) {
         if (!v.reason.empty()) ack["reason"] = v.reason;
         if (v.reason == "failed") ack["message"] = "Operation failed";
         if (!state.is_null()) ack["state"] = state;
-        data["acks"][id] = signedJws(device, p.id, "dropship-ack+jws", ack);
+        decisions[id] = {{"ack", signedJws(device, p.id, "dropship-ack+jws", ack)},
+                         {"digest", encode(sha256(jws))},
+                         {"pending", true}};
         save(); // replay id, grant and unsent ack are one atomic write
     }
-    auto& pending = data["acks"];
-    for (auto it = pending.begin(); it != pending.end();) {
-        auto reply = request("PUT", channel() + "/acks/" + it.key() + ".json", {{"jws", it.value()}});
-        if (!success(reply.status)) throw std::runtime_error("Dropship acknowledgement pending");
-        sent[it.key()] = true;
-        it = pending.erase(it);
-        save();
+    bool refused = false, retry = false;
+    changed = false;
+    for (auto it = decisions.begin(); it != decisions.end();) {
+        if (it->at("pending")) {
+            int status = 0;
+            try {
+                status =
+                    request("PUT", channel() + "/acks/" + it.key() + ".json", {{"jws", it->at("ack")}})
+                        .status;
+            } catch (const std::exception&) {
+                // Treat transport exceptions like status 0. Try every other ack first.
+            }
+            if (status == 403 || status == 401)
+                refused = true;
+            else if (!success(status)) {
+                retry = true;
+                ++it;
+                continue;
+            }
+            (*it)["pending"] = false;
+            changed = true;
+        }
+        if (!records.contains(it.key())) {
+            it = decisions.erase(it);
+            changed = true;
+        } else
+            ++it;
     }
+    if (changed) save();
+    if (refused) config.notice("ACKNOWLEDGEMENT REFUSED");
+    if (retry) throw std::runtime_error("Dropship acknowledgement pending");
 }
 
 Reply Client::request(const string& method, const string& url, Json body) {
@@ -275,6 +317,7 @@ bool Client::link(const string& url) {
     auto expires = doc["expiresAt"].get<Ms>();
     if (expires <= now()) return notice("CODE EXPIRED");
     if (expires - now() > 30 * 60 * 1000) return notice("BAD CODE");
+    auto proof = sign(device, pairing(config, device, code));
     Json claim = {{"v", 1},
                   {"tenant", config.tenant},
                   {"app", config.app},
@@ -283,17 +326,14 @@ bool Client::link(const string& url) {
                   {"platform", device.platform},
                   {"model", config.model},
                   {"publicKey", encode(device.spki)},
-                  {"proof", encode(sign(device, pairing(config, device, code)))}};
+                  {"proof", encode(proof)}};
     auto post = request("POST", base + "/claims?documentId=" + code, claim);
     if (post.status == 409) return notice("CODE ALREADY USED");
     if (post.status == 403) return notice("CODE EXPIRED");
     if (!success(post.status)) return notice("NO CONNECTION");
-    auto issued = post.body.contains("channel") ? field(post.body, "channel") : code;
-    if (!std::regex_match(issued, codePattern)) return notice("BAD CODE");
     config.transport->disconnect();
-    data["channel"] = issued;
-    data["acks"] = Json::object();
-    data["sent"] = Json::object();
+    data["channel"] = channelFor(proof);
+    data["decisions"] = Json::object();
     data["controlled"] = false;
     save();
     dirty = true;
@@ -347,6 +387,7 @@ void Client::pump(bool foreground) {
             follow(channel() + "/control.json", [&](auto& j) {
                 if (j.is_null() && data.value("controlled", false)) {
                     data.erase("channel");
+                    data["decisions"] = Json::object();
                     save();
                     config.transport->disconnect();
                     config.notice("UNPAIRED");
