@@ -256,7 +256,7 @@
     "src/render/ScreenshotBridge.h": "66d087caa7c868eddb445094551f68ad67efc00a2a68c65e5e4d0704f2d93f08",
     "src/render/SensorControl.cpp": "bea4f5c239902bc2ec5f81fdf82f7f7cc57dd6935bab4fa38b11217bb5de6ef4",
     "src/render/SensorControl.h": "6380fb56f795d70c2f03e8fd150ff7270ddf886f007f25b22fdee3969cf32c8f",
-    "src/render/SystemEdgeGuard.h": "9180961729548d245997ed1b6e65cc6c38221bf0ae48c7c5e2ff24636556ebb4",
+    "src/render/SystemEdgeGuard.h": "44d65bacc3bef5ae430358200239ff47b704e8d83d12df5c1fb0cedc8f3a3a0d",
     "src/sdl_input.cpp": "de6f95eed5bf0698cf62901f78bbf50d3e9c11819ad6834b02ebbb4efaeaaa57",
     "src/solid.cpp": "d7aff6e531dfd837e9b0c2a782b3ebaf683a8c886808732badfe240403c3ceb0",
     "src/sprite.cpp": "053ea6273b794bb93a021c8b06dabf1f1839f5bcce40de38e29a2023e157c895",
