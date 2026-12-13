@@ -248,8 +248,9 @@ public:
 
     // ── Restore ──────────────────────────────────────────────────────────
 
-    // The callback runs once the set reflects the store (after the sync and a
-    // query that started after it, on Apple).
+    // The callback runs once the set reflects the store: after a query that
+    // started after this call (on Apple, after the sync and a query that
+    // started after that). Restores made together share one query.
     Effects beginRestore(Operation op, RestoreCallback cb) {
         Effects e;
         if (!catalogueKnown_) {
@@ -261,7 +262,15 @@ public:
             restoresAwaitingSync_.push_back({op, std::move(cb), 0});
             return e;
         }
-        const QueryId need = outstanding_ ? outstanding_ : nextQuery_;
+        // 🎯T243: a query that starts after the tap, with its own full timeout.
+        // Riding an older outstanding query (the launch reconcile, perhaps held
+        // while Play loads the app) would give the restore only what is left
+        // of that query's time, and its answer predates the tap. A query that
+        // an earlier restore started is shared: repeated taps get one query.
+        const bool restoreQueryOut = std::any_of(
+            restoresAwaitingQuery_.begin(), restoresAwaitingQuery_.end(),
+            [&](const Waiter& w) { return outstanding_ && w.minQuery == outstanding_; });
+        const QueryId need = restoreQueryOut ? outstanding_ : freshQuery();
         restoresAwaitingQuery_.push_back({op, std::move(cb), need});
         ensureQuery(need, e);
         return e;

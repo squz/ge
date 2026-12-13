@@ -276,6 +276,35 @@ TEST_CASE("finding 3: three restores while disconnected share one query and all 
     CHECK(r.only(13).ok);
 }
 
+TEST_CASE("T243: an Android restore made while the launch query is held gets its own query and full wait") {
+    Rig r(kAndroid, {});
+    r.catalogue();                               // launch query held: Play has not loaded the app
+    const QueryId launch = r.query;
+    r.restore(60);
+    r.restore(61);                               // a second tap shares the restore's query
+    CHECK(r.queriesStarted.size() == 1);         // nothing new while the launch query is out
+    r.finishQuery({}, false, "timed out waiting for Play to load this app's products");
+    CHECK(r.answers[60].empty());                // the launch query's timeout is not the restore's
+    CHECK(r.answers[61].empty());
+    REQUIRE(r.query != launch);                  // a query that started after the taps
+    CHECK(r.queriesStarted.size() == 2);
+    r.finishQuery({"pro"});                      // Play has loaded the app by now
+    CHECK(r.only(60).ok);
+    CHECK(r.only(61).ok);
+    CHECK(r.L.owned("pro"));
+}
+
+TEST_CASE("T243: an Android restore is not answered by a query that was already running when it was made") {
+    Rig r(kAndroid, {});
+    r.catalogue();
+    r.restore(70);
+    r.finishQuery({});                           // the launch query answers: Play said nothing owned
+    CHECK(r.answers[70].empty());                // its snapshot predates the tap
+    r.finishQuery({"pro"});
+    CHECK(r.only(70).ok);
+    CHECK(r.L.owned("pro"));
+}
+
 TEST_CASE("finding 3: a late result for a timed-out query changes nothing and completes nothing") {
     Rig r(kAndroid, {"pro"});
     r.catalogue();

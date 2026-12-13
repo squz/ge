@@ -73,8 +73,13 @@ public class IapBridge implements PurchasesUpdatedListener {
     private static final String TAG = "ge.iap";
     private static final long RECONNECT_FIRST_MS = 1_000;
     private static final long RECONNECT_MAX_MS   = 60_000;
+    // Product details retry: quickly at first, since a buyer is looking at
+    // padlocks until Play loads the app, then slowly in case a product is
+    // missing for good (not configured in Play Console).
     private static final long PRODUCTS_RETRY_FIRST_MS = 1_000;
-    private static final long PRODUCTS_RETRY_MAX_MS   = 30_000;
+    private static final long PRODUCTS_RETRY_FAST_MAX_MS = 4_000;
+    private static final long PRODUCTS_RETRY_FAST_WINDOW_MS = 120_000;
+    private static final long PRODUCTS_RETRY_SLOW_MS = 60_000;
 
     private final Activity activity;
     private final BillingClient client;
@@ -102,6 +107,7 @@ public class IapBridge implements PurchasesUpdatedListener {
     private boolean productFetchInFlight;
     private boolean productRetryScheduled;
     private long productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
+    private long productRetriesSinceMs;   // uptime of the first retry in this run of misses
     private boolean resumed = true;
     private boolean shutDown;
     // Debuggable builds only: until this uptime, act as if Play has not loaded
@@ -317,8 +323,12 @@ public class IapBridge implements PurchasesUpdatedListener {
     // foreground (resume and reconnect also ask again).
     private void scheduleProductRetry() {
         if (shutDown || productRetryScheduled) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (productRetryDelayMs == PRODUCTS_RETRY_FIRST_MS) productRetriesSinceMs = now;
         long delay = productRetryDelayMs;
-        productRetryDelayMs = Math.min(productRetryDelayMs * 2, PRODUCTS_RETRY_MAX_MS);
+        productRetryDelayMs = now - productRetriesSinceMs < PRODUCTS_RETRY_FAST_WINDOW_MS
+                ? Math.min(productRetryDelayMs * 3 / 2, PRODUCTS_RETRY_FAST_MAX_MS)
+                : PRODUCTS_RETRY_SLOW_MS;
         productRetryScheduled = true;
         ui.postDelayed(() -> {
             productRetryScheduled = false;
