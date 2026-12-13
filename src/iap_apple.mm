@@ -362,7 +362,7 @@ void AppleStore::setCatalogue(std::vector<Product> next) {
         std::lock_guard lock(mu);
         bool gainedIds = false;
         for (const auto& p : next) {
-            ledger.setProduct(p.id, p.type);
+            ledger.setProduct(p.id, p.type, p.coveredBy);
             std::string platformId = platformSkuFor(p);
             platformSkuByLocal[p.id] = platformId;
             gainedIds |= localBySkuPlatform.insert_or_assign(platformId, p.id).second;

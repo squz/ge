@@ -325,7 +325,7 @@ void AndroidStore::setCatalogue(std::vector<Product> next) {
         bool gainedIds = false;
         for (const auto& p : next) {
             catalogue.try_emplace(p.id, p);
-            ledger.setProduct(p.id, catalogue.at(p.id).type);
+            ledger.setProduct(p.id, catalogue.at(p.id).type, p.coveredBy);
             // 🎯T67: explicit override on Android takes precedence;
             // otherwise auto-prefix via Activity.getPackageName().
             std::string platformId = (p.sku && !p.sku->android.empty())

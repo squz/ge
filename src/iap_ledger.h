@@ -145,7 +145,10 @@ public:
     void prime(EntitlementSet initial) { live_ = std::move(initial); }
 
     // The catalogue registered a product. Consumables never enter the set.
-    void setProduct(const std::string& id, Type type) { types_[id] = type; }
+    void setProduct(const std::string& id, Type type, const std::vector<std::string>& coveredBy = {}) {
+        types_[id] = type;
+        if (type == Type::NonConsumable && !coveredBy.empty()) covers_[id] = coveredBy;
+    }
 
     // setCatalogue mapped previously unknown platform ids. The first time, the
     // launch reconcile starts; a later growth reconciles again so an owned
@@ -191,12 +194,12 @@ public:
 
     // ── Reading ──────────────────────────────────────────────────────────
 
-    bool owned(const std::string& id) const { return live_.contains(id); }
+    bool owned(const std::string& id) const { return includes(live_, id); }
     Ownership ownership(const std::string& id) const {
         if (!known(id)) return Ownership::Unavailable;
         if (owned(id)) return Ownership::Owned;
         if (outstanding_ || syncOutstanding_) return Ownership::Checking;
-        return confirmed_ ? Ownership::Unowned : Ownership::Unavailable;
+        return confirmed_ && coverageKnown(id) ? Ownership::Unowned : Ownership::Unavailable;
     }
     const EntitlementSet& set() const { return live_; }
     bool known(const std::string& id) const { return types_.contains(id); }
@@ -411,9 +414,9 @@ public:
             }
             if (b.settleAfter == 0 || b.settleAfter > id) { ++it; continue; }
             if (b.checkout) {
-                if (ok && pendingPayments_.contains(b.id)) {
+                if (ok && includes(pendingPayments_, b.id)) {
                     it = finishBuy(it, failure(op, b.id, "pending"), e);
-                } else if (!ok || trust != QueryTrust::Full || Clock::now() >= b.deadline) {
+                } else if (!confirmed_ || !coverageKnown(b.id) || Clock::now() >= b.deadline) {
                     it = finishBuy(it, failure(op, b.id, "ownershipUnconfirmed"), e);
                 } else {
                     b.settleAfter = 0;
@@ -440,6 +443,24 @@ public:
     }
 
 private:
+    bool includes(const EntitlementSet& set, const std::string& id) const {
+        if (set.contains(id)) return true;
+        auto it = covers_.find(id);
+        if (it == covers_.end()) return false;
+        for (const auto& cover : it->second)
+            if (known(cover) && types_.at(cover) == Type::NonConsumable && set.contains(cover)) return true;
+        return false;
+    }
+
+    // An omitted legacy SKU would be invisible to a walk. Fail closed.
+    bool coverageKnown(const std::string& id) const {
+        auto it = covers_.find(id);
+        if (it == covers_.end()) return true;
+        for (const auto& cover : it->second)
+            if (!known(cover) || types_.at(cover) != Type::NonConsumable) return false;
+        return true;
+    }
+
     struct Waiter {
         Operation       op = 0;
         RestoreCallback cb;
@@ -495,15 +516,16 @@ private:
 
     void completeBuysFor(const std::string& id, Effects& e) {
         for (auto it = buys_.begin(); it != buys_.end();) {
-            if (it->second.id != id) { ++it; continue; }
+            if (it->second.id != id && !(it->second.checkout && owned(it->second.id))) { ++it; continue; }
             const Operation op = it->first;
-            it = finishBuy(it, {.ok = true, .id = id, .error = {}, .op = op}, e);
+            it = finishBuy(it, {.ok = true, .id = it->second.id, .error = {}, .op = op}, e);
         }
     }
 
     LedgerOptions                          opts_;
     EntitlementSet                         live_;
     std::unordered_map<std::string, Type>  types_;
+    std::unordered_map<std::string, std::vector<std::string>> covers_;
     bool                                   catalogueKnown_ = false;
     bool                                   confirmed_ = false;
     bool                                   unverified_ = false;

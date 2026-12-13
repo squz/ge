@@ -74,6 +74,10 @@ struct Product {
     // own localised metadata.
     std::string                 title;
     std::string                 price;
+    // Local IDs of non-consumables that also unlock this product. Declare
+    // all direct alternatives, including legacy restore-only bundles, in
+    // the catalogue. No transitive expansion or synthetic receipts.
+    std::vector<std::string>    coveredBy;
 };
 
 struct LocalisedProduct {
@@ -110,7 +114,7 @@ using RestoreCallback = std::function<void(Result)>;
 // (assertion failure — catch in development, not at runtime in the field).
 void setCatalogue(std::vector<Product> catalogue);
 
-// True iff the product is currently entitled. Cached query — safe
+// True iff the product is currently entitled (including coveredBy). Cached query — safe
 // to call from render loops. Returns false before setCatalogue has
 // run, or for an unregistered ID.
 bool owned(const std::string& id);

@@ -763,6 +763,46 @@ TEST_CASE("StoreKit: unverified entries cannot revoke cached access or prove abs
     CHECK(r.L.ownership("pro") == Ownership::Unowned);
 }
 
+TEST_CASE("both stores resolve legacy and current bundles before selling one pack") {
+    for (auto opts : {kApple, kAndroid}) {
+        for (const std::string bundle : {"allpacks", "allpacks2"}) {
+            Rig r(opts);
+            r.L.setProduct("pro", Type::NonConsumable, {"allpacks", "allpacks2"});
+            r.L.setProduct("allpacks", Type::NonConsumable);
+            r.L.setProduct("allpacks2", Type::NonConsumable);
+            r.catalogue();
+            r.requestBuy(1);
+            CHECK(r.checkouts == 0);
+            r.finishQuery({});
+            CHECK(r.checkouts == 0);
+            r.finishQuery({bundle});
+            CHECK(r.only(1).alreadyOwned);
+            CHECK(r.only(1).id == "pro");
+            CHECK(r.L.ownership("pro") == Ownership::Owned);
+            CHECK(r.checkouts == 0);
+            CHECK(r.disk == Set{bundle});
+            r.requestBuy(2);
+            CHECK(r.only(2).alreadyOwned);
+            r.apply(r.L.revoked(bundle));
+            CHECK_FALSE(r.L.owned("pro"));
+            REQUIRE(r.buy(3, "pro"));
+            CHECK(r.checkouts == 1);
+        }
+    }
+}
+
+TEST_CASE("missing a declared covering SKU is not evidence that a pack can be sold") {
+    Rig r(kApple);
+    r.L.setProduct("pro", Type::NonConsumable, {"legacy"});
+    r.catalogue();
+    r.finishQuery({});
+    CHECK(r.L.ownership("pro") == Ownership::Unavailable);
+    r.requestBuy(1);
+    r.finishQuery({});
+    CHECK(r.checkouts == 0);
+    CHECK(r.only(1).error == "ownershipUnconfirmed");
+}
+
 TEST_CASE("unknown products are refused at once") {
     Rig r(kAndroid);
     r.catalogue();

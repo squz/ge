@@ -40,9 +40,19 @@ struct StubStore : Store {
         }
     }
 
+    bool entitledTo(const std::string& id) const {
+        if (entitled.contains(id)) return true;
+        const auto it = catalogue.find(id);
+        if (it != catalogue.end() && it->second.type == Type::NonConsumable)
+            for (const auto& cover : it->second.coveredBy)
+                if (catalogue.contains(cover) && catalogue.at(cover).type == Type::NonConsumable &&
+                    entitled.contains(cover)) return true;
+        return false;
+    }
+
     bool owned(const std::string& id) const override {
         std::lock_guard lock(mu);
-        return entitled.contains(id);
+        return entitledTo(id);
     }
 
     std::vector<LocalisedProduct> products() const override {
@@ -72,10 +82,13 @@ struct StubStore : Store {
                 r = {.ok = false, .id = id, .error = "unknown product"};
             } else {
                 const Product& p = catalogue.at(id);
-                if (p.type != Type::Consumable) {
+                if (p.type == Type::NonConsumable && entitledTo(id)) {
+                    r.alreadyOwned = true;
+                } else if (p.type != Type::Consumable) {
                     changed = entitled.insert(id).second;
                 }
-                r = {.ok = true, .id = id, .error = {}};
+                r.ok = true;
+                r.id = id;
             }
         }
         if (cb) cb(std::move(r));
