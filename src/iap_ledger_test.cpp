@@ -12,6 +12,7 @@
 
 #include "iap_entitlement_file.h"
 #include "iap_ledger.h"
+#include "iap_play_billing.h"
 
 #include <filesystem>
 #include <map>
@@ -76,12 +77,14 @@ struct Rig {
         return launch;
     }
     void restore(Operation op) { apply(L.beginRestore(op, {})); }
-    void finishQuery(Set credits, bool ok = true, std::string err = {}) {
+    void finishQuery(Set credits, bool ok = true, std::string err = {},
+                     QueryTrust trust = QueryTrust::Full) {
         const QueryId q = query;
         query = 0;
         for (const auto& id : credits) L.queryCredit(q, id);
-        apply(L.queryFinished(q, ok, err));
+        apply(L.queryFinished(q, ok, err, trust));
     }
+    void finishAddOnly(Set credits) { finishQuery(std::move(credits), true, {}, QueryTrust::AddOnly); }
     void finishSync(bool ok = true, std::string err = {}) {
         const SyncId s = sync;
         sync = 0;
@@ -303,6 +306,89 @@ TEST_CASE("T243: an Android restore is not answered by a query that was already 
     r.finishQuery({"pro"});
     CHECK(r.only(70).ok);
     CHECK(r.L.owned("pro"));
+}
+
+// ── 🎯T243 review: answers given before Play loaded the app ────────────────
+
+TEST_CASE("T243: an answer from before Play loaded the app adds what it lists and removes nothing") {
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    r.finishAddOnly({});                         // Play: OK, no purchases (not loaded yet)
+    CHECK(r.L.owned("pro"));                     // "unknown" does not wipe a purchase
+    CHECK(r.writes == 0);
+
+    Rig fresh(kAndroid, {});
+    fresh.catalogue();
+    fresh.finishAddOnly({"pro"});                // Play lists the purchase even so
+    CHECK(fresh.L.owned("pro"));                 // a listed purchase is never ignored
+    CHECK(fresh.disk == Set{"pro"});
+
+    // A revocation that arrives while the query is out still wins.
+    Rig rv(kAndroid, {"pro", "gold"});
+    rv.catalogue();
+    rv.apply(rv.L.revoked("gold"));
+    rv.finishAddOnly({"pro", "gold"});           // the query's snapshot predates the revocation
+    CHECK(rv.L.owned("pro"));
+    CHECK_FALSE(rv.L.owned("gold"));
+}
+
+TEST_CASE("T243: a restore answered before Play loaded the app never says nothing to restore") {
+    Rig r(kAndroid, {});
+    r.catalogue();
+    r.finishQuery({});                           // launch
+    r.restore(80);
+    r.finishAddOnly({});                         // Play has not loaded the app
+    CHECK_FALSE(r.only(80).ok);                  // a failure the player can retry, not "no purchase"
+    CHECK(r.only(80).error == kStoreNotReadyError);
+
+    r.restore(81);
+    r.finishAddOnly({"pro"});                    // it lists the purchase: that is an answer
+    CHECK(r.only(81).ok);
+    CHECK(r.L.owned("pro"));
+}
+
+TEST_CASE("T243: persistent PRODUCT_NOT_FOUND bounds refunded access without claiming absence") {
+    using playbilling::kUnverifiedGraceS;
+    using playbilling::trustForAnswer;
+    constexpr long long first = 1'000'000;
+    long long since = 0;
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    for (long long t : {first, first + 3600, first + kUnverifiedGraceS - 1}) {
+        r.finishQuery({}, true, {}, trustForAnswer(false, t, since));
+        CHECK(since == first);
+        CHECK(r.L.owned("pro"));
+        r.apply(r.L.foreground());
+    }
+    r.finishQuery({}, false, "disconnected"); // failed queries cannot expire access
+    CHECK(r.L.owned("pro"));
+    r.restore(82);
+    r.finishQuery({}, true, {}, trustForAnswer(false, first + kUnverifiedGraceS, since));
+    CHECK_FALSE(r.L.owned("pro"));
+    CHECK(r.disk.empty());
+    CHECK_FALSE(r.only(82).ok);
+    CHECK(r.only(82).error == kStoreNotReadyError);
+    r.restore(83);
+    r.finishQuery({"pro"}, true, {}, trustForAnswer(false, first + kUnverifiedGraceS + 1, since));
+    CHECK(r.only(83).ok);
+    CHECK(r.L.owned("pro"));
+    CHECK(trustForAnswer(true, first + kUnverifiedGraceS + 2, since) == QueryTrust::Full);
+    CHECK(since == 0);
+    since = first;
+    CHECK(trustForAnswer(false, first - 1, since) == QueryTrust::AddOnly);
+    CHECK(since == first - 1);
+}
+
+TEST_CASE("T243: the unconfirmed start time round-trips, and a missing or foreign file reads as none") {
+    const std::string path = tempPath("ge_iap_ledger_test_verified");
+    std::filesystem::remove(path);
+    CHECK_FALSE(loadUnverifiedSince(path).has_value());
+    REQUIRE(saveUnverifiedSince(path, 1'765'000'000).empty());
+    REQUIRE(loadUnverifiedSince(path).has_value());
+    CHECK(*loadUnverifiedSince(path) == 1'765'000'000);
+    REQUIRE(saveEntitlementFile(path, {"pro"}).empty());   // some other file at that path
+    CHECK_FALSE(loadUnverifiedSince(path).has_value());
+    std::filesystem::remove(path);
 }
 
 TEST_CASE("finding 3: a late result for a timed-out query changes nothing and completes nothing") {

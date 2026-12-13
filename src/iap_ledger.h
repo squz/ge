@@ -24,7 +24,10 @@
 //                          A successful store query replaces the set with what
 //                          the store credits, so a refund that happened while
 //                          the app was closed is pruned. A failed or timed-out
-//                          query keeps the previous set.
+//                          query keeps the previous set. A query the store
+//                          answered before it could vouch for the answer
+//                          (QueryTrust::AddOnly, 🎯T243) adds what it credits
+//                          and removes nothing.
 //   foreground / storeReady
 //                          Launch, resume and reconnect reconcile.
 //
@@ -79,6 +82,21 @@ struct PurchaseReport {
     PurchaseOutcome outcome = PurchaseOutcome::Failed;
     std::string     error;   // empty only for Purchased
 };
+
+// How far a successful query's answer may be believed (🎯T243). Play can
+// answer a purchases query before it has loaded the app (products
+// PRODUCT_NOT_FOUND, purchases OK and empty): a purchase it lists is real, but
+// one it leaves out may only be missing. Such an answer is AddOnly.
+enum class QueryTrust {
+    Full,      // replaces the set: adds and prunes
+    AddOnly,   // adds what it credits, removes nothing
+    Expired,   // stop relying on old credits, still cannot report a verified absence
+};
+
+// What a restore answered by an AddOnly query that found nothing says, instead
+// of a false "nothing to restore".
+inline constexpr const char* kStoreNotReadyError =
+    "the store has not loaded this app's products yet; try again in a minute";
 
 struct LedgerOptions {
     // Apple: restore is AppStore.sync, then a fresh query. Android: a query.
@@ -303,12 +321,16 @@ public:
     }
 
     // Query `id` ended (ok, failed, or timed out). A stale id changes nothing.
-    Effects queryFinished(QueryId id, bool ok, const std::string& error) {
+    Effects queryFinished(QueryId id, bool ok, const std::string& error,
+                          QueryTrust trust = QueryTrust::Full) {
         Effects e;
         if (id == 0 || id != outstanding_) return e;
         outstanding_ = 0;
+        const bool addOnly = ok && trust == QueryTrust::AddOnly;
+        const bool foundNothing = pending_.empty();
         if (ok) {
             EntitlementSet next = std::move(pending_);
+            if (addOnly) next.insert(live_.begin(), live_.end());
             // Live events during the query are newer than its snapshot.
             for (const auto& [pid, has] : during_) {
                 if (has) next.insert(pid); else next.erase(pid);
@@ -325,8 +347,11 @@ public:
         std::vector<Waiter> still;
         for (auto& w : restoresAwaitingQuery_) {
             if (w.minQuery > id) { still.push_back(std::move(w)); continue; }
-            e.calls.push_back({std::move(w.cb), ok ? Result{.ok = true, .id = {}, .error = {}, .op = w.op}
-                                                   : failure(w.op, {}, why)});
+            // An unconfirmed answer that found nothing cannot say "nothing to
+            // restore": the store may not have loaded the purchase yet.
+            const bool answered = ok && (trust == QueryTrust::Full || !foundNothing);
+            e.calls.push_back({std::move(w.cb), answered ? Result{.ok = true, .id = {}, .error = {}, .op = w.op}
+                                                         : failure(w.op, {}, ok ? kStoreNotReadyError : why)});
         }
         restoresAwaitingQuery_ = std::move(still);
 

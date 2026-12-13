@@ -115,4 +115,27 @@ private:
     std::unordered_map<std::string, int> attempts_;   // token -> failed attempts
 };
 
+// ── How far to believe a purchases query (🎯T243) ──────────────────────────
+//
+// IapBridge reports whether Play had loaded the app's products when the query
+// was sent. If it had, the answer is authoritative. If not, a purchase it
+// lists is real but one it leaves out may only be missing (right after an
+// install Play answers OK with an empty list), so the answer may add
+// entitlements and not remove them.
+//
+// Bound the grace period to three days of repeated connected, successful
+// but unconfirmed answers. Time offline before the first miss does not count.
+// Expiring cached access is not positive evidence of a refund: Restore still
+// says it could not check. Only a confirmed catalogue resets this window.
+inline constexpr long long kUnverifiedGraceS = 72LL * 60 * 60;
+
+inline QueryTrust trustForAnswer(bool authoritative, long long nowS, long long& unverifiedSince) {
+    if (authoritative) {
+        unverifiedSince = 0;
+        return QueryTrust::Full;
+    }
+    if (unverifiedSince <= 0 || unverifiedSince > nowS) unverifiedSince = nowS;
+    return nowS - unverifiedSince >= kUnverifiedGraceS ? QueryTrust::Expired : QueryTrust::AddOnly;
+}
+
 } // namespace ge::iap::detail::playbilling

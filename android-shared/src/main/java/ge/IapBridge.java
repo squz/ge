@@ -17,19 +17,17 @@
 // reports with no flow of ours open (a pending purchase that completed, one
 // made while the app was away) answers with op 0. queryPurchases(qid, ms)
 // answers exactly once with qid: with the result, a failure, or a timeout
-// after ms. A query asked for before the store is ready is held (one slot:
-// native never has two outstanding) and runs when it is, inside the same
-// timeout.
+// that runs from when the query was sent to Play.
 //
-// "Ready" means connected AND Play has returned product details for this
-// app's catalogue. Right after a fresh install Play can connect at once yet
-// not have loaded the app: product details come back PRODUCT_NOT_FOUND and
-// queryPurchasesAsync answers OK with an empty list, though the account owns
-// the product (lab ASUS, Play internal vc5, 2026-12-13). That empty answer is
-// not "not owned", it is "not known yet", and native would replace the
-// owned set with it. So no purchases query runs until the catalogue has been
-// fetched; product details are retried with backoff until they arrive, and
-// arriving reports nativeOnBillingReady so native reconciles at once.
+// When a query may be sent is PlayQueryGate's call (see its header). Right
+// after a fresh install Play can connect at once yet not have loaded the app:
+// product details come back PRODUCT_NOT_FOUND and queryPurchasesAsync answers
+// OK with an empty list, though the account owns the product (lab ASUS, Play
+// internal vc5, 2026-12-13). So a query waits briefly for the products and,
+// if they do not come, is sent anyway and reported as not authoritative:
+// native lets it add entitlements but not remove them (🎯T243). Product
+// details retry with backoff, and their arrival reports nativeOnBillingReady
+// so native reconciles with an authoritative query at once.
 //
 // Lifecycle: the bridge reconnects with backoff when Play disconnects, and
 // reports resume (nativeOnForeground) so native reconciles. Acknowledgements
@@ -64,10 +62,8 @@ import com.android.billingclient.api.UnfetchedProduct;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 public class IapBridge implements PurchasesUpdatedListener {
     private static final String TAG = "ge.iap";
@@ -95,10 +91,10 @@ public class IapBridge implements PurchasesUpdatedListener {
     // without naming the product, so this is how the answer finds its op.
     private long inFlightOp;
     private String inFlightSku;
-    // Queries that have not answered yet (each answers exactly once).
-    private final Set<Long> openQueries = new HashSet<>();
-    // A query asked for before the store was ready; runs when it is.
-    private long heldQuery;
+    // Purchases queries in flight or waiting to be sent (each answers native
+    // exactly once). Created by the first query, which brings the timeout.
+    private PlayQueryGate gate;
+    private final Runnable gatePoll = this::pollGate;
     private boolean connecting;
     private long reconnectDelayMs = RECONNECT_FIRST_MS;
     // Play has returned details for at least one catalogue product, so it has
@@ -159,6 +155,7 @@ public class IapBridge implements PurchasesUpdatedListener {
                 onUi(() -> {
                     connecting = false;
                     Log.w(TAG, "billing service disconnected; reconnecting");
+                    if (gate != null) applyGate(gate.setConnected(false, now()));
                     scheduleReconnect();
                 });
             }
@@ -169,37 +166,15 @@ public class IapBridge implements PurchasesUpdatedListener {
         connecting = false;
         if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
             Log.e(TAG, "billing setup failed: " + describe(br));
-            // A held query fails now rather than at its timeout, so a restore
-            // tapped while Play is unavailable answers promptly.
-            if (heldQuery != 0) {
-                long qid = heldQuery;
-                heldQuery = 0;
-                finishQuery(qid, false, "billing unavailable: " + describe(br));
-            }
+            if (gate != null) applyGate(gate.failUnsent("billing unavailable: " + describe(br)));
             scheduleReconnect();
             return;
         }
         Log.i(TAG, "billing connected: " + describe(br));
         reconnectDelayMs = RECONNECT_FIRST_MS;
         refetchMissingProducts();
-        if (storeReady()) {
-            runHeldQuery();
-            nativeOnBillingReady();   // reconciles (coalesces with the held query)
-        } else if (heldQuery != 0) {
-            Log.i(TAG, "purchases query " + heldQuery + " waits for Play to load the app's products");
-        }
-    }
-
-    // A purchases query answers for real only when this is true.
-    private boolean storeReady() {
-        return client.isReady() && catalogueLoaded;
-    }
-
-    private void runHeldQuery() {
-        if (heldQuery == 0) return;
-        long qid = heldQuery;
-        heldQuery = 0;
-        runQuery(qid);
+        if (gate != null) applyGate(gate.setConnected(true, now()));
+        nativeOnBillingReady();   // reconciles (coalesces with a query already waiting)
     }
 
     private void scheduleReconnect() {
@@ -231,7 +206,10 @@ public class IapBridge implements PurchasesUpdatedListener {
             // (GE_IAP_MODE=local), so their absence says nothing about Play.
             boolean allReserved = skus.length > 0;
             for (String s : skus) allReserved &= s.startsWith("android.test.");
-            if (allReserved) catalogueLoaded = true;
+            if (allReserved) {
+                catalogueLoaded = true;
+                if (gate != null) applyGate(gate.setCatalogueLoaded(now()));
+            }
             if (client.isReady()) fetchProducts(skus, subscriptionFlags);
             else Log.i(TAG, "product details query waits for the billing connection (" + skus.length + " products)");
         });
@@ -310,11 +288,11 @@ public class IapBridge implements PurchasesUpdatedListener {
             else productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
             if (!catalogueLoaded && !productsBySku.isEmpty()) {
                 catalogueLoaded = true;
-                Log.i(TAG, "Play has loaded this app's products; purchases queries may run");
-                if (client.isReady()) {
-                    runHeldQuery();
-                    nativeOnBillingReady();   // reconcile now (coalesces with the held query)
-                }
+                Log.i(TAG, "Play has loaded this app's products; purchases queries are authoritative");
+                if (gate != null) applyGate(gate.setCatalogueLoaded(now()));
+                // Reconcile now with an authoritative query (coalesces with one
+                // just sent; follows one sent before the products arrived).
+                if (client.isReady()) nativeOnBillingReady();
             }
         }));
     }
@@ -345,40 +323,61 @@ public class IapBridge implements PurchasesUpdatedListener {
 
     public void queryPurchases(long qid, int timeoutMs) {
         onUi(() -> {
-            openQueries.add(qid);
-            ui.postDelayed(() -> finishQuery(qid, false, client.isReady()
-                    ? (catalogueLoaded ? "timed out waiting for Play"
-                                       : "timed out waiting for Play to load this app's products")
-                    : "timed out waiting for the billing connection"), timeoutMs);
-            if (storeReady()) {
-                runQuery(qid);
-            } else {
-                if (heldQuery != 0 && heldQuery != qid) {
-                    // Native starts a query only when the previous one has
-                    // answered, so a held one here was already retired.
-                    openQueries.remove(heldQuery);
-                }
-                heldQuery = qid;
+            if (gate == null) {
+                gate = new PlayQueryGate(timeoutMs);
+                if (client.isReady()) gate.setConnected(true, now());
+                if (catalogueLoaded) gate.setCatalogueLoaded(now());
+            }
+            List<PlayQueryGate.Action> actions = gate.request(qid, now());
+            if (!gate.isSent(qid) && gate.isOpen(qid)) {
                 if (client.isReady()) {
-                    Log.i(TAG, "purchases query " + qid + " waits for Play to load the app's products");
+                    Log.i(TAG, "purchases query " + qid + " waits up to " + PlayQueryGate.HOLD_MS
+                            + " ms for Play to load the app's products");
                     refetchMissingProducts();
                 } else {
                     Log.i(TAG, "purchases query " + qid + " waits for the billing connection");
                     connect();
                 }
             }
+            applyGate(actions);
         });
     }
 
-    private void runQuery(long qid) {
+    private static long now() { return android.os.SystemClock.uptimeMillis(); }
+
+    // Carry out what the gate decided, then wake when it next may decide.
+    private void applyGate(List<PlayQueryGate.Action> actions) {
+        for (PlayQueryGate.Action a : actions) {
+            if (a.send) {
+                if (!a.authoritative) {
+                    Log.w(TAG, "purchases query " + a.qid + " sent before Play loaded the app's "
+                            + "products: checking purchases without catalogue confirmation");
+                }
+                runQuery(a.qid, a.authoritative);
+            } else {
+                Log.w(TAG, "purchases query " + a.qid + " failed: " + a.error);
+                nativeOnQueryFinished(a.qid, false, a.error, false);
+            }
+        }
+        ui.removeCallbacks(gatePoll);
+        if (gate == null || shutDown) return;
+        long wake = gate.nextWake();
+        if (wake >= 0) ui.postDelayed(gatePoll, Math.max(0, wake - now()));
+    }
+
+    private void pollGate() {
+        if (gate != null) applyGate(gate.poll(now()));
+    }
+
+    private void runQuery(long qid, boolean authoritative) {
         QueryPurchasesParams params = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.INAPP)
                 .build();
         client.queryPurchasesAsync(params, (br, reported) -> onUi(() -> {
             List<Purchase> purchases = reported;
-            if (!openQueries.contains(qid)) return;   // timed out: the answer is stale
+            if (gate == null || !gate.accepts(qid, authoritative)) return;
             if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                finishQuery(qid, false, "queryPurchases failed: " + describe(br));
+                finishQuery(qid, false, "queryPurchases failed: " + describe(br), authoritative);
                 return;
             }
             if (simulatingUnloadedPlay()) {
@@ -387,7 +386,8 @@ public class IapBridge implements PurchasesUpdatedListener {
                 purchases = Collections.emptyList();
             }
             Log.i(TAG, "purchases query " + qid + ": " + describe(br) + ", "
-                    + purchases.size() + " purchase(s)");
+                    + purchases.size() + " purchase(s)"
+                    + (authoritative ? "" : " (not authoritative: products not loaded)"));
             for (Purchase p : purchases) {
                 Log.i(TAG, "purchases query " + qid + " found " + p.getProducts()
                         + " " + purchaseStateName(p.getPurchaseState())
@@ -398,15 +398,15 @@ public class IapBridge implements PurchasesUpdatedListener {
                 for (String sku : p.getProducts()) nativeOnQueryEntitlement(qid, sku);
                 offerAck(p);
             }
-            finishQuery(qid, true, "");
+            finishQuery(qid, true, "", authoritative);
         }));
     }
 
     // Each query answers native exactly once, whichever comes first.
-    private void finishQuery(long qid, boolean ok, String error) {
-        if (!openQueries.remove(qid)) return;
-        if (heldQuery == qid) heldQuery = 0;
-        nativeOnQueryFinished(qid, ok, error);
+    private void finishQuery(long qid, boolean ok, String error, boolean authoritative) {
+        if (gate == null || !gate.finished(qid)) return;
+        nativeOnQueryFinished(qid, ok, error, authoritative);
+        applyGate(java.util.Collections.emptyList());   // re-arm for any other open query
     }
 
     // ── Purchase ───────────────────────────────────────────────────────
@@ -435,6 +435,7 @@ public class IapBridge implements PurchasesUpdatedListener {
             inFlightOp = op;
             inFlightSku = sku;
             BillingResult br = client.launchBillingFlow(activity, flow);
+            Log.i(TAG, "launch purchase for " + sku + ": " + describe(br));
             if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                 inFlightOp = 0;
                 inFlightSku = null;
@@ -447,6 +448,7 @@ public class IapBridge implements PurchasesUpdatedListener {
     @Override
     public void onPurchasesUpdated(BillingResult br, List<Purchase> purchases) {
         onUi(() -> {
+            Log.i(TAG, "purchase update: " + describe(br));
             int code = br.getResponseCode();
             if (code != BillingClient.BillingResponseCode.OK
                     || purchases == null || purchases.isEmpty()) {
@@ -610,7 +612,8 @@ public class IapBridge implements PurchasesUpdatedListener {
             long op, String sku, int responseCode, int purchaseState, String debugMessage);
     private static native void nativeOnPurchaseFailed(long op, String sku, String error);
     private static native void nativeOnQueryEntitlement(long qid, String sku);
-    private static native void nativeOnQueryFinished(long qid, boolean ok, String error);
+    private static native void nativeOnQueryFinished(long qid, boolean ok, String error,
+                                                     boolean authoritative);
     private static native boolean nativeAckBegin(String token);
     private static native long nativeAckResult(String token, int responseCode);
 }

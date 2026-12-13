@@ -37,6 +37,9 @@
 
 #include <jni.h>
 
+#include <cerrno>
+#include <cstdio>
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -51,6 +54,7 @@ JavaVM* g_jvm = nullptr;
 jobject g_activity = nullptr;   // global ref, set by app at startup
 
 constexpr const char* kEntitlementFileName = "ge_iap_entitlements";
+constexpr const char* kUnverifiedFileName    = "ge_iap_unverified";
 
 // JNIEnv attach helper — callers may be on a thread the JVM does not know.
 struct ScopedEnv {
@@ -88,6 +92,29 @@ std::string packageName(JNIEnv* env) {
     return base;
 }
 
+// Context.getNoBackupFilesDir(): the entitlement cache must not come back from
+// a device backup or a transfer to another phone, where it would grant until
+// the first trusted store answer (🎯T243). Empty if it cannot be read.
+std::string noBackupDir(JNIEnv* env) {
+    if (!g_activity) return {};
+    jclass cls = env->GetObjectClass(g_activity);
+    jmethodID m = env->GetMethodID(cls, "getNoBackupFilesDir", "()Ljava/io/File;");
+    jobject file = m ? env->CallObjectMethod(g_activity, m) : nullptr;
+    std::string out;
+    if (file && !env->ExceptionCheck()) {
+        jclass fcls = env->GetObjectClass(file);
+        jmethodID abs = env->GetMethodID(fcls, "getAbsolutePath", "()Ljava/lang/String;");
+        jstring path = static_cast<jstring>(env->CallObjectMethod(file, abs));
+        if (path && !env->ExceptionCheck()) out = jstr(env, path);
+        env->DeleteLocalRef(path);
+        env->DeleteLocalRef(fcls);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (file) env->DeleteLocalRef(file);
+    env->DeleteLocalRef(cls);
+    return out;
+}
+
 // Run fn on the game thread (SDL's main thread on Android is the SDL thread).
 void postToGameThread(std::function<void()> fn) {
     auto* heap = new std::function<void()>(std::move(fn));
@@ -118,6 +145,8 @@ struct AndroidStore : Store {
     std::unordered_map<std::string, std::string>        localBySkuPlatform; // platform -> local
     jobject                                             bridge = nullptr;   // global ref
     std::string                                         cachePath;
+    std::string                                         unverifiedPath;
+    long long                                           unverifiedSince = 0;   // 🎯T243 trust bound
 
     AndroidStore();
     ~AndroidStore() override;
@@ -179,15 +208,28 @@ AndroidStore::AndroidStore() {
 
     // 🎯T241: prime before anything can ask owned(), and before Play is even
     // reachable — an existing purchaser offline stays unlocked.
-    if (const char* dir = SDL_GetAndroidInternalStoragePath()) {
-        cachePath = std::string(dir) + "/" + kEntitlementFileName;
+    std::string dir;
+    {
+        ScopedEnv tmp;
+        if (tmp.env) dir = noBackupDir(tmp.env);
+    }
+    if (dir.empty()) {
+        SPDLOG_ERROR("ge::iap: no no-backup files dir; entitlements will not persist");
+    } else {
+        cachePath    = dir + "/" + kEntitlementFileName;
+        unverifiedPath = dir + "/" + kUnverifiedFileName;
+        // Pre-release builds used files/, so even a fresh install could
+        // receive a legacy backup. It cannot prove ownership on this device.
+        if (const char* old = SDL_GetAndroidInternalStoragePath()) {
+            const std::string oldPath = std::string(old) + "/" + kEntitlementFileName;
+            if (oldPath != cachePath && std::remove(oldPath.c_str()) != 0 && errno != ENOENT)
+                SPDLOG_WARN("ge::iap: could not discard legacy cache {}", oldPath);
+        }
         auto read = loadEntitlementFile(cachePath);
         if (!read.error.empty()) SPDLOG_ERROR("ge::iap: entitlement cache unreadable: {}", read.error);
         SPDLOG_INFO("ge::iap: primed {} entitlement(s) from {}", read.ids.size(), cachePath);
         ledger.prime(std::move(read.ids));
-    } else {
-        SPDLOG_ERROR("ge::iap: no internal storage path ({}); entitlements will not persist",
-                     SDL_GetError());
+        unverifiedSince = loadUnverifiedSince(unverifiedPath).value_or(0);
     }
 
     ScopedEnv env;
@@ -539,18 +581,39 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryEntitlement(JNIEnv* env, j
 
 // Query `qid` ended: ok, failed, or timed out.
 JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryFinished(JNIEnv* env, jclass, jlong qid,
-                                                               jboolean ok, jstring error) {
+                                                               jboolean ok, jstring error,
+                                                               jboolean authoritative) {
+    using namespace ge::iap::detail;
     if (!g_instance) return;
     const std::string err = jstr(env, error);
-    ge::iap::detail::Effects e;
+    const long long now = static_cast<long long>(std::time(nullptr));
+    Effects e;
     std::size_t owned = 0;
+    auto trust = QueryTrust::Full;
+    long long since;
+    bool saveWindow;
     {
         std::lock_guard lock(g_instance->mu);
-        e = g_instance->ledger.queryFinished(static_cast<ge::iap::detail::QueryId>(qid),
-                                             ok == JNI_TRUE, err);
+        if (!qid || static_cast<QueryId>(qid) != g_instance->ledger.outstandingQuery()) return;
+        since = g_instance->unverifiedSince;
+        if (ok == JNI_TRUE)
+            trust = playbilling::trustForAnswer(authoritative == JNI_TRUE, now, since);
+        saveWindow = since != g_instance->unverifiedSince;
+        g_instance->unverifiedSince = since;
+        e = g_instance->ledger.queryFinished(static_cast<QueryId>(qid), ok == JNI_TRUE, err, trust);
         owned = g_instance->ledger.set().size();
     }
-    if (ok == JNI_TRUE) {
+    if (saveWindow && !g_instance->unverifiedPath.empty()) {
+        if (auto werr = saveUnverifiedSince(g_instance->unverifiedPath, since); !werr.empty())
+            SPDLOG_ERROR("ge::iap: could not save verification window ({})", werr);
+    }
+    if (trust == QueryTrust::Expired) {
+        SPDLOG_WARN("ge::iap: query {} still unconfirmed after {} h; cached access expired ({} owned)",
+                    (long long)qid, playbilling::kUnverifiedGraceS / 3600, owned);
+    } else if (trust == QueryTrust::AddOnly) {
+        SPDLOG_WARN("ge::iap: entitlement query {} done before Play loaded the app's products: "
+                    "added what it found, removed nothing ({} owned)", (long long)qid, owned);
+    } else if (ok == JNI_TRUE) {
         SPDLOG_INFO("ge::iap: entitlement query {} done ({} owned)", (long long)qid, owned);
     } else {
         SPDLOG_WARN("ge::iap: entitlement query {} failed ({}); keeping {} owned",
