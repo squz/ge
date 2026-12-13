@@ -32,7 +32,7 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     @objc public weak var listener: GEStoreKit2Listener?
 
     private var products: [String: Product] = [:]
-    private var catalogueSkus: [String] = []
+    private var fetching = Set<String>()
     private var updatesTask: Task<Void, Never>?
     private let log = OSLog(subsystem: "ge.iap", category: "storekit2")
 
@@ -58,12 +58,17 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     // MARK: - Product catalogue
 
     @objc public func fetchProducts(_ skus: [String]) {
-        catalogueSkus = skus
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
-            do {
-                let fetched = try await Product.products(for: skus)
-                await MainActor.run {
+            let missing = skus.filter { self.products[$0] == nil && self.fetching.insert($0).inserted }
+            guard !missing.isEmpty else { return }
+            defer { self.fetching.subtract(missing) }
+            // Retry transient errors briefly. A legacy restore-only product
+            // may have no listing, so do not keep polling a successful reply.
+            let retryDelays: [UInt64] = [1, 2, 4]
+            for attempt in 0...retryDelays.count {
+                do {
+                    let fetched = try await Product.products(for: missing)
                     for p in fetched {
                         self.products[p.id] = p
                         let currency = p.priceFormatStyle.currencyCode
@@ -74,14 +79,18 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
                                                         currency: currency)
                     }
                     let returned = Set(fetched.map(\.id))
-                    for sku in skus where !returned.contains(sku) {
+                    for sku in missing where !returned.contains(sku) {
                         os_log("StoreKit 2 product not found: %{public}@",
                                log: self.log, type: .info, sku)
                     }
+                    return
+                } catch {
+                    os_log("Product.products failed: %{public}@",
+                           log: self.log, type: .error, error.localizedDescription)
+                    guard attempt < retryDelays.count else { return }
+                    do { try await Task.sleep(nanoseconds: retryDelays[attempt] * NSEC_PER_SEC) }
+                    catch { return }  // cancelled during backoff
                 }
-            } catch {
-                os_log("Product.products failed: %{public}@",
-                       log: self.log, type: .error, error.localizedDescription)
             }
         }
     }
@@ -100,8 +109,9 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
             }
             #endif
             guard let product = self.products[sku] else {
-                self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed, error: "ownershipUnconfirmed")
-                if !self.catalogueSkus.isEmpty { self.fetchProducts(self.catalogueSkus) }
+                self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
+                                               error: "product not yet fetched from store")
+                self.fetchProducts([sku])  // prices only, never reopen the player's tap
                 return
             }
             do {

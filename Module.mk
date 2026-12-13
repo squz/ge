@@ -790,6 +790,15 @@ ge/TEST_BIN = bin/ge-test
 unit-test: $(ge/TEST_BIN) ge/astc-pitch-test ge/iap-java-test
 	$(ge/TEST_BIN)
 
+ifeq ($(shell uname -s),Darwin)
+unit-test: ge/iap-apple-test
+.PHONY: ge/iap-apple-test
+ge/iap-apple-test:
+	@mkdir -p $(BUILD_DIR)
+	xcrun swiftc -Xcc -DGE_IAP_BRIDGE_TEST -import-objc-header $(ge)/src/iap_apple_bridge.h $(ge)/src/iap_apple.swift $(ge)/tools/IapMetadataTest.swift -o $(BUILD_DIR)/ge-iap-apple-test
+	$(BUILD_DIR)/ge-iap-apple-test
+endif
+
 # PlayQueryGate (🎯T243) is plain Java: when a Play purchases query may be sent
 # and when it times out. Its test needs only a JDK, no Android.
 .PHONY: ge/iap-java-test

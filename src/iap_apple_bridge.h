@@ -22,7 +22,7 @@
 #include <TargetConditionals.h>
 #endif
 
-#if defined(__APPLE__) && (TARGET_OS_IPHONE || TARGET_OS_TV || TARGET_OS_WATCH)
+#if defined(__APPLE__) && (TARGET_OS_IPHONE || TARGET_OS_TV || TARGET_OS_WATCH || defined(GE_IAP_BRIDGE_TEST))
 
 #import <Foundation/Foundation.h>
 

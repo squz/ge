@@ -532,10 +532,14 @@ void AppleStore::onSyncFinished(SyncId id, bool ok, const std::string& error) {
 
 void AppleStore::onForeground() {
     Effects e;
+    NSMutableArray<NSString*>* missing = [NSMutableArray array];
     {
         std::lock_guard lock(mu);
         e = ledger.foreground();
+        for (const auto& [id, sku] : platformSkuByLocal)
+            if (!localised.contains(id)) [missing addObject:[NSString stringWithUTF8String:sku.c_str()]];
     }
+    if (missing.count) [bridge fetchProducts:missing];
     run(std::move(e));
 }
 
