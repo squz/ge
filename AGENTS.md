@@ -1371,14 +1371,27 @@ Game-side code keeps using the local id everywhere — `owned("allpacks")`, `buy
 
 **Server-side receipt validation is intentionally not provided.** Modern frameworks return signature-verified transactions (StoreKit 2 JWS, Play Billing signed receipts); ge writes only verified entitlements to the cache. The JWS floor covers replay, bundle-ID-binding, and account-binding for the threat model that paid non-consumable unlocks against casual game audiences actually face. Add server-side validation when shipping subscriptions or high-value-currency consumables.
 
-**Revoked entitlements are pruned (🎯T126).** The entitlement cache reconciles *clear-then-populate*: the post-launch StoreKit `currentEntitlements` walk — and Restore Purchases, which re-walks after `AppStore.sync()` — rebuilds the cached set from only what the store currently credits. So a non-consumable that was refunded, revoked, or Family-Sharing-removed makes `owned()` return false once the walk completes, and the reconciled set is what gets persisted, so the revocation doesn't survive into the next launch (the Apple Keychain item outlives app reinstall, which is exactly why a stale insert-only cache was a bug). The platform-agnostic reconciliation lives in `src/iap_entitlement_cache.h` (`EntitlementCache`, unit-tested on desktop since the platform stores don't compile off-device); the Android in-memory cache mirrors the same reconcile on Restore.
+**Purchases are state, not callbacks (🎯T242).** Both platform stores drive one state machine, `EntitlementLedger` in `src/iap_ledger.h`, and hold no purchase state of their own. Its rules:
+
+- The owned set is persisted (Apple: Keychain; Android: `ge_iap_entitlements` in internal storage, `src/iap_entitlement_file.h`) and primed before gameplay, so `owned()` is right on frame 0 and offline.
+- A verified purchase credits and persists at once, including one nobody is waiting for: an approved Ask to Buy or pending payment on `Transaction.updates` / `onPurchasesUpdated`, or a buy whose callback died with the process. A revocation removes and persists at once.
+- Launch, resume and reconnect reconcile with one store query. A successful query replaces the set with what the store credits, which prunes refunds and Family-Sharing removals (🎯T126). A failed or timed-out query (`kQueryTimeoutMs`) keeps the set. No query runs before `setCatalogue` maps ids (🎯T206).
+- Every `buy` / `restore` and every query and sync carries an id through the platform bridge and back. At most one query is outstanding, with any number of waiters. An answer whose id is not the outstanding one changes nothing, so a late callback cannot complete a newer request.
+- On Android, Play can connect before it has loaded a newly installed app (🎯T243). `PlayQueryGate` waits up to 10 seconds for product details while connected, then permits a provisional query. The timeout starts at dispatch. Product details trigger an authoritative query immediately and supersede any provisional request. A provisional result can grant purchases. An empty provisional result makes Restore report that the store is unavailable. A successful but still unconfirmed answer after the 72-hour grace period can expire missing cached credits. The cache lives outside Android backups.
+- On Play and StoreKit, check `ownership(id)` to distinguish Checking, Owned, Unowned and Unavailable (🎯T244). Before selling a non-consumable, ge checks ownership including the direct bundle IDs the game lists in `Product::coveredBy`. An inconclusive check returns `ownershipUnconfirmed` without opening checkout. Use `Result::alreadyOwned` to distinguish recovery from payment and `owned(id)` to decide access.
+- Android: a buy still open when the activity resumes settles by ownership after the resume reconcile (`"interrupted"` if not owned). `ITEM_ALREADY_OWNED` reconciles and answers by ownership. Acknowledgements retry with backoff until Play confirms (`playbilling::AckTracker`). Every Play call and the product map run on the UI thread, and consumer callbacks run on the game thread (`SDL_RunOnMainThread`).
+- `ge::iap::onEntitlementsChanged` fires on the game thread whenever `owned()` answers change.
+
+`src/iap_ledger_test.cpp` pins the review findings as sequences, plus a randomized walk over event orderings checked against a model of the store.
+
+**Store builds carry no test-store switch.** A mobile Release build (NDEBUG, iOS or Android, not a stream server) defines `GE_IAP_STORE_BUILD` (`src/iap_internal.h`). It always uses the platform store, and `GE_IAP_MODE`, the bundled-.storekit stub rule and the local stores are compiled out. `make release-surface-test` checks this per TU.
 
 **Apple backend uses StoreKit 2 (🎯T68).** `iap_apple.mm` (C++) drives a Swift worker (`iap_apple.swift`, class `GEStoreKit2BridgeImpl`) via the Obj-C protocols declared in `iap_apple_bridge.h`. The Swift side handles:
 
 | StoreKit 2 surface | What ge gets |
 |---|---|
-| `Transaction.updates` listener | Silent auto-restore on launch — no user gesture needed |
-| `Transaction.currentEntitlements` | Entitlement cache populated within ~1 s of process start |
+| `Transaction.updates` listener | Live purchases (Ask to Buy approvals, cleared pending payments, other devices) and revocations, credited and persisted before they are finished |
+| `Transaction.currentEntitlements` | The reconcile query: launch, foreground, and restore |
 | `Product.purchase()` + `VerificationResult` | On-device JWS signature verification; `.unverified` transactions are logged and dropped |
 | `AppStore.sync()` | The Restore Purchases path (App Store Review §3.1.1 still requires the button) |
 

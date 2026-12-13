@@ -9,6 +9,21 @@
 
 #include <ge/iap.h>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+// A store build: a mobile (iOS / Android) Release build, i.e. NDEBUG, that is
+// not a stream server. It always talks to the real store, and the test-store
+// switch (GE_IAP_MODE, the bundled-.storekit stub rule, the local stores) is
+// compiled out — not just unused: store review tools flag the switch's name
+// in the binary, and a store binary must not carry a control that swaps the
+// real store for a test one.
+#if defined(NDEBUG) && !defined(GE_SERVER_BUILD) && \
+    (defined(__ANDROID__) || (defined(__APPLE__) && (TARGET_OS_IPHONE || TARGET_OS_TV || TARGET_OS_WATCH)))
+#define GE_IAP_STORE_BUILD 1
+#endif
+
 #include <memory>
 #include <mutex>
 #include <string>
@@ -25,12 +40,20 @@ struct Store {
     virtual ~Store() = default;
     virtual void setCatalogue(std::vector<Product>)              = 0;
     virtual bool owned(const std::string& id) const              = 0;
+    virtual Ownership ownership(const std::string& id) const {
+        return owned(id) ? Ownership::Owned : Ownership::Unowned;
+    }
     virtual std::vector<LocalisedProduct> products() const       = 0;
-    virtual void buy(const std::string& id, BuyCallback)         = 0;
-    virtual void restore(RestoreCallback)                        = 0;
+    // `op` is the id the dispatcher allocated; results must carry it.
+    virtual void buy(Operation op, const std::string& id, BuyCallback) = 0;
+    virtual void restore(Operation op, RestoreCallback)          = 0;
     virtual void testingSetOwned(const std::string& id, bool)    = 0;
     virtual void testingClearAll()                               = 0;
 };
+
+// Tell the consumer's onEntitlementsChanged listener (iap.cpp). Call on the
+// game thread, with no store lock held.
+void notifyEntitlementsChanged();
 
 // Per-platform factory. Defined in iap_apple.mm on Apple,
 // iap_android.cpp on Android, and src/iap.cpp (weak default) on

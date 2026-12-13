@@ -1,25 +1,49 @@
 // Copyright 2026 Marcelo Cantos
 // SPDX-License-Identifier: Apache-2.0
 //
-// Java side of ge::iap's Play Billing 7+ backend (🎯T65.3).
+// Java side of ge::iap's Play Billing 8 backend (🎯T65.3, 🎯T241).
 //
-// The native C++ side (src/iap_android.cpp) creates an IapBridge
-// instance during AppleStore-equivalent construction; the bridge
-// wires up BillingClient and forwards every state change back to
-// native via the static nativeOn* JNI methods at the bottom.
+// The native side (src/iap_android.cpp) owns purchase state: an entitlement
+// ledger that is persisted, reconciled and keyed by request ids. This class
+// is the hands: it talks to BillingClient and reports what Play says.
+//
+// Threading: every BillingClient call and every touch of this class's state
+// happens on the UI thread. Public methods may be called from any thread
+// (the game thread calls them through JNI) and post themselves to the UI
+// thread; Play's callbacks are re-posted there too. Nothing here blocks the
+// caller, and every failure goes back to native with the request's id.
+//
+// Requests carry ids. launchPurchase(op, sku) answers with op; a purchase Play
+// reports with no flow of ours open (a pending purchase that completed, one
+// made while the app was away) answers with op 0. queryPurchases(qid, ms)
+// answers exactly once with qid: with the result, a failure, or a timeout
+// that runs from when the query was sent to Play.
+//
+// When a query may be sent is PlayQueryGate's call (see its header). Right
+// after a fresh install Play can connect at once yet not have loaded the app:
+// product details come back PRODUCT_NOT_FOUND and queryPurchasesAsync answers
+// OK with an empty list, though the account owns the product (lab ASUS, Play
+// internal vc5, 2026-12-13). So a query waits briefly for the products and,
+// if they do not come, is sent anyway and reported as not authoritative:
+// native lets it add entitlements but not remove them (🎯T243). Product
+// details retry with backoff, and their arrival reports nativeOnBillingReady
+// so native reconciles with an authoritative query at once.
+//
+// Lifecycle: the bridge reconnects with backoff when Play disconnects, and
+// reports resume (nativeOnForeground) so native reconciles. Acknowledgements
+// retry with backoff until Play confirms (native AckTracker decides).
 //
 // Gradle dependency required in the consuming app:
 //   implementation 'com.android.billingclient:billing:8.x.x'
-//
-// Verification status: this file has NOT been verified end-to-end on
-// a real Android device yet — that's part of 🎯T65.7's demonstration.
-// The flow follows Google's Play Billing 7 documentation; subtle bugs
-// may surface at first device run.
 
 package ge;
 
 import android.app.Activity;
-import android.content.Context;
+import android.app.Application;
+import android.content.pm.ApplicationInfo;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import com.android.billingclient.api.AcknowledgePurchaseParams;
@@ -36,36 +60,61 @@ import com.android.billingclient.api.QueryPurchasesParams;
 import com.android.billingclient.api.UnfetchedProduct;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 public class IapBridge implements PurchasesUpdatedListener {
     private static final String TAG = "ge.iap";
+    private static final long RECONNECT_FIRST_MS = 1_000;
+    private static final long RECONNECT_MAX_MS   = 60_000;
+    // Product details retry: quickly at first, since a buyer is looking at
+    // padlocks until Play loads the app, then slowly in case a product is
+    // missing for good (not configured in Play Console).
+    private static final long PRODUCTS_RETRY_FIRST_MS = 1_000;
+    private static final long PRODUCTS_RETRY_FAST_MAX_MS = 4_000;
+    private static final long PRODUCTS_RETRY_FAST_WINDOW_MS = 120_000;
+    private static final long PRODUCTS_RETRY_SLOW_MS = 60_000;
 
     private final Activity activity;
     private final BillingClient client;
-    // Cached ProductDetails for each SKU — needed to launch a billing
-    // flow. Populated by querySkus().
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    // ── UI-thread state ────────────────────────────────────────────────
+    // ProductDetails per SKU, needed to launch a billing flow.
     private final Map<String, ProductDetails> productsBySku = new HashMap<>();
-    // The SKU of the billing flow now on screen. Play reports a cancelled or
-    // failed flow (onPurchasesUpdated with a non-OK code) without naming the
-    // product, so this is how the failure finds its buy callback (🎯T65.8).
-    private volatile String inFlightSku;
-    // A product query made before Play Billing connected. setCatalogue runs
-    // at launch, usually before onBillingSetupFinished; a query then fails
-    // with "Service connection is disconnected" and was never retried, so
-    // prices never loaded and every buy failed "product not yet fetched".
-    // Kept here and re-run when the connection is up.
-    private String[] pendingSkus;
-    private boolean[] pendingSubs;
-    // A purchases query (the launch walk, or Restore) asked for before the
-    // connection was up; run when it is, instead of failing.
-    private boolean pendingPurchases;
-    private final BillingClientStateListener connectionListener;
+    // The catalogue's SKUs, re-queried on connect/resume until all are fetched.
+    private String[] catalogueSkus;
+    private boolean[] catalogueSubs;
+    // The billing flow now on screen. Play reports a cancelled or failed flow
+    // without naming the product, so this is how the answer finds its op.
+    private long inFlightOp;
+    private String inFlightSku;
+    // Purchases queries in flight or waiting to be sent (each answers native
+    // exactly once). Created by the first query, which brings the timeout.
+    private PlayQueryGate gate;
+    private final Runnable gatePoll = this::pollGate;
+    private boolean connecting;
+    private long reconnectDelayMs = RECONNECT_FIRST_MS;
+    // Play has returned details for at least one catalogue product, so it has
+    // this app's data loaded and a purchases query answers for real.
+    private boolean catalogueLoaded;
+    private boolean productFetchInFlight;
+    private boolean productRetryScheduled;
+    private long productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
+    private long productRetriesSinceMs;   // uptime of the first retry in this run of misses
+    private boolean resumed = true;
+    private boolean shutDown;
+    // Debuggable builds only: until this uptime, act as if Play has not loaded
+    // the app (see simulateUnloadedPlay).
+    private final long simulateUnloadedUntilMs;
+
+    private final Application.ActivityLifecycleCallbacks lifecycle;
 
     public IapBridge(Activity activity) {
         this.activity = activity;
+        this.simulateUnloadedUntilMs = simulateUnloadedPlay(activity);
         this.client = BillingClient.newBuilder(activity)
                 .setListener(this)
                 .enablePendingPurchases(
@@ -73,54 +122,116 @@ public class IapBridge implements PurchasesUpdatedListener {
                                 .enableOneTimeProducts()
                                 .build())
                 .build();
-        connectionListener = new BillingClientStateListener() {
-            @Override public void onBillingSetupFinished(BillingResult br) {
-                if (br.getResponseCode() == BillingClient.BillingResponseCode.OK) {
-                    Log.i(TAG, "billing connected");
-                    nativeOnBillingReady();
-                    String[] skus;
-                    boolean[] subs;
-                    synchronized (IapBridge.this) {
-                        skus = pendingSkus;
-                        subs = pendingSubs;
-                        pendingSkus = null;
-                        pendingSubs = null;
-                    }
-                    if (skus != null) querySkus(skus, subs);
-                    boolean purchases;
-                    synchronized (IapBridge.this) {
-                        purchases = pendingPurchases;
-                        pendingPurchases = false;
-                    }
-                    if (purchases) queryPurchases();
-                } else {
-                    Log.e(TAG, "billing setup failed: " + br.getDebugMessage());
-                }
+        lifecycle = new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityResumed(Activity a) {
+                if (a != IapBridge.this.activity || shutDown) return;
+                onResumed();
             }
-            @Override public void onBillingServiceDisconnected() {
-                Log.w(TAG, "billing service disconnected; reconnecting");
-                client.startConnection(connectionListener);
+            @Override public void onActivityCreated(Activity a, Bundle b) {}
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {
+                if (a == IapBridge.this.activity) resumed = false;
             }
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
+            @Override public void onActivityDestroyed(Activity a) {}
         };
-        client.startConnection(connectionListener);
+        onUi(() -> {
+            activity.getApplication().registerActivityLifecycleCallbacks(lifecycle);
+            connect();
+        });
     }
 
-    public void querySkus(String[] skus, boolean[] subscriptionFlags) {
-        if (!client.isReady()) {
-            synchronized (this) {
-                pendingSkus = skus;
-                pendingSubs = subscriptionFlags;
+    // ── Connection ─────────────────────────────────────────────────────
+
+    private void connect() {
+        if (shutDown || connecting || client.isReady()) return;
+        connecting = true;
+        client.startConnection(new BillingClientStateListener() {
+            @Override public void onBillingSetupFinished(BillingResult br) {
+                onUi(() -> onSetupFinished(br));
             }
-            Log.i(TAG, "product query waits for the billing connection (" + skus.length + " products)");
-            // The connection may have come up between the check and the
-            // store above; if so, nothing else will pick the query up.
-            if (!client.isReady()) return;
-            synchronized (this) {
-                if (pendingSkus != skus) return;  // onBillingSetupFinished took it
-                pendingSkus = null;
-                pendingSubs = null;
+            @Override public void onBillingServiceDisconnected() {
+                onUi(() -> {
+                    connecting = false;
+                    Log.w(TAG, "billing service disconnected; reconnecting");
+                    if (gate != null) applyGate(gate.setConnected(false, now()));
+                    scheduleReconnect();
+                });
+            }
+        });
+    }
+
+    private void onSetupFinished(BillingResult br) {
+        connecting = false;
+        if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
+            Log.e(TAG, "billing setup failed: " + describe(br));
+            if (gate != null) applyGate(gate.failUnsent("billing unavailable: " + describe(br)));
+            scheduleReconnect();
+            return;
+        }
+        Log.i(TAG, "billing connected: " + describe(br));
+        reconnectDelayMs = RECONNECT_FIRST_MS;
+        refetchMissingProducts();
+        if (gate != null) applyGate(gate.setConnected(true, now()));
+        nativeOnBillingReady();   // reconciles (coalesces with a query already waiting)
+    }
+
+    private void scheduleReconnect() {
+        if (shutDown) return;
+        long delay = reconnectDelayMs;
+        reconnectDelayMs = Math.min(reconnectDelayMs * 2, RECONNECT_MAX_MS);
+        ui.postDelayed(this::connect, delay);
+    }
+
+    private void onResumed() {
+        resumed = true;
+        productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
+        if (!client.isReady()) {
+            reconnectDelayMs = RECONNECT_FIRST_MS;
+            connect();
+        } else {
+            refetchMissingProducts();
+        }
+        nativeOnForeground();
+    }
+
+    // ── Products ───────────────────────────────────────────────────────
+
+    public void querySkus(String[] skus, boolean[] subscriptionFlags) {
+        onUi(() -> {
+            catalogueSkus = skus;
+            catalogueSubs = subscriptionFlags;
+            // Play returns no details for the reserved android.test.* SKUs
+            // (GE_IAP_MODE=local), so their absence says nothing about Play.
+            boolean allReserved = skus.length > 0;
+            for (String s : skus) allReserved &= s.startsWith("android.test.");
+            if (allReserved) {
+                catalogueLoaded = true;
+                if (gate != null) applyGate(gate.setCatalogueLoaded(now()));
+            }
+            if (client.isReady()) fetchProducts(skus, subscriptionFlags);
+            else Log.i(TAG, "product details query waits for the billing connection (" + skus.length + " products)");
+        });
+    }
+
+    private void refetchMissingProducts() {
+        if (catalogueSkus == null || productFetchInFlight) return;
+        List<String> missing = new ArrayList<>();
+        List<Boolean> subs = new ArrayList<>();
+        for (int i = 0; i < catalogueSkus.length; i++) {
+            if (!productsBySku.containsKey(catalogueSkus[i])) {
+                missing.add(catalogueSkus[i]);
+                subs.add(catalogueSubs[i]);
             }
         }
+        if (missing.isEmpty()) return;
+        boolean[] flags = new boolean[subs.size()];
+        for (int i = 0; i < flags.length; i++) flags[i] = subs.get(i);
+        fetchProducts(missing.toArray(new String[0]), flags);
+    }
+
+    private void fetchProducts(String[] skus, boolean[] subscriptionFlags) {
         List<QueryProductDetailsParams.Product> products = new ArrayList<>();
         for (int i = 0; i < skus.length; i++) {
             String productType = subscriptionFlags[i]
@@ -134,18 +245,35 @@ public class IapBridge implements PurchasesUpdatedListener {
         QueryProductDetailsParams params = QueryProductDetailsParams.newBuilder()
                 .setProductList(products)
                 .build();
-        client.queryProductDetailsAsync(params, (br, result) -> {
+        productFetchInFlight = true;
+        client.queryProductDetailsAsync(params, (br, result) -> onUi(() -> {
+            productFetchInFlight = false;
             if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                Log.w(TAG, "queryProductDetailsAsync failed: " + br.getDebugMessage());
+                Log.w(TAG, "product details query failed: " + describe(br) + "; retrying");
+                scheduleProductRetry();
                 return;
             }
             // Billing 8: products Play could not fetch (unknown SKU, no
-            // offer for this user) come back in getUnfetchedProductList().
-            for (UnfetchedProduct up : result.getUnfetchedProductList()) {
-                Log.w(TAG, "product not fetched: " + up.getProductId()
-                        + " status " + up.getStatusCode());
+            // offer for this user, or Play has not loaded a just-installed
+            // app yet) come back in getUnfetchedProductList().
+            List<UnfetchedProduct> unfetched = result.getUnfetchedProductList();
+            List<ProductDetails> fetched = result.getProductDetailsList();
+            if (simulatingUnloadedPlay()) {
+                Log.w(TAG, "SIMULATED: Play has not loaded this app; " + fetched.size()
+                        + " product(s) reported PRODUCT_NOT_FOUND");
+                for (ProductDetails pd : fetched) {
+                    Log.w(TAG, "product not fetched: " + pd.getProductId() + " PRODUCT_NOT_FOUND (simulated)");
+                }
+                fetched = Collections.emptyList();
             }
-            for (ProductDetails pd : result.getProductDetailsList()) {
+            Log.i(TAG, "product details query: " + describe(br) + ", "
+                    + fetched.size() + " fetched, "
+                    + (skus.length - fetched.size()) + " not fetched");
+            for (UnfetchedProduct up : unfetched) {
+                Log.w(TAG, "product not fetched: " + up.getProductId() + " "
+                        + unfetchedStatusName(up.getStatusCode()));
+            }
+            for (ProductDetails pd : fetched) {
                 productsBySku.put(pd.getProductId(), pd);
                 String price = "";
                 String currency = "";
@@ -153,138 +281,342 @@ public class IapBridge implements PurchasesUpdatedListener {
                     price    = pd.getOneTimePurchaseOfferDetails().getFormattedPrice();
                     currency = pd.getOneTimePurchaseOfferDetails().getPriceCurrencyCode();
                 }
-                nativeOnProductFetched(
-                        pd.getProductId(),
-                        pd.getTitle(),
-                        pd.getDescription(),
-                        price,
-                        currency);
+                nativeOnProductFetched(pd.getProductId(), pd.getTitle(), pd.getDescription(),
+                        price, currency);
             }
+            if (fetched.size() < skus.length) scheduleProductRetry();
+            else productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
+            if (!catalogueLoaded && !productsBySku.isEmpty()) {
+                catalogueLoaded = true;
+                Log.i(TAG, "Play has loaded this app's products; purchases queries are authoritative");
+                if (gate != null) applyGate(gate.setCatalogueLoaded(now()));
+                // Reconcile now with an authoritative query (coalesces with one
+                // just sent; follows one sent before the products arrived).
+                if (client.isReady()) nativeOnBillingReady();
+            }
+        }));
+    }
+
+    // Product details missing: ask again with backoff while the app is in the
+    // foreground (resume and reconnect also ask again).
+    private void scheduleProductRetry() {
+        if (shutDown || productRetryScheduled) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (productRetryDelayMs == PRODUCTS_RETRY_FIRST_MS) productRetriesSinceMs = now;
+        long delay = productRetryDelayMs;
+        productRetryDelayMs = now - productRetriesSinceMs < PRODUCTS_RETRY_FAST_WINDOW_MS
+                ? Math.min(productRetryDelayMs * 3 / 2, PRODUCTS_RETRY_FAST_MAX_MS)
+                : PRODUCTS_RETRY_SLOW_MS;
+        productRetryScheduled = true;
+        ui.postDelayed(() -> {
+            productRetryScheduled = false;
+            if (shutDown) return;
+            if (!resumed) {
+                Log.i(TAG, "product details retry deferred until resume");
+                return;
+            }
+            if (client.isReady()) refetchMissingProducts(); else connect();
+        }, delay);
+    }
+
+    // ── Entitlement query ──────────────────────────────────────────────
+
+    public void queryPurchases(long qid, int timeoutMs) {
+        onUi(() -> {
+            if (gate == null) {
+                gate = new PlayQueryGate(timeoutMs);
+                if (client.isReady()) gate.setConnected(true, now());
+                if (catalogueLoaded) gate.setCatalogueLoaded(now());
+            }
+            List<PlayQueryGate.Action> actions = gate.request(qid, now());
+            if (!gate.isSent(qid) && gate.isOpen(qid)) {
+                if (client.isReady()) {
+                    Log.i(TAG, "purchases query " + qid + " waits up to " + PlayQueryGate.HOLD_MS
+                            + " ms for Play to load the app's products");
+                    refetchMissingProducts();
+                } else {
+                    Log.i(TAG, "purchases query " + qid + " waits for the billing connection");
+                    connect();
+                }
+            }
+            applyGate(actions);
         });
     }
 
-    public void queryPurchases() {
-        if (!client.isReady()) {
-            synchronized (this) { pendingPurchases = true; }
-            Log.i(TAG, "purchases query waits for the billing connection");
-            if (!client.isReady()) return;
-            synchronized (this) {
-                if (!pendingPurchases) return;  // onBillingSetupFinished took it
-                pendingPurchases = false;
+    private static long now() { return android.os.SystemClock.uptimeMillis(); }
+
+    // Carry out what the gate decided, then wake when it next may decide.
+    private void applyGate(List<PlayQueryGate.Action> actions) {
+        for (PlayQueryGate.Action a : actions) {
+            if (a.send) {
+                if (!a.authoritative) {
+                    Log.w(TAG, "purchases query " + a.qid + " sent before Play loaded the app's "
+                            + "products: checking purchases without catalogue confirmation");
+                }
+                runQuery(a.qid, a.authoritative);
+            } else {
+                Log.w(TAG, "purchases query " + a.qid + " failed: " + a.error);
+                nativeOnQueryFinished(a.qid, false, a.error, false);
             }
         }
+        ui.removeCallbacks(gatePoll);
+        if (gate == null || shutDown) return;
+        long wake = gate.nextWake();
+        if (wake >= 0) ui.postDelayed(gatePoll, Math.max(0, wake - now()));
+    }
+
+    private void pollGate() {
+        if (gate != null) applyGate(gate.poll(now()));
+    }
+
+    private void runQuery(long qid, boolean authoritative) {
         QueryPurchasesParams params = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.INAPP)
                 .build();
-        client.queryPurchasesAsync(params, (br, purchases) -> {
+        client.queryPurchasesAsync(params, (br, reported) -> onUi(() -> {
+            List<Purchase> purchases = reported;
+            if (gate == null || !gate.accepts(qid, authoritative)) return;
             if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                Log.w(TAG, "queryPurchasesAsync failed: " + br.getDebugMessage());
-                nativeOnRestoreFinished(false, br.getDebugMessage());
+                finishQuery(qid, false, "queryPurchases failed: " + describe(br), authoritative);
                 return;
             }
-            for (Purchase p : purchases) {
-                // A PENDING purchase is not an entitlement yet; it is reported
-                // through onPurchasesUpdated when it completes (🎯T211).
-                if (p.getPurchaseState() != Purchase.PurchaseState.PURCHASED) continue;
-                for (String sku : p.getProducts()) nativeOnEntitlement(sku);
-                acknowledgeIfNeeded(p);
+            if (simulatingUnloadedPlay()) {
+                Log.w(TAG, "SIMULATED: Play has not loaded this app; purchases query " + qid
+                        + " answers OK with no purchases (Play said " + purchases.size() + ")");
+                purchases = Collections.emptyList();
             }
-            nativeOnRestoreFinished(true, "");
-        });
+            Log.i(TAG, "purchases query " + qid + ": " + describe(br) + ", "
+                    + purchases.size() + " purchase(s)"
+                    + (authoritative ? "" : " (not authoritative: products not loaded)"));
+            for (Purchase p : purchases) {
+                Log.i(TAG, "purchases query " + qid + " found " + p.getProducts()
+                        + " " + purchaseStateName(p.getPurchaseState())
+                        + (p.isAcknowledged() ? " acknowledged" : " unacknowledged"));
+                // A PENDING purchase is not an entitlement yet; it arrives
+                // through onPurchasesUpdated or a later query when it clears.
+                for (String sku : p.getProducts()) nativeOnQueryPurchase(qid, sku, p.getPurchaseState());
+                offerAck(p);
+            }
+            finishQuery(qid, true, "", authoritative);
+        }));
     }
 
-    public boolean launchPurchase(String sku) {
-        ProductDetails pd = productsBySku.get(sku);
-        if (pd == null) {
-            nativeOnPurchaseUpdate(sku, false, "product not yet fetched from store");
-            return false;
-        }
-        BillingFlowParams.ProductDetailsParams pdp =
-                BillingFlowParams.ProductDetailsParams.newBuilder()
-                        .setProductDetails(pd)
-                        .build();
-        BillingFlowParams flow = BillingFlowParams.newBuilder()
-                .setProductDetailsParamsList(java.util.Collections.singletonList(pdp))
-                .build();
-        inFlightSku = sku;
-        BillingResult br = client.launchBillingFlow(activity, flow);
-        if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-            inFlightSku = null;
-            nativeOnPurchaseResult(sku, br.getResponseCode(),
-                    Purchase.PurchaseState.UNSPECIFIED_STATE, br.getDebugMessage());
-            return false;
-        }
-        return true;
+    // Each query answers native exactly once, whichever comes first.
+    private void finishQuery(long qid, boolean ok, String error, boolean authoritative) {
+        if (gate == null || !gate.finished(qid)) return;
+        nativeOnQueryFinished(qid, ok, error, authoritative);
+        applyGate(java.util.Collections.emptyList());   // re-arm for any other open query
+    }
+
+    // ── Purchase ───────────────────────────────────────────────────────
+
+    public void launchPurchase(long op, String sku) {
+        onUi(() -> {
+            if (!resumed || shutDown) {
+                nativeOnPurchaseFailed(op, sku, "ownershipUnconfirmed");
+                return;
+            }
+            ProductDetails pd = productsBySku.get(sku);
+            if (pd == null) {
+                nativeOnPurchaseFailed(op, sku, client.isReady()
+                        ? "product not yet fetched from store"
+                        : "store not connected");
+                if (client.isReady()) refetchMissingProducts(); else connect();
+                return;
+            }
+            if (inFlightSku != null) {
+                nativeOnPurchaseFailed(op, sku, "purchaseInProgress");
+                return;
+            }
+            BillingFlowParams.ProductDetailsParams pdp =
+                    BillingFlowParams.ProductDetailsParams.newBuilder()
+                            .setProductDetails(pd)
+                            .build();
+            BillingFlowParams flow = BillingFlowParams.newBuilder()
+                    .setProductDetailsParamsList(Collections.singletonList(pdp))
+                    .build();
+            inFlightOp = op;
+            inFlightSku = sku;
+            BillingResult br = client.launchBillingFlow(activity, flow);
+            Log.i(TAG, "launch purchase for " + sku + ": " + describe(br));
+            if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
+                inFlightOp = 0;
+                inFlightSku = null;
+                nativeOnPurchaseResult(op, sku, br.getResponseCode(),
+                        Purchase.PurchaseState.UNSPECIFIED_STATE, br.getDebugMessage());
+            }
+        });
     }
 
     @Override
     public void onPurchasesUpdated(BillingResult br, List<Purchase> purchases) {
-        int code = br.getResponseCode();
-        if (code != BillingClient.BillingResponseCode.OK
-                || purchases == null || purchases.isEmpty()) {
-            // USER_CANCELED and every other terminal non-success code end the
-            // flow: report it so the buy callback runs with ok=false and the
-            // consumer can clear its in-flight UI (🎯T65.8). Nothing is granted.
-            String sku = inFlightSku;
-            inFlightSku = null;
-            if (sku == null) {
-                Log.w(TAG, "purchase update " + code + " with no flow in flight: "
-                        + br.getDebugMessage());
+        onUi(() -> {
+            Log.i(TAG, "purchase update: " + describe(br));
+            int code = br.getResponseCode();
+            if (code != BillingClient.BillingResponseCode.OK
+                    || purchases == null || purchases.isEmpty()) {
+                // USER_CANCELED, ITEM_ALREADY_OWNED and every other non-success
+                // end the open flow; native decides what the buy hears.
+                if (inFlightSku == null) {
+                    Log.w(TAG, "purchase update with no flow open: " + describe(br));
+                    return;
+                }
+                long op = inFlightOp;
+                String sku = inFlightSku;
+                inFlightOp = 0;
+                inFlightSku = null;
+                Log.i(TAG, "purchase flow for " + sku + " ended: " + describe(br));
+                nativeOnPurchaseResult(op, sku, code,
+                        Purchase.PurchaseState.UNSPECIFIED_STATE, br.getDebugMessage());
                 return;
             }
-            nativeOnPurchaseResult(sku, code,
-                    Purchase.PurchaseState.UNSPECIFIED_STATE, br.getDebugMessage());
-            return;
-        }
-        for (Purchase p : purchases) handlePurchase(p);
-    }
-
-    private void handlePurchase(Purchase p) {
-        // The purchase state goes to native as-is: PURCHASED grants, PENDING
-        // (slow payment methods) completes the buy as not-owned (🎯T211) and
-        // the grant arrives in a later onPurchasesUpdated.
-        //
-        // Signature verification is enforced by the Play Billing
-        // library before delivering a Purchase here — additional
-        // signature checks against the app's public key are
-        // recommended but not added in this v1 path. Server-side
-        // verification is the upgrade target when subscriptions ship.
-        for (String sku : p.getProducts()) {
-            if (sku.equals(inFlightSku)) inFlightSku = null;
-            nativeOnPurchaseResult(sku, BillingClient.BillingResponseCode.OK,
-                    p.getPurchaseState(), "");
-        }
-        if (p.getPurchaseState() == Purchase.PurchaseState.PURCHASED) acknowledgeIfNeeded(p);
-    }
-
-    // Acknowledge to prevent auto-refund after 3 days. Skip for
-    // already-acknowledged purchases.
-    private void acknowledgeIfNeeded(Purchase p) {
-        if (p.isAcknowledged()) return;
-        AcknowledgePurchaseParams ack = AcknowledgePurchaseParams.newBuilder()
-                .setPurchaseToken(p.getPurchaseToken())
-                .build();
-        client.acknowledgePurchase(ack, br -> {
-            if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                Log.w(TAG, "acknowledge failed for " + p.getProducts() + ": " + br.getDebugMessage());
+            for (Purchase p : purchases) {
+                // Play enforces the signature before delivering a Purchase.
+                for (String sku : p.getProducts()) {
+                    long op = 0;
+                    if (sku.equals(inFlightSku)) {
+                        op = inFlightOp;
+                        inFlightOp = 0;
+                        inFlightSku = null;
+                    }
+                    nativeOnPurchaseResult(op, sku, BillingClient.BillingResponseCode.OK,
+                            p.getPurchaseState(), "");
+                }
+                offerAck(p);
             }
         });
     }
 
-    public void shutdown() {
-        if (client.isReady()) client.endConnection();
+    // ── Acknowledgement ────────────────────────────────────────────────
+    // Play refunds a purchase not acknowledged within three days. Native's
+    // AckTracker dedups and decides the retry delay; a reconcile offers any
+    // still-unacknowledged purchase again.
+
+    private void offerAck(Purchase p) {
+        if (p.getPurchaseState() != Purchase.PurchaseState.PURCHASED || p.isAcknowledged()) return;
+        String token = p.getPurchaseToken();
+        if (nativeAckBegin(token)) acknowledge(token, p.getProducts().toString());
     }
 
-    // ── JNI hooks — defined in src/iap_android.cpp ─────────────────
+    private void acknowledge(String token, String what) {
+        if (shutDown) return;
+        if (!client.isReady()) {
+            onAckResult(token, what, BillingClient.BillingResponseCode.SERVICE_DISCONNECTED);
+            connect();
+            return;
+        }
+        AcknowledgePurchaseParams ack = AcknowledgePurchaseParams.newBuilder()
+                .setPurchaseToken(token)
+                .build();
+        client.acknowledgePurchase(ack, br -> onUi(() -> onAckResult(token, what, br.getResponseCode())));
+    }
+
+    private void onAckResult(String token, String what, int code) {
+        long delay = nativeAckResult(token, code);
+        if (delay >= 0) {
+            ui.postDelayed(() -> acknowledge(token, what), delay);
+        } else if (code == BillingClient.BillingResponseCode.OK) {
+            Log.i(TAG, "acknowledged " + what);
+        }
+    }
+
+    // ── Teardown ───────────────────────────────────────────────────────
+
+    public void shutdown() {
+        onUi(() -> {
+            shutDown = true;
+            ui.removeCallbacksAndMessages(null);
+            activity.getApplication().unregisterActivityLifecycleCallbacks(lifecycle);
+            if (client.isReady()) client.endConnection();
+        });
+    }
+
+    // ── Fault injection (debuggable builds only) ───────────────────────
+    // `adb shell setprop debug.ge.iap.unloaded_ms 20000` makes the next launch
+    // see what Play returned on the lab ASUS on 2026-12-13 for the first 20 s:
+    // every product PRODUCT_NOT_FOUND and purchases queries OK with no
+    // purchases. It is how the fresh-install fix is checked on a device, since
+    // that Play state cannot be produced on demand. Release builds ignore it.
+
+    private static long simulateUnloadedPlay(Activity activity) {
+        if ((activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return 0;
+        long ms = 0;
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            ms = (Long) sp.getMethod("getLong", String.class, long.class)
+                    .invoke(null, "debug.ge.iap.unloaded_ms", 0L);
+        } catch (Exception e) {
+            return 0;
+        }
+        if (ms <= 0) return 0;
+        Log.w(TAG, "SIMULATED: acting as if Play has not loaded this app for " + ms + " ms");
+        return android.os.SystemClock.uptimeMillis() + ms;
+    }
+
+    private boolean simulatingUnloadedPlay() {
+        return simulateUnloadedUntilMs != 0 && android.os.SystemClock.uptimeMillis() < simulateUnloadedUntilMs;
+    }
+
+    // ── Names for logs ─────────────────────────────────────────────────
+
+    static String describe(BillingResult br) {
+        String msg = br.getDebugMessage();
+        return responseCodeName(br.getResponseCode())
+                + (msg == null || msg.isEmpty() ? "" : " (" + msg + ")");
+    }
+
+    static String responseCodeName(int code) {
+        switch (code) {
+            case BillingClient.BillingResponseCode.OK:                  return "OK";
+            case BillingClient.BillingResponseCode.USER_CANCELED:       return "USER_CANCELED";
+            case BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE: return "SERVICE_UNAVAILABLE";
+            case BillingClient.BillingResponseCode.BILLING_UNAVAILABLE: return "BILLING_UNAVAILABLE";
+            case BillingClient.BillingResponseCode.ITEM_UNAVAILABLE:    return "ITEM_UNAVAILABLE";
+            case BillingClient.BillingResponseCode.DEVELOPER_ERROR:     return "DEVELOPER_ERROR";
+            case BillingClient.BillingResponseCode.ERROR:               return "ERROR";
+            case BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED:  return "ITEM_ALREADY_OWNED";
+            case BillingClient.BillingResponseCode.ITEM_NOT_OWNED:      return "ITEM_NOT_OWNED";
+            case BillingClient.BillingResponseCode.NETWORK_ERROR:       return "NETWORK_ERROR";
+            case BillingClient.BillingResponseCode.SERVICE_DISCONNECTED: return "SERVICE_DISCONNECTED";
+            case BillingClient.BillingResponseCode.FEATURE_NOT_SUPPORTED: return "FEATURE_NOT_SUPPORTED";
+            default: return "code " + code;
+        }
+    }
+
+    static String unfetchedStatusName(int status) {
+        switch (status) {
+            case UnfetchedProduct.StatusCode.UNKNOWN:                   return "UNKNOWN";
+            case UnfetchedProduct.StatusCode.INVALID_PRODUCT_ID_FORMAT: return "INVALID_PRODUCT_ID_FORMAT";
+            case UnfetchedProduct.StatusCode.PRODUCT_NOT_FOUND:         return "PRODUCT_NOT_FOUND";
+            case UnfetchedProduct.StatusCode.NO_ELIGIBLE_OFFER:         return "NO_ELIGIBLE_OFFER";
+            default: return "status " + status;
+        }
+    }
+
+    static String purchaseStateName(int state) {
+        switch (state) {
+            case Purchase.PurchaseState.PURCHASED: return "PURCHASED";
+            case Purchase.PurchaseState.PENDING:   return "PENDING";
+            default: return "UNSPECIFIED_STATE";
+        }
+    }
+
+    private void onUi(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run();
+        else ui.post(r);
+    }
+
+    // ── JNI hooks — defined in src/iap_android.cpp ─────────────────────
     private static native void nativeOnBillingReady();
+    private static native void nativeOnForeground();
     private static native void nativeOnProductFetched(
             String sku, String title, String description, String price, String currency);
-    // An outcome Java decided itself (e.g. the product was never fetched).
-    private static native void nativeOnPurchaseUpdate(String sku, boolean ok, String error);
-    // The raw Play Billing result; native classifies it (src/iap_play_billing.h).
     private static native void nativeOnPurchaseResult(
-            String sku, int responseCode, int purchaseState, String debugMessage);
-    // A product the queryPurchases walk found purchased (an entitlement).
-    private static native void nativeOnEntitlement(String sku);
-    private static native void nativeOnRestoreFinished(boolean ok, String error);
+            long op, String sku, int responseCode, int purchaseState, String debugMessage);
+    private static native void nativeOnPurchaseFailed(long op, String sku, String error);
+    private static native void nativeOnQueryPurchase(long qid, String sku, int state);
+    private static native void nativeOnQueryFinished(long qid, boolean ok, String error,
+                                                     boolean authoritative);
+    private static native boolean nativeAckBegin(String token);
+    private static native long nativeAckResult(String token, int responseCode);
 }

@@ -20,6 +20,8 @@ namespace detail = ge::iap::detail;
 
 namespace {
 
+constexpr iap::Operation kOp = 1;
+
 struct FakeGlass {
     bool capable  = true;
     bool attached = true;
@@ -121,7 +123,7 @@ TEST_CASE("iap glass: codec rejects truncated payloads and tolerates a larger he
 TEST_CASE("iap glass: buy sends the listing to the glass and Buy grants") {
     Fixture f;
     std::optional<iap::Result> got;
-    f.store->buy("pro", [&](iap::Result r) { got = r; });
+    f.store->buy(kOp, "pro", [&](iap::Result r) { got = r; });
 
     REQUIRE(f.glass.sent.size() == 1);
     CHECK(f.glass.sent[0].kind == wire::kIapKindBuy);
@@ -143,7 +145,7 @@ TEST_CASE("iap glass: buy sends the listing to the glass and Buy grants") {
 TEST_CASE("iap glass: Cancel on the glass does not grant") {
     Fixture f;
     std::optional<iap::Result> got;
-    f.store->buy("pro", [&](iap::Result r) { got = r; });
+    f.store->buy(kOp, "pro", [&](iap::Result r) { got = r; });
     f.answer(wire::kIapStatusCancelled);
     f.glass.runGameThread();
     REQUIRE(got);
@@ -156,7 +158,7 @@ TEST_CASE("iap glass: a glass without the feature bit fails buy and grants nothi
     Fixture f;
     f.glass.capable = false;
     std::optional<iap::Result> got;
-    f.store->buy("pro", [&](iap::Result r) { got = r; });
+    f.store->buy(kOp, "pro", [&](iap::Result r) { got = r; });
     REQUIRE(got);  // synchronous failure
     CHECK_FALSE(got->ok);
     CHECK(got->error.find("kStreamFeatIap") != std::string::npos);
@@ -175,7 +177,7 @@ TEST_CASE("iap glass: no session or no attached glass fails cleanly") {
     auto store = detail::makeGlassStore();
     store->setCatalogue({{.id = "pro"}});
     std::optional<iap::Result> got;
-    store->buy("pro", [&](iap::Result r) { got = r; });
+    store->buy(kOp, "pro", [&](iap::Result r) { got = r; });
     REQUIRE(got);
     CHECK_FALSE(got->ok);
     CHECK_FALSE(store->owned("pro"));
@@ -184,7 +186,7 @@ TEST_CASE("iap glass: no session or no attached glass fails cleanly") {
     g.attached = false;
     detail::glassBindSession(1, g.link());
     got.reset();
-    store->buy("pro", [&](iap::Result r) { got = r; });
+    store->buy(kOp, "pro", [&](iap::Result r) { got = r; });
     REQUIRE(got);
     CHECK_FALSE(got->ok);
     CHECK(got->error.find("attached") != std::string::npos);
@@ -194,7 +196,7 @@ TEST_CASE("iap glass: no session or no attached glass fails cleanly") {
 TEST_CASE("iap glass: consumables complete but are never owned") {
     Fixture f;
     std::optional<iap::Result> got;
-    f.store->buy("boost", [&](iap::Result r) { got = r; });
+    f.store->buy(kOp, "boost", [&](iap::Result r) { got = r; });
     CHECK(f.glass.sent.back().productType == wire::kIapProductConsumable);
     f.answer(wire::kIapStatusPurchased);
     f.glass.runGameThread();
@@ -205,9 +207,9 @@ TEST_CASE("iap glass: consumables complete but are never owned") {
 
 TEST_CASE("iap glass: a second buy while one awaits the glass fails") {
     Fixture f;
-    f.store->buy("pro", {});
+    f.store->buy(kOp, "pro", {});
     std::optional<iap::Result> got;
-    f.store->buy("pro", [&](iap::Result r) { got = r; });
+    f.store->buy(kOp, "pro", [&](iap::Result r) { got = r; });
     REQUIRE(got);
     CHECK_FALSE(got->ok);
     CHECK(f.glass.sent.size() == 1);
@@ -217,7 +219,7 @@ TEST_CASE("iap glass: restore reconciles to the glass's ledger") {
     Fixture f;
     f.store->testingSetOwned("stale", true);
     std::optional<iap::Result> got;
-    f.store->restore([&](iap::Result r) { got = r; });
+    f.store->restore(kOp, [&](iap::Result r) { got = r; });
     REQUIRE(f.glass.sent.size() == 1);
     CHECK(f.glass.sent[0].kind == wire::kIapKindRestore);
     // The ledger lists pro, a consumable (never restorable) and a stranger.
@@ -234,7 +236,7 @@ TEST_CASE("iap glass: restore reconciles to the glass's ledger") {
 TEST_CASE("iap glass: the glass detaching fails the open request") {
     Fixture f;
     std::optional<iap::Result> got;
-    f.store->buy("pro", [&](iap::Result r) { got = r; });
+    f.store->buy(kOp, "pro", [&](iap::Result r) { got = r; });
     detail::glassOnGlassLost(Fixture::kSid);
     f.glass.runGameThread();
     REQUIRE(got);
@@ -247,7 +249,7 @@ TEST_CASE("iap glass: the glass detaching fails the open request") {
 
 TEST_CASE("iap glass: unbinding cancels the sheet on the glass") {
     Fixture f;
-    f.store->buy("pro", {});
+    f.store->buy(kOp, "pro", {});
     detail::glassUnbindSession(Fixture::kSid);
     REQUIRE(f.glass.sent.size() == 2);
     CHECK(f.glass.sent[1].kind == wire::kIapKindCancel);
@@ -263,7 +265,7 @@ TEST_CASE("iap glass: entitlements are per session") {
     detail::glassBindSession(2, b.link());
     // Context-less calls are ambiguous with two sessions: fail, never grant.
     std::optional<iap::Result> got;
-    store->buy("pro", [&](iap::Result r) { got = r; });
+    store->buy(kOp, "pro", [&](iap::Result r) { got = r; });
     REQUIRE(got);
     CHECK_FALSE(got->ok);
     CHECK(a.sent.empty());
@@ -271,7 +273,7 @@ TEST_CASE("iap glass: entitlements are per session") {
 
     // Session 2 leaves; session 1 is now the sole session and buys.
     detail::glassUnbindSession(2);
-    store->buy("pro", {});
+    store->buy(kOp, "pro", {});
     REQUIRE(a.sent.size() == 1);
     const auto p = detail::encodeIapResult(wire::kIapKindBuy,
                                            wire::kIapStatusPurchased,

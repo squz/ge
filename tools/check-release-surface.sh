@@ -109,4 +109,47 @@ if ! grep -q 'GE_SERVER_BUILD' src/SessionHost.mm; then
 fi
 pass "runServer remains compile-gated on GE_SERVER_BUILD"
 
+# ── 3. mobile store builds carry no test-store switch ───────────────
+# A store review tool (YourWorld2's check-no-instrumentation.py) fails a
+# Release binary that contains the GE_IAP_MODE string: the switch that swaps
+# the real store for a test one. Under NDEBUG on iOS and Android the IAP TUs
+# must not contain it at all. Each TU is also compiled without NDEBUG, where
+# the switch must be present, so a broken scan cannot pass vacuously.
+iap_switch_count() {  # <object> → occurrences of the switch name
+  local n
+  n=$(strings -a "$1" | grep -c 'GE_IAP_MODE' || true)
+  echo "${n:-0}"
+}
+check_iap_tu() {  # <label> <compiler...> -- <source>
+  local label="$1"; shift
+  local src="${@: -1}"
+  local cc=("${@:1:$#-1}")
+  local base="$OUT/iap-$label-$(basename "$src")"
+  if ! "${cc[@]}" "${INCLUDES[@]}" -o "$base-dev.o" "$src" 2>"$base-dev.err"; then
+    cat "$base-dev.err" >&2; fail "could not compile $src for $label (dev)"
+  fi
+  if ! "${cc[@]}" "${INCLUDES[@]}" -DNDEBUG -o "$base-rel.o" "$src" 2>"$base-rel.err"; then
+    cat "$base-rel.err" >&2; fail "could not compile $src for $label (-DNDEBUG)"
+  fi
+  local dev rel
+  dev=$(iap_switch_count "$base-dev.o")
+  rel=$(iap_switch_count "$base-rel.o")
+  [[ "$dev" -gt 0 ]] || fail "$label $src: dev build has no GE_IAP_MODE — the scan is not seeing strings"
+  [[ "$rel" -eq 0 ]] || fail "$label $src: store build (NDEBUG) still contains GE_IAP_MODE ($rel)"
+  pass "$label $src: GE_IAP_MODE in dev ($dev), absent under NDEBUG"
+}
+
+IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null)" || fail "no iPhoneOS SDK (xcrun --sdk iphoneos)"
+IOS_CC=(xcrun --sdk iphoneos clang++ -target arm64-apple-ios16.3 -isysroot "$IOS_SDK")
+check_iap_tu ios "${IOS_CC[@]}" src/iap.cpp
+check_iap_tu ios "${IOS_CC[@]}" -x objective-c++ -fobjc-arc src/iap_apple.mm
+
+# shellcheck source=tools/android-ndk.sh
+source "$ROOT/tools/android-ndk.sh"
+NDK_DIR="$(ge_android_ndk_dir "${GE_ANDROID_NDK_MAJOR:-27}")" || fail "no Android NDK r${GE_ANDROID_NDK_MAJOR:-27} for the Android store-build check"
+NDK_HOST="$(ge_android_ndk_host "$NDK_DIR")" || fail "NDK at $NDK_DIR has no runnable clang"
+ANDROID_CC=("$NDK_DIR/toolchains/llvm/prebuilt/$NDK_HOST/bin/clang++" --target=aarch64-linux-android26)
+check_iap_tu android "${ANDROID_CC[@]}" src/iap.cpp
+check_iap_tu android "${ANDROID_CC[@]}" src/iap_android.cpp
+
 echo "OK: release surface checks passed (T145 acceptance #2)"
