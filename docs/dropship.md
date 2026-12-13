@@ -1,0 +1,64 @@
+# Dropship v1
+
+Compile this optional client in the app target so mobile prebuilds shared by
+multiple games never choose a tenant or enable production grants.
+
+- On macOS, set GE_DROPSHIP=1 before including Module.mk.
+- On iOS and Android, compile src/dropship/{api,client,operations,protocol}.cpp
+  and the platform file (apple.mm with ARC and Security, or android.cpp with
+  SDL and the ge.Dropship Java class from android-shared). Use C++20 and
+  include ge/include and ge/vendor/include. Keep ge.Dropship if using R8.
+- For production grants, explicitly set GE_DROPSHIP_GRANTS=1 in Make or
+  define it for those translation units on mobile. Otherwise release builds
+  omit grant handling. Define DEBUG=1 only for development. NDEBUG takes
+  precedence. Android beta flavours define GE_DROPSHIP_BETA=1. On iOS the
+  sandbox receipt indicates beta.
+- Disclose the staff-only tool in every submission's review notes per
+  Dropship protocol v1 §8.4. Describe one-time staff pairing, signed
+  installation-specific expiring Full game and Trial overrides, the
+  platform kill switch, unchanged store transactions, and how a reviewer
+  can use the sandbox or request access. Record that version and text
+  before enabling the platform in the tenant policy.
+
+## App integration
+
+Call ge::dropship::install once after ge::iap::setCatalogue. Supply a compiled
+Tenant with the app ID, model, endpoints, preview link prefix, pinned current
+and next public keys, notice callback, transport and local product IDs and
+titles from that catalogue. Use local IDs such as base, never the store SKU.
+No keys or endpoints are inferred from incoming links.
+
+Register operations with registerOperation(spec, handler). The spec follows
+the v1 capabilities schema. Return a state object or throw to reject.
+Only the built-in operation can write a grant. Pass links to handleLink.
+Call pump on the game thread after registration, regularly in the foreground
+and once with false when backgrounding. It re-reads whole records on stream
+events. A failed request raises an exception and schedules reconnect on a
+later pump. A storage failure disables grants and requires reopening.
+Treat control as untrusted preview data. It cannot authorize a purchase.
+
+Transport is an outbound adapter. The tests provide a fake. The adapter must
+supply fresh records, decoded Firestore fields, HTTP status and optional
+HTTP Date in Unix ms. A successful claim may return the issued channel,
+otherwise the pairing code is the channel as in v0. Do not log URLs.
+There is no Firebase client, project configuration or authority in ge.
+
+The pending IAP integration point is grantFor(id). Its optional bool is the
+ownership override. A missing value delegates to the store. Call it only
+from owned(), never from buy, restore, transaction handling or analytics.
+The signed state file belongs exclusively to Dropship. Apple uses a
+backup-excluded Application Support directory and random key tag. On iOS a
+fresh container loses the tag even when the Keychain survives. Android uses
+noBackupFilesDir. Do not sync these files. Until a fresh policy verifies
+again, the last confirmation expires at the earlier of maxStaleS or seven
+days. A fresh invalid policy disables grants immediately.
+
+## Verification
+
+make dropship-test (also part of make unit-test and make bullseye) exercises
+both release configurations, using temporary in-memory P-256 keys.
+test/dropship/vectors.json is the v1 fixture from Dropship commit
+0df34d18bf19fe254a4242911b5127be906388cf with only the unused keys object
+removed via `jq 'del(.keys)'`. Keep test assets out of the app. The public
+claim emitted in build/dropship/claim.json can be verified by the Dropship
+Python reference. A live journey requires the tenant, rules and authority.

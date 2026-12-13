@@ -1,0 +1,345 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+#include <doctest.h>
+#include "internal.h"
+#import <Foundation/Foundation.h>
+#import <Security/Security.h>
+#include <fstream>
+
+using namespace ge::dropship;
+using namespace ge::dropship::detail;
+
+namespace {
+const Json& vectors() {
+    static Json input = [] {
+        std::ifstream f("test/dropship/vectors.json");
+        return Json::parse(f);
+    }();
+    return input;
+}
+
+Device ephemeral() {
+    NSDictionary* attrs = @{
+        (__bridge id)kSecAttrKeyType : (__bridge id)kSecAttrKeyTypeECSECPrimeRandom,
+        (__bridge id)kSecAttrKeySizeInBits : @256
+    };
+    id owner = CFBridgingRelease(SecKeyCreateRandomKey((__bridge CFDictionaryRef)attrs, nullptr));
+    if (!owner) throw std::runtime_error("no test key");
+    SecKeyRef pub = SecKeyCopyPublicKey((__bridge SecKeyRef)owner);
+    NSData* point = CFBridgingRelease(SecKeyCopyExternalRepresentation(pub, nullptr));
+    CFRelease(pub);
+    Device d;
+    d.platform = "macos";
+    d.environment = "production";
+    d.spki = decode(vectors().at("pairingProof").at("publicKeySpki")).substr(0, 26) +
+             string((const char*)point.bytes, point.length);
+    d.signDer = [owner](const string& msg) {
+        NSData* data = [NSData dataWithBytes:msg.data() length:msg.size()];
+        NSData* sig = CFBridgingRelease(SecKeyCreateSignature(
+            (__bridge SecKeyRef)owner, kSecKeyAlgorithmECDSASignatureMessageX962SHA256,
+            (__bridge CFDataRef)data, nullptr));
+        return string((const char*)sig.bytes, sig.length);
+    };
+    auto storage = std::make_shared<string>();
+    d.read = [storage] { return *storage; };
+    d.write = [storage](const string& s) { *storage = s; };
+    return d;
+}
+
+detail::Protocol context(const Json& c) {
+    detail::Protocol p{c.at("tenant"), c.at("app"), c.at("installation"), c.at("environment"),
+                       c.at("platform")};
+    for (auto& k : c.at("trustedKids"))
+        p.keys[k] = decode(vectors().at("trustedKeys").at(k.get<string>()));
+    for (auto& name : c.at("operations")) {
+        for (auto& op : vectors().at("operations"))
+            if (op.at("name") == name) {
+                validate(op);
+                p.ops[name] = {op, {}};
+            }
+    }
+    if (c.at("policy").is_string()) REQUIRE((p.adopt(c.at("policy"), c.at("policyVerifiedAtMs")) == ""));
+    p.seen = c.at("seen").get<decltype(p.seen)>();
+    return p;
+}
+
+struct Fake : Transport {
+    std::map<string, Json> reads, writes;
+    bool failAck = false, changed = false;
+    int closes = 0, polls = 0;
+    Reply request(string method, string url, Json body) override {
+        if (method == "GET") return {200, reads[url]};
+        if (failAck && url.find("/acks/") != string::npos) return {0, {}};
+        writes[url] = body;
+        return {200, Json::object()};
+    }
+    Event poll(string) override {
+        ++polls;
+        return changed ? Event::Changed : Event::Idle;
+    }
+    void disconnect() override { ++closes; }
+};
+
+const string code(32, 'a'), a(26, 'a'), b(26, 'b'), c(26, 'c');
+struct Fixture {
+    std::shared_ptr<Fake> net = std::make_shared<Fake>();
+    Device device = ephemeral(), authority = ephemeral();
+    Ms now = 1765584000000;
+    string notice;
+    Tenant tenant{"example",
+                  "https://doc",
+                  "https://db",
+                  "demo://preview?id=",
+                  {{"current", encode(authority.spki)}},
+                  "com.example.game",
+                  "model",
+                  net,
+                  [this](string s) { notice = s; }};
+    string root = "https://db/t/example/channels/" + code;
+    Client open() {
+        return Client(tenant, device, [this] { return now; }, {{"base", "Base"}});
+    }
+    Json policy(int serial = 1) {
+        return {{"v", 1},
+                {"typ", "policy"},
+                {"tenant", "example"},
+                {"serial", serial},
+                {"iat", now},
+                {"grants", {{"macos", {{"enabled", true}, {"environments", {"production"}}}}}},
+                {"revoked", Json::object()},
+                {"maxStaleS", 604800}};
+    }
+    string token(const Json& p) {
+        return signedJws(authority, "current",
+                         p.at("typ") == "policy" ? "dropship-policy+jws" : "dropship-command+jws", p);
+    }
+    Json command(string id, string state = "full") {
+        return {{"v", 1},
+                {"typ", "command"},
+                {"id", id},
+                {"tenant", "example"},
+                {"app", tenant.app},
+                {"installation", installation(device.spki)},
+                {"environment", device.environment},
+                {"iat", now},
+                {"exp", now + 60'000},
+                {"operation", "entitlement.set"},
+                {"args", {{"product", "base"}, {"state", state}, {"until", now + 12 * day}}}};
+    }
+    void pair(Client& client) {
+        net->reads["https://doc/tenants/example/codes/" + code] = {
+            {"label", "test"}, {"createdBy", "staff"}, {"expiresAt", now + 60000}};
+        REQUIRE((client.link(tenant.previewLink + code)));
+        REQUIRE((notice == "PAIRED"));
+    }
+    Json ack(string id) {
+        string jws = net->writes.at(root + "/acks/" + id + ".json").at("jws");
+        REQUIRE((verifyAck(jws, device.spki, id)));
+        auto dot = jws.find('.');
+        return parse(decode(jws.substr(dot + 1, jws.rfind('.') - dot - 1)));
+    }
+};
+} // namespace
+
+#if GE_DS_GRANTS
+TEST_CASE("every frozen v1 command, grant, policy and ack") {
+    auto& v = vectors();
+    std::set<string> reasons;
+    for (auto& row : v.at("commands")) {
+        CAPTURE(row.at("name"));
+        auto& ctx = row.at("context");
+        auto p = context(ctx);
+        auto actual = p.check(row.at("jws"), ctx.at("nowMs"));
+        CHECK((actual.result == row.at("result").get<string>()));
+        CHECK((actual.reason == row.at("reason").get<string>()));
+        if (actual.result == "rejected") reasons.insert(actual.reason);
+    }
+    CHECK(reasons.size() == 14); // failed requires a real handler, below
+    for (auto& row : v.at("grants")) {
+        CAPTURE(row.at("name"));
+        auto& ctx = row.at("context");
+        auto p = context(ctx);
+        auto jws = row.at("grant");
+        auto grant =
+            p.grant(jws.is_string() ? jws.get<string>() : "", row.at("product"), ctx.at("nowMs"));
+        CHECK((grant.value_or(row.at("storeOwned").get<bool>()) == row.at("effective")));
+    }
+    for (auto& row : v.at("policies")) {
+        CAPTURE(row.at("name"));
+        detail::Protocol p;
+        p.tenant = v.at("pairingProof").at("tenant");
+        for (auto& [k, key] : v.at("trustedKeys").items())
+            p.keys[k] = decode(key);
+        p.serial = row.at("storedSerial");
+        CHECK((p.adopt(row.at("jws"), 100) == row.at("reason").get<string>()));
+        if (!row.at("serial").is_null())
+            CHECK(p.serial == row.at("serial"));
+        else
+            CHECK(p.serial == row.at("storedSerial"));
+    }
+    for (auto& row : v.at("acks")) {
+        CAPTURE(row.at("name"));
+        CHECK((verifyAck(row.at("jws"), decode(row.at("installationSpki")), row.at("command")) ==
+               row.at("valid")));
+    }
+}
+TEST_CASE("grants are separate, durable, checked on every read, and expire independently") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    auto first = f.command(a);
+    auto second = f.command(b, "trial");
+    first["iat"] = f.now - 100;
+    client.policy(f.token(f.policy()));
+    client.commands({{b, {{"jws", f.token(second)}}}, {a, {{"jws", f.token(first)}}}});
+    REQUIRE((f.ack(a)["result"] == "applied"));
+    REQUIRE((f.ack(b)["result"] == "applied"));
+    CHECK((client.grantFor("base") == false));
+    auto restarted = f.open();
+    CHECK((restarted.protocol.check(f.token(first), f.now).reason == "replayed"));
+    CHECK((restarted.grantFor("base") == false));
+    CHECK_FALSE(restarted.grantFor("other").has_value());
+    auto saved = restarted.data["grants"]["base"];
+    restarted.data["grants"]["base"] = saved.get<string>() + "x";
+    CHECK_FALSE(restarted.grantFor("base").has_value());
+    restarted.data["grants"]["base"] = saved;
+    f.now += 7 * day;
+    CHECK((restarted.grantFor("base") == false));
+    ++f.now;
+    CHECK_FALSE(restarted.grantFor("base").has_value());
+    restarted.policy(f.token(f.policy(2)));
+    CHECK((restarted.grantFor("base") == false));
+    restarted.commands({{c, {{"jws", f.token(f.command(c, "store"))}}}});
+    CHECK_FALSE(f.open().grantFor("base").has_value());
+}
+TEST_CASE("policy failure, rollback and cumulative revocation survive restart") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    auto on = f.token(f.policy());
+    client.policy(on);
+    client.commands({{a, {{"jws", f.token(f.command(a))}}}});
+    REQUIRE((client.grantFor("base") == true));
+    client.policy("invalid");
+    CHECK_FALSE(f.open().grantFor("base").has_value());
+    client.policy(on);
+    auto off = f.policy(2);
+    off["grants"]["macos"]["enabled"] = false;
+    client.policy(f.token(off));
+    CHECK_FALSE(client.grantFor("base").has_value());
+    auto restart = f.open();
+    restart.policy(on);
+    CHECK((f.notice == "POLICY REFUSED: rollback"));
+    CHECK_FALSE(restart.grantFor("base").has_value());
+    auto revoke = f.policy(3);
+    revoke["revoked"]["grants"] = {a};
+    restart.policy(f.token(revoke));
+    restart.policy(f.token(f.policy(4)));
+    CHECK_FALSE(f.open().grantFor("base").has_value());
+}
+TEST_CASE("durable ack retry and event reread") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+    f.net->reads[f.root + "/commands.json"] = {{a, {{"jws", f.token(f.command(a))}}}};
+    f.net->failAck = true;
+    CHECK_THROWS(client.pump(true));
+    auto count = f.net->polls;
+    client.pump(true);
+    CHECK((f.net->polls == count));
+    f.net->failAck = false;
+    auto restarted = f.open();
+    restarted.pump(true);
+    CHECK((f.ack(a)["result"] == "applied"));
+    CHECK((restarted.grantFor("base") == true));
+    CHECK(
+        (f.net->writes.at(f.root + "/capabilities.json")["operations"][0]["state"]["state"] == "full"));
+    restarted.pump(false);
+    CHECK((f.net->writes.at(f.root + "/status.json")["background"] == true));
+    auto off = f.policy(2);
+    off["grants"]["macos"]["enabled"] = false;
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(off)}};
+    restarted.pump(true);
+    CHECK_FALSE(restarted.grantFor("base").has_value());
+}
+TEST_CASE("storage failure cannot apply grants, and copied state cannot move installations") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    client.policy(f.token(f.policy()));
+    client.device.write = [](const string&) { throw std::runtime_error("disk full"); };
+    CHECK_THROWS(client.commands({{a, {{"jws", f.token(f.command(a))}}}}));
+    CHECK_FALSE(client.grantFor("base").has_value());
+    CHECK_FALSE(f.open().grantFor("base").has_value());
+    auto other = ephemeral();
+    f.device.spki = other.spki;
+    CHECK_THROWS(f.open());
+}
+#else
+TEST_CASE("production defaults to no grants, including a valid authority command") {
+    Fixture f;
+    auto client = f.open();
+    client.policy(f.token(f.policy()));
+    CHECK((client.capabilities()["operations"].empty()));
+    CHECK((client.protocol.check(f.token(f.command(a)), f.now).reason == "unsupported-operation"));
+    CHECK_FALSE(client.grantFor("base").has_value());
+}
+#endif
+
+TEST_CASE("pairing bytes, proof and actual claim") {
+    auto& v = vectors().at("pairingProof");
+    Device d;
+    d.spki = decode(v.at("publicKeySpki"));
+    d.environment = v.at("environment");
+    Tenant t;
+    t.tenant = v.at("tenant");
+    t.app = v.at("app");
+    CHECK((installation(d.spki) == v.at("installation").get<string>()));
+    CHECK((pairing(t, d, v.at("code")) == v.at("signedBytes").get<string>()));
+    CHECK((verify(d.spki, v.at("signedBytes"), decode(v.at("proof")))));
+    Fixture f;
+    auto client = f.open();
+    CHECK_FALSE(client.link("other://"));
+    CHECK((client.link(f.tenant.previewLink + "../")));
+    CHECK((f.notice == "NOT A PAIRING CODE"));
+    f.pair(client);
+    auto claim = f.net->writes.at("https://doc/tenants/example/claims?documentId=" + code);
+    CHECK((verify(f.device.spki, pairing(f.tenant, f.device, code), decode(claim.at("proof")))));
+    claim["code"] = code;
+    std::ofstream("build/dropship/claim.json") << claim.dump();
+}
+TEST_CASE("typed operations, order, failed handler, wrong record id and no release dev operations") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    auto spec = vectors().at("operations").at(1);
+    spec["dev"] = true;
+    client.add(spec, [](const Json&) { return Json::object(); });
+    CHECK_FALSE(client.protocol.ops.contains("tunable.set"));
+    spec["dev"] = false;
+    spec["params"][0]["default"] = "gain";
+    std::vector<int> values;
+    client.add(spec, [&](const Json& args) -> Json {
+        CHECK((args.at("name") == "gain"));
+        values.push_back(args.at("value"));
+        if (values.size() == 2) throw std::runtime_error("stop");
+        return Json{{"value", args.at("value")}};
+    });
+    auto cmd = f.command(a);
+    cmd["operation"] = "tunable.set";
+    cmd["args"] = {{"value", 2}};
+    auto last = f.token(cmd);
+    cmd["iat"] = f.now - 100;
+    cmd["id"] = b;
+    cmd["args"]["value"] = 1;
+    auto first = f.token(cmd);
+    client.commands({{a, {{"jws", last}}}, {b, {{"jws", first}}}, {c, {{"jws", first}}}});
+    CHECK((values == std::vector<int>{1, 2}));
+    CHECK((f.ack(b)["result"] == "applied"));
+    CHECK((f.ack(a)["reason"] == "failed"));
+    CHECK((f.ack(c)["reason"] == "malformed"));
+    CHECK((client.protocol.check(first, f.now).reason == "replayed"));
+    CHECK_THROWS(client.add(spec, {}));
+    CHECK((parse(R"({"a":1,"a":2})").is_null()));
+}

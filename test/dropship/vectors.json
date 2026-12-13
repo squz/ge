@@ -1,0 +1,1200 @@
+{
+  "warning": "TEST KEYS, published on purpose. No build or authority may trust them.",
+  "generatedBy": "protocol/v1/vectors/make_vectors.py",
+  "trustedKeys": {
+    "yourworld2/test-2026-12": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENWZxLRJ-sJDB_5AM-Zw7YlF7l-L3wkYWdMsnYHIgAs5CZ_ni3vsWVD9zu5NbTfglB8IcbEtkUwPd8RJnB96epg",
+    "yourworld2/test-other": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESPDILKrZ2wnDU65C0OqkfTsrM38JmEIxMxiRNrg4VYqNeui5szMntyQfNkgqg4c7fSRVnE2F71nkR-QY8d0hEA"
+  },
+  "operations": [
+    {
+      "name": "entitlement.set",
+      "version": 1,
+      "label": "Entitlement",
+      "group": "Store",
+      "sensitive": true,
+      "params": [
+        {
+          "name": "product",
+          "type": "enum",
+          "values": [
+            {
+              "value": "base",
+              "label": "Countries pack"
+            }
+          ]
+        },
+        {
+          "name": "state",
+          "type": "enum",
+          "values": [
+            {
+              "value": "full",
+              "label": "Full game"
+            },
+            {
+              "value": "trial",
+              "label": "Trial"
+            },
+            {
+              "value": "store",
+              "label": "Use store entitlement"
+            }
+          ]
+        },
+        {
+          "name": "until",
+          "type": "time",
+          "required": false
+        },
+        {
+          "name": "purpose",
+          "type": "enum",
+          "required": false,
+          "values": [
+            {
+              "value": "test",
+              "label": "Testing"
+            },
+            {
+              "value": "review",
+              "label": "Store review"
+            }
+          ]
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "maxLength": 200,
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "tunable.set",
+      "version": 1,
+      "label": "Tunable",
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "maxLength": 64
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "min": -1000,
+          "max": 1000
+        }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "name": "a well-formed grant for this installation",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.3xGqB6rB5zHKil5t_X_jshQTWHYuA1cYPxIgNFr1aKGPmC-K5shdJpyEy6soHII3tMEcS9feuY_c6rKnhKzzWw",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "applied",
+      "reason": ""
+    },
+    {
+      "name": "a non-grant operation with no policy at all",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7Im5hbWUiOiJzcGVlZCIsInZhbHVlIjoyLjV9LCJlbnZpcm9ubWVudCI6ImJldGEiLCJleHAiOjE3NjU1ODQ4NDAwMDAsImlhdCI6MTc2NTU4Mzk0MDAwMCwiaWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImluc3RhbGxhdGlvbiI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwib3BlcmF0aW9uIjoidHVuYWJsZS5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NRx5ypiB1JKC5XvX3-hOJm21FNJ86Cknv_A8Z8n9ZAOQ76kUbCRq6NjXU5zu-czBhnEOOPglRsN5Bg5C5Bks8A",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": null,
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "applied",
+      "reason": ""
+    },
+    {
+      "name": "not three parts",
+      "jws": "abc.def",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "malformed"
+    },
+    {
+      "name": "an algorithm other than ES256",
+      "jws": "eyJhbGciOiJIUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.RUKIe42HoSxpCo4V94yM3B9B1OGDZEp9MZaJ7R5P4upQw_XIhGwzLQpNSozxftGv02p6l4Rr1uwr_rVa52LGLQ",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "malformed"
+    },
+    {
+      "name": "the wrong token type",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiSldUIn0.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.b2XBzNu6NHj1QpIFoJ1w5OQO46DWsOXP0NG8tju8LA_ytO_oFqEVdlotKh8SMHvuJzk236jm82DG2_qRLepX2A",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "malformed"
+    },
+    {
+      "name": "a key the build doesn't trust",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InNvbWVvbmUvZWxzZSIsInR5cCI6ImRyb3BzaGlwLWNvbW1hbmQrandzIn0.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.EkOeJZHBCMoOz2JFP4sZZPCoR_oFOGeiTmqZEIRWkv81oHI0-jFX1f4ul1h6Jiadesd4VLwbC7I6gpBuUqtmwQ",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "unknown-key"
+    },
+    {
+      "name": "a key the policy has revoked",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.9J_ChJnn9tBqopxtwKqD-DbZ2GY26LTmWt3iNYF6U64v-nCqJOzFvvRtujUt8WZzAuPwEY3SWriZsnCjUwAY-A",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC1vdGhlciIsInR5cCI6ImRyb3BzaGlwLXBvbGljeStqd3MifQ.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImtleXMiOlsieW91cndvcmxkMi90ZXN0LTIwMjYtMTIiXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.C-8E9u7FU9zJYWGFGt7dKlPPrWchfmSL6vpnlHqINJSBc_qrOvDrntSPl719U0sD-acZK4YiHKtw06quzx4ozA",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "revoked-key"
+    },
+    {
+      "name": "a trusted kid signed by another key",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.h9w5ci1GSU7NFZWiiTpvUgA4vy4IukQSBnxTvSjoPc3VDilGQoP5pwAya2R_BqX7M3LpV8dv1otuIVqdE-Ww8A",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "bad-signature"
+    },
+    {
+      "name": "the payload changed after signing",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYmU2eG10Z2locXVycG14NnpzdTRqcTV4YXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.-M5ook7tagdM1mn_xUaeqYrDC9wUPz0QHozkpH9nw3W1MG-s9KfnSGOU2RkMybfOaw3a2E6cW69Txfc6OKk2Hw",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "bad-signature"
+    },
+    {
+      "name": "for another tenant",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJzdG9ja2NhcnMiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.yH_iZU1sRrN6tQWYFhYNKnK4LW3IUm1Wp42vH4kztQlEAfh-u_DCza7zmL3NImOYxG0lBFvMGVpO4CxXqNCQhg",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "wrong-tenant"
+    },
+    {
+      "name": "for another app",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei5tdWx0aW1hemUiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.Lv0Rks1zs3dXOBX5bp4xUaeubspOwqMxJKPLr1K80llQpswqwEZZdItxEBRd1m70DdKFUJALVBSBte2E-2B3dA",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "wrong-app"
+    },
+    {
+      "name": "for another installation",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYmU2eG10Z2locXVycG14NnpzdTRqcTV4YXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.3u2ghft1RmJQTHwc8zrx41iLdnEYg8iw_9j0HKa8HAzHIU8B82kNm-e4SjfZHIFwujP6WQRl-VuhL5HKZqpNyA",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "wrong-installation"
+    },
+    {
+      "name": "for another environment",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.QgMY27NEMGd7eU8WfNIzZ7xEiD8dukSK9FGwX5cLxn6uJXJeaGBZdXvUwIqCfWq2psEmOBF4BVY4SYonpH0DLw",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "wrong-environment"
+    },
+    {
+      "name": "issued in the future beyond the skew",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NTIwMDAwMCwiaWF0IjoxNzY1NTg0NjAwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.-mVtRgugrnLrNfw0d6IMLnH2J9BDmDGsQ3nDbEuqECsViGG2sClkuTlMKqZ8DheJEtyx0tffNT7_6DNimhTieA",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "not-yet-valid"
+    },
+    {
+      "name": "arriving after it expired",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4MzQwMDAwMCwiaWF0IjoxNzY1NTgyMjAwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NzsNqH0i5q5k-FiJ9vfUTgNOdJo9-7WDBFQD9ucT6xgTBRFrZbq_I1ATvtEKlMtWjFeVSWSyJbm25Qh5W5ScGg",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "expired",
+      "reason": ""
+    },
+    {
+      "name": "within the clock skew of its expiry",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4Mzc2MDAwMCwiaWF0IjoxNzY1NTgyMjAwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.UZSXElbr5VE5f6CTxozBA7Dy7RL3eFLMEc1DPFL0tee3MBr460Im_jSS9wT9ttrnYuHaA3OgGgY7xsWz1Zuvog",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "applied",
+      "reason": ""
+    },
+    {
+      "name": "already applied once",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.1tJCO7W7kX1HCj1uqPXoYZ6VgpT02beoCdTuVFiIa-o71AQJyRHjjX8psJPOvKh8IgMDNpUvvLOErVUlfMS3KQ",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaa": 1765584840000
+        }
+      },
+      "result": "rejected",
+      "reason": "replayed"
+    },
+    {
+      "name": "a command the policy revoked",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.g8lm7hbdMYFiW3-FuTdO24Ku_-vW0OalyBQbdBFEmqUTUBvUatZLm12NLgfILEqjfup1ky6rQerJS9NyBTX8lA",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIl19LCJzZXJpYWwiOjMsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJwb2xpY3kiLCJ2IjoxfQ.OIybWRA3g_X-ALAZe59w-UU5iQZf5YwXjSXBCOiXceXk7eMvT038sH3MQ1SFkFbDc4n9yqwb-hJ__e6ShWQouA",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "revoked"
+    },
+    {
+      "name": "an installation the policy revoked",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.OfFdhE2yLZvf_nWTiZFZ27L1rxNFnNKZya4O8nLLvGuTrOC1vicIOGl2JeCnolR5nJkTGnxHyLPU4r_b6vAqGg",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7Imluc3RhbGxhdGlvbnMiOlsibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.A70XjishHGDWRUoC_8dXEMnmJWUpS3QUuBUaNt7fZyn5niv7yz_N4yj92zZDWCBvqEqQbdWZ52fdRD0t3j81AQ",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "revoked"
+    },
+    {
+      "name": "an operation this build doesn't advertise",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7ImFtb3VudCI6NX0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJjdXJyZW5jeS5hZGQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.zxYp1kDLo2QM4hrlsEsTaawoDSfC-NBaY1yFxRUQqbiot80a9hLcU2cBl_d4c8Frd14UAOGKvZjXdsBtIIYqWA",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "unsupported-operation"
+    },
+    {
+      "name": "args outside the operation's types",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJmcmVlIn0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.yRsLZHyHUzt9qKgNaElOQl7jayPiuX6rwPsp7fH-L3b5qVXprLTbrg-RKP0eH0u0uHNIJJ8oPDASlNT6MMs1QQ",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "invalid-args"
+    },
+    {
+      "name": "an unknown parameter",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByaWNlIjowLCJwcm9kdWN0IjoiYmFzZSIsInN0YXRlIjoiZnVsbCJ9LCJlbnZpcm9ubWVudCI6ImJldGEiLCJleHAiOjE3NjU1ODQ4NDAwMDAsImlhdCI6MTc2NTU4Mzk0MDAwMCwiaWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImluc3RhbGxhdGlvbiI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwib3BlcmF0aW9uIjoiZW50aXRsZW1lbnQuc2V0Iiwic3RhZmYiOiIwMTIzNDU2Nzg5YWJjZGVmIiwidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6ImNvbW1hbmQiLCJ2IjoxfQ.TPH94PNiLa50tMejrHMP4ezT-XIgjL0UHw5B4cBuuzfvS1M3Hl44TMfrDXDT9SHMrEeHYLaoyxvi3I93bAR3Cg",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "invalid-args"
+    },
+    {
+      "name": "grants switched off for this platform",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.1p8xFYqYwrlJKbgx8OMTCA3S1_qHpxxGCeYik8oguMPfN76lxV4U1TPwjHiNR57iTqY_We3Fdt2dA0RV30qshw",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjpmYWxzZSwiZW52aXJvbm1lbnRzIjpbImJldGEiXX0sImlvcyI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIl19fSwiaWF0IjoxNzY1NDk3NjAwMDAwLCJtYXhTdGFsZVMiOjYwNDgwMCwicmV2b2tlZCI6eyJjb21tYW5kcyI6W10sImdyYW50cyI6W10sImluc3RhbGxhdGlvbnMiOltdLCJrZXlzIjpbXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.cw1DfE6buwY_DL8BNJRYAky_3lsK8mfeF_tvrTiwYmzs6XMEShdbUxSawpf8uEZIfJXpez8D9c59OGdH-PuI9A",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "disabled-by-policy"
+    },
+    {
+      "name": "production not among the policy's environments",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.rEu85Me5DuDAFB3sI4v7cnu3OEyO1xvceeXS_xzwcoeyYV-dEhNjJuQeBG35MBgUZQAd_5DWuUU_34QXcTLgSA",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "production",
+        "platform": "ios",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "disabled-by-policy"
+    },
+    {
+      "name": "a grant with no policy at all",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.-zAqv_Qe57fJSRSYh-bDKOW3bQYiR1_gACSJgSxPLLrPzOA3I7iKN2mo0YRsBDN6efLQ74I9QnLc1VCwcfV2oQ",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": null,
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "disabled-by-policy"
+    },
+    {
+      "name": "a grant whose policy has gone stale",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.EfoHDhzfsNb7YsFtYUCChrgRDpcydEtgI2jP-uKKMcELQo9UkFKL01ZbCe2e6Qv36oz2dlIyJpgsg5wnRQussg",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1764892800000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "disabled-by-policy"
+    },
+    {
+      "name": "a lifetime over 24 hours",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTc1NjgwMDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.wTypNHEcOu0WcAOy0ZjIkWuq7FYMkzJfjvl_riqSTha9dBpzk73uBF3tLwZxsck44Z3LwrtJ4KPV0klsCLgyrg",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "malformed"
+    },
+    {
+      "name": "a malformed command id",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6InNob3J0IiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.YCQaSi2X9Z8Fg93x0_lmI93-bGLnlmjWcEaX_Ws1hfWAVe9NyJ5CpNjfcVJug88Xcq36-qJlXEOzZXbGVEHBuQ",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "malformed"
+    }
+  ],
+  "grants": [
+    {
+      "name": "a valid full grant unlocks what the store doesn't",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "product": "base",
+      "storeOwned": false,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": true
+    },
+    {
+      "name": "a valid trial grant locks what the store owns",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJ0cmlhbCIsInVudGlsIjoxNzY4MTc2MDAwMDAwfSwiZW52aXJvbm1lbnQiOiJiZXRhIiwiZXhwIjoxNzY1NTg0ODQwMDAwLCJpYXQiOjE3NjU1ODM5NDAwMDAsImlkIjoidHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dDIiLCJpbnN0YWxsYXRpb24iOiJtd2JkMjdwc2ZhMjZscjJrd2tpN2lpeDR5cSIsIm9wZXJhdGlvbiI6ImVudGl0bGVtZW50LnNldCIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.DTYNV9YISeyaBCpEhANBIfhFgO2l_Me2I019JWIpHYVGK3xdxw1HfXgFK6J9lTu8TlDCOm-Fp56CKSOeSP6Kww",
+      "product": "base",
+      "storeOwned": true,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": false
+    },
+    {
+      "name": "no grant: the store decides",
+      "grant": null,
+      "product": "base",
+      "storeOwned": true,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": true
+    },
+    {
+      "name": "a grant past its until: the store decides",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "product": "base",
+      "storeOwned": false,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1768262400000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": false
+    },
+    {
+      "name": "a grant whose command exp has passed still holds until its until",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "product": "base",
+      "storeOwned": false,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765670400000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": true
+    },
+    {
+      "name": "grants switched off for the platform: the store decides",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "product": "base",
+      "storeOwned": false,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjpmYWxzZSwiZW52aXJvbm1lbnRzIjpbXX0sImlvcyI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIl19fSwiaWF0IjoxNzY1NDk3NjAwMDAwLCJtYXhTdGFsZVMiOjYwNDgwMCwicmV2b2tlZCI6eyJjb21tYW5kcyI6W10sImdyYW50cyI6W10sImluc3RhbGxhdGlvbnMiOltdLCJrZXlzIjpbXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.rrPtZvlim4eQLabjSyudgkc1jkHXiKQHwcP4fItZm8BG45amkqKWxLJqz6O4mC0iMW5RVtWnL_86ue36iYVz-Q",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": false
+    },
+    {
+      "name": "no policy: the store decides",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "product": "base",
+      "storeOwned": false,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": null,
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": false
+    },
+    {
+      "name": "a stale policy: the store decides",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJ0cmlhbCIsInVudGlsIjoxNzY4MTc2MDAwMDAwfSwiZW52aXJvbm1lbnQiOiJiZXRhIiwiZXhwIjoxNzY1NTg0ODQwMDAwLCJpYXQiOjE3NjU1ODM5NDAwMDAsImlkIjoidHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dDIiLCJpbnN0YWxsYXRpb24iOiJtd2JkMjdwc2ZhMjZscjJrd2tpN2lpeDR5cSIsIm9wZXJhdGlvbiI6ImVudGl0bGVtZW50LnNldCIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.DTYNV9YISeyaBCpEhANBIfhFgO2l_Me2I019JWIpHYVGK3xdxw1HfXgFK6J9lTu8TlDCOm-Fp56CKSOeSP6Kww",
+      "product": "base",
+      "storeOwned": true,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1764892800000,
+        "seen": {}
+      },
+      "effective": true
+    },
+    {
+      "name": "a revoked grant: the store decides",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "product": "base",
+      "storeOwned": false,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImdyYW50cyI6WyJmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmMiJdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.X4jp1_XV02R-q_XVoqNnlRXqqNMzGich5KdXxtQKm1bzDz9HNYzGCnXgP18_j2LbZQP8NMWBrJZUL_TGbWAwBw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": false
+    },
+    {
+      "name": "a grant for another installation is worthless",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6Im9vb29vb29vb29vb29vb29vb29vb29vb28yIiwiaW5zdGFsbGF0aW9uIjoiYmU2eG10Z2locXVycG14NnpzdTRqcTV4YXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.yUQ9KiT-fmOfQQMN1yZT97Yqw_B7wYktwHr5zV5C-7sksgb_PHQxVTMvLwnxH9H5As3Y4YtUG1I85EGaT0wgFQ",
+      "product": "base",
+      "storeOwned": false,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": false
+    },
+    {
+      "name": "a grant for another product: the store decides",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJleHRyYSIsInN0YXRlIjoiZnVsbCIsInVudGlsIjoxNzY1NjcwNDAwMDAwfSwiZW52aXJvbm1lbnQiOiJiZXRhIiwiZXhwIjoxNzY1NTg0ODQwMDAwLCJpYXQiOjE3NjU1ODM5NDAwMDAsImlkIjoicHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcDIiLCJpbnN0YWxsYXRpb24iOiJtd2JkMjdwc2ZhMjZscjJrd2tpN2lpeDR5cSIsIm9wZXJhdGlvbiI6ImVudGl0bGVtZW50LnNldCIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.dmf0ONBgkN7ka7DaP2ar_bBTnq4Qyzkjae-1-a3GNQkEICOzgf0SAhVG6jSsZTun1_Vyk7gzE6oaeCCZ1WuO9Q",
+      "product": "base",
+      "storeOwned": false,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": false
+    },
+    {
+      "name": "a grant without an until is worthless",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJmdWxsIn0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6InV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXUyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.y6ilyjKnkFDHG0hkgYnBQVE_Q71FHgpXwT_znqlTAg5SCkBZG1-A8UeY5cFWC-Gw5YY6Xb70VEhxaYuiVdMGvA",
+      "product": "base",
+      "storeOwned": false,
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "effective": false
+    }
+  ],
+  "policies": [
+    {
+      "name": "a valid policy",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+      "storedSerial": -1,
+      "reason": "",
+      "serial": 3
+    },
+    {
+      "name": "an older serial than the one held (rollback)",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+      "storedSerial": 4,
+      "reason": "rollback",
+      "serial": null
+    },
+    {
+      "name": "the same serial again is accepted",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+      "storedSerial": 3,
+      "reason": "",
+      "serial": 3
+    },
+    {
+      "name": "for another tenant",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJzdG9ja2NhcnMiLCJ0eXAiOiJwb2xpY3kiLCJ2IjoxfQ.JC3zT4GxvErpC_qWVBp0M1fc9V1FMAwnjwMZfmT9n_efy1LTBALYTqfSFyVBdbbIort9PTINF9EPVknzk8VuRA",
+      "storedSerial": -1,
+      "reason": "wrong-tenant",
+      "serial": null
+    },
+    {
+      "name": "signed by an untrusted key",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InNvbWVvbmUvZWxzZSIsInR5cCI6ImRyb3BzaGlwLXBvbGljeStqd3MifQ.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.-YXNRjlAyWtG87U_IuXO0EwG1EZdbWWcLmYatIC7d-hhmQpVgCtBgQFLUE--amDBK8H90n0uXFliBYjz4u-e-w",
+      "storedSerial": -1,
+      "reason": "unknown-key",
+      "serial": null
+    },
+    {
+      "name": "a trusted kid signed by another key",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.rq-zCHuf4OKVB4ZVDpOlzt0WBotXsilijKq-ckxfHfUCEwxCJG-XBwZqhsA2nXRs77gcDfev75rLTIWrAgh7Sw",
+      "storedSerial": -1,
+      "reason": "bad-signature",
+      "serial": null
+    },
+    {
+      "name": "revoking its own signing key",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImtleXMiOlsieW91cndvcmxkMi90ZXN0LTIwMjYtMTIiXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.LcyEApMbaFQC3eHr49B4Fcbt7WO8eBero5LmyZXu_9tLyYZY2av-vt_wvcDvD35IwhUGQXi5fihyJ28Cl5jkng",
+      "storedSerial": -1,
+      "reason": "revoked-key",
+      "serial": null
+    }
+  ],
+  "acks": [
+    {
+      "name": "an ack signed by the installation",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJyZXN1bHQiOiJhcHBsaWVkIiwic3RhdGUiOnsiZWZmZWN0aXZlIjp0cnVlLCJwcm9kdWN0IjoiYmFzZSIsInN0YXRlIjoiZnVsbCJ9LCJ0eXAiOiJhY2siLCJ2IjoxfQ.5zvyK_ak1EGGbmXCdH4L93azZPI9PGGe2Viy__mWT2TmGA3CvQx64qf-E43HPHpqPbjyOHQC2TZc3MW4oEASBA",
+      "command": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
+      "valid": true
+    },
+    {
+      "name": "a rejection ack",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJyZWFzb24iOiJkaXNhYmxlZC1ieS1wb2xpY3kiLCJyZXN1bHQiOiJyZWplY3RlZCIsInR5cCI6ImFjayIsInYiOjF9.WORqUFtASqKnGUXK5tkKM-4iI_8BLdSl6D3uNTa8WpdzEONg3Z8nmswdsjxi8qLFgeo7ScUB1P4qsjhGX4SqzQ",
+      "command": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
+      "valid": true
+    },
+    {
+      "name": "an ack for another command",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJyZXN1bHQiOiJhcHBsaWVkIiwidHlwIjoiYWNrIiwidiI6MX0.iJyfIFYJTFCtU7Zc9Ow1EtQKhXrcFfDeReRbtcQXGfqdaUo7Ix3x6dSORjUDd9rdr88Oabj4YGOG-D0PrI5R4A",
+      "command": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
+      "valid": false
+    },
+    {
+      "name": "an ack forged by another key under this installation's id",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJyZXN1bHQiOiJhcHBsaWVkIiwidHlwIjoiYWNrIiwidiI6MX0.vnGkBhVpClZUsj0ThDCeZI4XNEgCS6PtKNWSvh4V5M0zh7Xr9jVDXd2i5oWooUCFKR70pGx_nscscAk7aU4uoQ",
+      "command": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
+      "valid": false
+    }
+  ],
+  "pairingProof": {
+    "tenant": "yourworld2",
+    "app": "com.squz.yourworld",
+    "code": "c0dec0dec0dec0dec0dec0dec0dec0de",
+    "environment": "beta",
+    "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
+    "proof": "blWu2HhOdIfAM8ZqP7BhUeOCs_BuCEsrs7pC3t8Cr8cG6a1nhkCmcdSm9AoQOIbE5Pb_9v9kDCGAdamkYs42lQ",
+    "installation": "mwbd27psfa26lr2kwki7iix4yq",
+    "signedBytes": "{\"app\":\"com.squz.yourworld\",\"code\":\"c0dec0dec0dec0dec0dec0dec0dec0de\",\"environment\":\"beta\",\"installation\":\"mwbd27psfa26lr2kwki7iix4yq\",\"tenant\":\"yourworld2\",\"typ\":\"pairing\",\"v\":1}"
+  }
+}

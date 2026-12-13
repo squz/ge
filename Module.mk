@@ -475,7 +475,7 @@ run-server: server
 # Default link rule. Parent can override by declaring its own $(APP) rule.
 $(APP): $(APP_OBJ) $(APP_SHADERS) $(ge/RENDER_SHADERS) $(ge/LIB) $(APP_LIBS) $(ge/SDL_LIBS)
 	@mkdir -p $(@D)
-	$(CXX) $(APP_OBJ) $(APP_LIBS) $(ge/LIB) $(ge/SDL_LIBS) $(FRAMEWORKS) -o $@
+	$(CXX) $(APP_OBJ) $(ge/DS_OBJ) $(APP_LIBS) $(ge/LIB) $(ge/SDL_LIBS) $(FRAMEWORKS) -o $@
 
 # App objects — .cpp files under src/ compile into $(BUILD_DIR)/src/*.o.
 $(BUILD_DIR)/src/%.o: src/%.cpp
@@ -1620,3 +1620,34 @@ ge/ci-init:
 # ("__next_prime overflow" in the cmdstream tests). Globbing the build tree,
 # rather than listing object variables, keeps future objects covered.
 -include $(shell find $(BUILD_DIR) -name '*.d' -type f 2>/dev/null)
+
+# Dropship is compiled with each app, outside shared mobile prebuilds.
+# Keep the grant flag in the object directory to prevent stale opt-in.
+ifeq ($(GE_DROPSHIP),1)
+ge/DS_DIR := $(BUILD_DIR)/dropship/$(if $(filter 1,$(GE_DROPSHIP_GRANTS)),grants,default)
+ge/DS_OBJ := $(addprefix $(ge/DS_DIR)/,api.o client.o operations.o protocol.o apple.o)
+$(ge/DS_DIR)/%.o: $(ge)/src/dropship/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(if $(filter 1,$(GE_DROPSHIP_GRANTS)),-DGE_DROPSHIP_GRANTS=1) -MMD -MP -c $< -o $@
+$(ge/DS_DIR)/apple.o: $(ge)/src/dropship/apple.mm
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fobjc-arc -MMD -MP -c $< -o $@
+-include $(ge/DS_OBJ:.o=.d)
+$(APP): $(ge/DS_OBJ)
+FRAMEWORKS += -framework Security
+endif
+
+# A previously built executable may be newer than both sets of objects.
+# Force a relink on configuration changes, including removal of the client.
+ge/DS_MODE := $(if $(ge/DS_OBJ),$(notdir $(ge/DS_DIR)),off)
+ge/DS_STAMP := $(BUILD_DIR)/dropship/mode
+ifneq ($(filter 1,$(GE_DROPSHIP))$(wildcard $(ge/DS_STAMP)),)
+ifneq ($(shell cat $(ge/DS_STAMP) 2>/dev/null),$(ge/DS_MODE))
+.PHONY: ge/dropship-mode
+$(ge/DS_STAMP): ge/dropship-mode
+endif
+$(ge/DS_STAMP):
+	@mkdir -p $(dir $@)
+	@echo $(ge/DS_MODE) > $@
+$(APP): $(ge/DS_STAMP)
+endif

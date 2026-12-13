@@ -377,3 +377,6 @@ deps.dot: $(DEPGRAPH_DEPS)
 
 clean-depgraph:
 	rm -f deps.dot deps.svg deps.png
+
+include test/dropship/tests.mk
+unit-test: dropship-test
