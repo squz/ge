@@ -77,6 +77,10 @@ string decode(const string& s) {
 string installation(const string& spki) {
     return base(sha256(spki).substr(0, 16), "abcdefghijklmnopqrstuvwxyz234567", 5);
 }
+string channelFor(const string& rawProof) {
+    return base(sha256(string("dropship-channel") + '\0' + rawProof).substr(0, 16), "0123456789abcdef",
+                4);
+}
 string sign(const Device& d, const string& bytes) {
     auto der = d.signDer(bytes);
     auto invalid = std::runtime_error("invalid platform P-256 signature");
@@ -160,6 +164,7 @@ bool integer(const Json& v) {
     return v.is_number_integer() && (!v.is_number_unsigned() || v.get<uint64_t>() <= INT64_MAX);
 }
 bool Protocol::denied(const string& kind, const string& value) const {
+    // Policy age limits grant authorization only. Revocations never age out.
     auto it = revoked.find(kind);
     return it != revoked.end() && it->second.contains(value);
 }

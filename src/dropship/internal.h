@@ -31,6 +31,7 @@ bool verifyDer(const string& spki, const string& bytes, const string& signature)
 string encode(const string&);
 string decode(const string&);
 string installation(const string& spki);
+string channelFor(const string& rawProof);
 string sign(const Device&, const string& bytes);
 bool verify(const string& spki, const string& bytes, const string& signature);
 string pairing(const Tenant&, const Device&, const string& code);

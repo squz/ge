@@ -66,12 +66,19 @@ detail::Protocol context(const Json& c) {
 
 struct Fake : Transport {
     std::map<string, Json> reads, writes;
+    std::map<string, int> ackStatus;
+    std::map<string, std::vector<string>> attempts;
     bool failAck = false, changed = false;
     int closes = 0, polls = 0;
     Reply request(string method, string url, Json body) override {
         if (method == "GET") return {200, reads[url]};
-        if (failAck && url.find("/acks/") != string::npos) return {0, {}};
+        if (url.find("/acks/") != string::npos) {
+            attempts[url].push_back(body.at("jws"));
+            if (failAck) return {0, {}};
+            if (ackStatus.contains(url)) return {ackStatus.at(url), {}};
+        }
         writes[url] = body;
+        if (method == "POST") return {200, {{"channel", string(32, 'f')}}};
         return {200, Json::object()};
     }
     Event poll(string) override {
@@ -96,7 +103,11 @@ struct Fixture {
                   "model",
                   net,
                   [this](string s) { notice = s; }};
-    string root = "https://db/t/example/channels/" + code;
+    string root;
+    void readClaim() {
+        auto& claim = net->writes.at("https://doc/tenants/example/claims?documentId=" + code);
+        root = "https://db/t/example/channels/" + channelFor(decode(claim.at("proof")));
+    }
     Client open() {
         return Client(tenant, device, [this] { return now; }, {{"base", "Base"}});
     }
@@ -132,6 +143,8 @@ struct Fixture {
             {"label", "test"}, {"createdBy", "staff"}, {"expiresAt", now + 60000}};
         REQUIRE((client.link(tenant.previewLink + code)));
         REQUIRE((notice == "PAIRED"));
+        readClaim();
+        REQUIRE(client.channel() == root);
     }
     Json ack(string id) {
         string jws = net->writes.at(root + "/acks/" + id + ".json").at("jws");
@@ -299,6 +312,8 @@ TEST_CASE("pairing bytes, proof and actual claim") {
     CHECK((installation(d.spki) == v.at("installation").get<string>()));
     CHECK((pairing(t, d, v.at("code")) == v.at("signedBytes").get<string>()));
     CHECK((verify(d.spki, v.at("signedBytes"), decode(v.at("proof")))));
+    // Dropship cb028d7 channel_for on the frozen proof.
+    CHECK(channelFor(decode(v.at("proof"))) == "8a1238dc4fe2dda29807f6394f272719");
     Fixture f;
     auto client = f.open();
     CHECK_FALSE(client.link("other://"));
@@ -307,8 +322,137 @@ TEST_CASE("pairing bytes, proof and actual claim") {
     f.pair(client);
     auto claim = f.net->writes.at("https://doc/tenants/example/claims?documentId=" + code);
     CHECK((verify(f.device.spki, pairing(f.tenant, f.device, code), decode(claim.at("proof")))));
+    CHECK(f.open().channel() == f.root);
+    CHECK_FALSE(f.root.ends_with(code));
     claim["code"] = code;
+    claim["channel"] = client.data.at("channel");
     std::ofstream("build/dropship/claim.json") << claim.dump();
+}
+TEST_CASE("legacy code-based pairings require a fresh proof without losing replay state") {
+    Fixture f;
+    auto client = f.open();
+    client.data.erase("decisions");
+    client.data["channel"] = code;
+    client.data["sent"] = {{a, true}};
+    client.data["acks"] = {{b, "old"}};
+    client.protocol.seen[a] = f.now;
+    client.save();
+    auto reopened = f.open();
+    CHECK(f.notice == "PAIR AGAIN");
+    CHECK(reopened.protocol.seen.contains(a));
+    CHECK_FALSE(f.open().data.contains("channel"));
+    f.pair(reopened);
+    reopened.commands(nullptr);
+    CHECK(f.net->attempts.empty());
+}
+TEST_CASE("resends after restart deliver identical applied and rejected acks without another dispatch") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    int calls = 0;
+    auto add = [&](Client& target) {
+        target.add(vectors().at("operations")[1], [&](const Json&) {
+            ++calls;
+            return Json::object();
+        });
+    };
+    add(client);
+    auto tune = [&](string id) {
+        auto cmd = f.command(id);
+        cmd["operation"] = "tunable.set";
+        cmd["args"] = {{"name", "gain"}, {"value", 2}};
+        return f.token(cmd);
+    };
+    auto& records = f.net->reads[f.root + "/commands.json"];
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+    records = {{a, {{"jws", tune(a)}}}, {b, {{"jws", "invalid"}}}};
+    client.pump(true);
+    REQUIRE(f.ack(a)["result"] == "applied");
+    REQUIRE(f.ack(b)["result"] == "rejected");
+    REQUIRE(calls == 1);
+    f.now += day; // replay window over, but the records are still live
+    auto reopened = f.open();
+    add(reopened);
+    reopened.pump(true);
+    for (auto& [url, attempts] : f.net->attempts) {
+        CHECK(attempts.size() == 1);
+        f.net->writes.erase(url);
+    }
+    records = {{a, {{"jws", tune(a)}}}, {b, {{"jws", tune(b)}}}};
+    f.net->changed = true;
+    reopened.pump(true);
+    reopened.pump(true);
+    CHECK(calls == 1);
+    for (auto id : {a, b}) {
+        auto url = f.root + "/acks/" + id + ".json";
+        auto& attempts = f.net->attempts.at(url);
+        REQUIRE(attempts.size() == 2);
+        CHECK(attempts[0] == attempts[1]);
+        CHECK(f.net->writes.at(url)["jws"] == attempts[0]);
+    }
+    records = nullptr;
+    reopened.pump(true);
+    CHECK(f.open().data.at("decisions").empty());
+}
+TEST_CASE("a 403 stops retries and a transient failure cannot block later acks") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    auto url = [&](string id) { return f.root + "/acks/" + id + ".json"; };
+    Json records;
+    for (auto id : {a, b, c})
+        records[id] = {{"jws", "invalid"}};
+    f.net->ackStatus[url(a)] = 503;
+    f.net->ackStatus[url(b)] = 403;
+    CHECK_THROWS(client.commands(records));
+    CHECK(f.notice == "ACKNOWLEDGEMENT REFUSED");
+    CHECK(f.ack(c)["result"] == "rejected");
+    f.net->ackStatus.clear();
+    auto restarted = f.open();
+    restarted.commands(records);
+    auto& attempts = f.net->attempts;
+    REQUIRE(attempts.at(url(a)).size() == 2);
+    CHECK(attempts.at(url(a))[0] == attempts.at(url(a))[1]);
+    CHECK(attempts.at(url(b)).size() == 1);
+    CHECK(attempts.at(url(c)).size() == 1);
+    records[b]["jws"] = "resend";
+    restarted.commands(records);
+    REQUIRE(attempts.at(url(b)).size() == 2);
+    CHECK(attempts.at(url(b))[0] == attempts.at(url(b))[1]);
+    f.net->ackStatus[url(b)] = 403;
+    records[b]["jws"] = "another resend";
+    CHECK_NOTHROW(restarted.commands(records));
+    f.open().commands(records);
+    CHECK(attempts.at(url(b)).size() == 3);
+}
+TEST_CASE("a stale policy still revokes non-grant commands after restart") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    client.policy(f.token(f.policy()));
+    auto latest = f.policy(2);
+    latest["maxStaleS"] = 60;
+    latest["revoked"]["commands"] = {a};
+    client.policy(f.token(latest));
+    f.now += 60'001;
+    auto restarted = f.open();
+    CHECK_FALSE(restarted.protocol.enabled(f.now));
+    int calls = 0;
+    restarted.add(vectors().at("operations")[1], [&](const Json&) {
+        ++calls;
+        return Json::object();
+    });
+    Json records;
+    for (auto id : {a, b}) {
+        auto cmd = f.command(id);
+        cmd["operation"] = "tunable.set";
+        cmd["args"] = {{"name", "gain"}, {"value", 2}};
+        records[id] = {{"jws", f.token(cmd)}};
+    }
+    restarted.commands(records);
+    CHECK(f.ack(a)["reason"] == "revoked");
+    CHECK(f.ack(b)["result"] == "applied");
+    CHECK(calls == 1);
 }
 TEST_CASE("typed operations, order, failed handler, wrong record id and no release dev operations") {
     Fixture f;
@@ -409,6 +553,7 @@ TEST_CASE("signed grants overlay owned() without changing purchases or restore")
         {"label", "test"}, {"createdBy", "staff"}, {"expiresAt", f.now + 60'000}};
     REQUIRE(handleLink(f.tenant.previewLink + code));
     REQUIRE(f.notice == "PAIRED");
+    f.readClaim();
     auto& policy = f.net->reads["https://db/t/example/policy.json"];
     auto& commands = f.net->reads[f.root + "/commands.json"];
     policy = {{"jws", f.token(f.policy())}};
