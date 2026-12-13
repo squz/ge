@@ -40,6 +40,9 @@ struct Store {
     virtual ~Store() = default;
     virtual void setCatalogue(std::vector<Product>)              = 0;
     virtual bool owned(const std::string& id) const              = 0;
+    virtual Ownership ownership(const std::string& id) const {
+        return owned(id) ? Ownership::Owned : Ownership::Unowned;
+    }
     virtual std::vector<LocalisedProduct> products() const       = 0;
     // `op` is the id the dispatcher allocated; results must carry it.
     virtual void buy(Operation op, const std::string& id, BuyCallback) = 0;

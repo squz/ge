@@ -121,7 +121,7 @@ struct Effects {
     EntitlementSet      persistSet;
     QueryId             startQuery = 0;    // start the store's entitlement query with this id
     SyncId              startSync  = 0;    // Apple: start AppStore.sync with this id
-    std::function<void()> launchPurchase;   // Play: only after checking ownership
+    std::function<void()> launchPurchase;   // only after checking ownership
     std::vector<Call>   calls;
     bool                changed = false;   // owned() answers changed
 
@@ -174,19 +174,15 @@ public:
         Effects e;
         if (!catalogueKnown_) return e;
         const QueryId fresh = freshQuery();
-        if (opts_.settleBuysOnForeground) {
-            for (auto& [op, b] : buys_) {
-                if (b.checkout) {
-                    // Never open a deferred payment sheet after the player
-                    // left the game. The reconcile can still return access.
-                    b.checkout = {};
-                    b.settleAfter = fresh;
-                    b.settleError = "ownershipUnconfirmed";
-                }
-                if (b.settleAfter == 0) {
-                    b.settleAfter = fresh;
-                    b.settleError = "interrupted";
-                }
+        for (auto& [op, b] : buys_) {
+            if (b.checkout) {
+                // Never open a deferred payment sheet after the player left.
+                b.checkout = {};
+                b.settleAfter = fresh;
+                b.settleError = "ownershipUnconfirmed";
+            } else if (opts_.settleBuysOnForeground && b.settleAfter == 0) {
+                b.settleAfter = fresh;
+                b.settleError = "interrupted";
             }
         }
         ensureQuery(fresh, e);
@@ -196,6 +192,12 @@ public:
     // ── Reading ──────────────────────────────────────────────────────────
 
     bool owned(const std::string& id) const { return live_.contains(id); }
+    Ownership ownership(const std::string& id) const {
+        if (!known(id)) return Ownership::Unavailable;
+        if (owned(id)) return Ownership::Owned;
+        if (outstanding_ || syncOutstanding_) return Ownership::Checking;
+        return confirmed_ ? Ownership::Unowned : Ownership::Unavailable;
+    }
     const EntitlementSet& set() const { return live_; }
     bool known(const std::string& id) const { return types_.contains(id); }
 
@@ -206,38 +208,31 @@ public:
 
     // ── Buy ──────────────────────────────────────────────────────────────
 
-    // Returns true when the store should launch the platform purchase for
-    // `op`. False means the buy was answered here and its callback is in `e`.
-    bool beginBuy(Operation op, const std::string& id, BuyCallback cb, Effects& e) {
-        if (!known(id)) {
+    // Both stores. A negative cache cannot tell us about another device.
+    // Only a fresh, authoritative absence permits a non-consumable checkout,
+    // and only within the original tap's lifetime.
+    using Clock = std::chrono::steady_clock;
+    Effects beginBuy(Operation op, const std::string& id, BuyCallback cb,
+                     std::function<void()> checkout, Clock::time_point now = Clock::now()) {
+        Effects e;
+        if (!known(id) || !catalogueKnown_) {
             e.calls.push_back({std::move(cb), failure(op, id, "unknown product")});
-            return false;
+            return e;
         }
         // Ownership may have arrived between the offer and this call.
         if (types_.at(id) == Type::NonConsumable && owned(id)) {
             e.calls.push_back({std::move(cb), {.ok = true, .id = id, .error = {},
                                               .op = op, .alreadyOwned = true}});
-            return false;
+            return e;
         }
         if (!buys_.empty()) {
             // One purchase sheet at a time on both stores. A buy left open by a
             // lost callback settles on the next foreground (Android) or when
             // StoreKit's purchase() returns (Apple), so this cannot wedge.
             e.calls.push_back({std::move(cb), failure(op, id, "purchaseInProgress")});
-            return false;
+            return e;
         }
         buys_[op] = {.id = id, .cb = std::move(cb)};
-        return true;
-    }
-
-    // All Play games use this entry point. A negative cache (even after
-    // launch) cannot tell us about another device. Only a fresh, authoritative
-    // absence permits checkout, and only within the original tap's lifetime.
-    using Clock = std::chrono::steady_clock;
-    Effects beginPlayBuy(Operation op, const std::string& id, BuyCallback cb,
-                         std::function<void()> checkout, Clock::time_point now = Clock::now()) {
-        Effects e;
-        if (!beginBuy(op, id, std::move(cb), e)) return e;
         if (types_.at(id) != Type::NonConsumable) {
             e.launchPurchase = std::move(checkout);
             return e;
@@ -345,7 +340,16 @@ public:
 
     // ── Query traffic ────────────────────────────────────────────────────
 
-    // A product the store credits in query `id` (ignored unless outstanding).
+    // Never trust the product id of an unverified transaction. Even one
+    // makes the walk incomplete, but other verified results still count.
+    void queryUnverified(QueryId id) {
+        if (id && id == outstanding_) unverified_ = true;
+    }
+
+    void queryRevoked(QueryId id, const std::string& product) {
+        if (id && id == outstanding_ && known(product)) revoked_.insert(product);
+    }
+
     void queryPending(QueryId id, const std::string& product) {
         if (id && id == outstanding_ && known(product)) pendingPayments_.insert(product);
     }
@@ -362,11 +366,15 @@ public:
         Effects e;
         if (id == 0 || id != outstanding_) return e;
         outstanding_ = 0;
+        const bool incomplete = std::exchange(unverified_, false);
+        if (incomplete) trust = QueryTrust::AddOnly;
+        confirmed_ = ok && trust == QueryTrust::Full;
         const bool addOnly = ok && trust == QueryTrust::AddOnly;
         const bool foundNothing = pending_.empty();
         if (ok) {
             EntitlementSet next = std::move(pending_);
             if (addOnly) next.insert(live_.begin(), live_.end());
+            for (const auto& pid : revoked_) next.erase(pid);
             // Live events during the query are newer than its snapshot.
             for (const auto& [pid, has] : during_) {
                 if (has) next.insert(pid); else next.erase(pid);
@@ -377,6 +385,7 @@ public:
             }
         }
         pending_.clear();
+        revoked_.clear();
         during_.clear();
 
         const std::string why = error.empty() ? "query failed" : error;
@@ -385,9 +394,10 @@ public:
             if (w.minQuery > id) { still.push_back(std::move(w)); continue; }
             // An unconfirmed answer that found nothing cannot say "nothing to
             // restore": the store may not have loaded the purchase yet.
-            const bool answered = ok && (trust == QueryTrust::Full || !foundNothing);
+            const bool answered = ok && !incomplete && (trust == QueryTrust::Full || !foundNothing);
+            const char* unavailable = incomplete ? "ownershipUnconfirmed" : kStoreNotReadyError;
             e.calls.push_back({std::move(w.cb), answered ? Result{.ok = true, .id = {}, .error = {}, .op = w.op}
-                                                         : failure(w.op, {}, ok ? kStoreNotReadyError : why)});
+                                                         : failure(w.op, {}, ok ? unavailable : why)});
         }
         restoresAwaitingQuery_ = std::move(still);
 
@@ -495,6 +505,9 @@ private:
     EntitlementSet                         live_;
     std::unordered_map<std::string, Type>  types_;
     bool                                   catalogueKnown_ = false;
+    bool                                   confirmed_ = false;
+    bool                                   unverified_ = false;
+    EntitlementSet                         revoked_;
 
     QueryId                                nextQuery_   = 1;
     QueryId                                outstanding_ = 0;

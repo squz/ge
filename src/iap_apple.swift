@@ -15,8 +15,8 @@
 //
 // Verification policy: only `.verified` results from
 // `VerificationResult<Transaction>` reach the listener. `.unverified`
-// transactions are logged and dropped — they don't credit
-// entitlements. This is the on-device JWS verification floor that
+// transactions mark a walk incomplete without forwarding an untrusted
+// product ID. This is the on-device JWS verification floor that
 // motivated the migration.
 
 import Foundation
@@ -98,6 +98,13 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
                 let result = try await product.purchase()
                 switch result {
                 case .success(.verified(let transaction)):
+                    guard transaction.productID == sku, transaction.revocationDate == nil else {
+                        await MainActor.run {
+                            self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
+                                                            error: "ownershipUnconfirmed")
+                        }
+                        return
+                    }
                     await MainActor.run {
                         self.listener?.onPurchaseResult(op, sku: sku, outcome: .purchased, error: "")
                     }
@@ -143,11 +150,12 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
                         os_log("Entitlement unverified for %{public}@: %{public}@", log: self.log,
                                type: .error, transaction.productID, error.localizedDescription)
                     }
+                    await MainActor.run { self.listener?.onQueryUnverified(qid) }
                     continue
                 }
-                if transaction.revocationDate != nil { continue }
                 await MainActor.run {
-                    self.listener?.onQueryEntitlement(qid, sku: transaction.productID)
+                    self.listener?.onQueryEntitlement(qid, sku: transaction.productID,
+                                                      revoked: transaction.revocationDate != nil)
                 }
             }
             await MainActor.run { self.listener?.onQueryFinished(qid) }

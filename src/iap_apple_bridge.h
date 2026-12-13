@@ -57,8 +57,9 @@ typedef NS_ENUM(NSInteger, GEPurchaseOutcome) {
 // pending payment that cleared, a purchase from another device, or a
 // revocation (revoked = YES). Called before the transaction is finished.
 - (void)onLiveTransaction:(NSString*)sku revoked:(BOOL)revoked;
-// One verified, unrevoked entitlement in query qid, then the end of it.
-- (void)onQueryEntitlement:(uint64_t)qid sku:(NSString*)sku;
+// An unverified result has no trusted SKU and makes the walk incomplete.
+- (void)onQueryUnverified:(uint64_t)qid;
+- (void)onQueryEntitlement:(uint64_t)qid sku:(NSString*)sku revoked:(BOOL)revoked;
 - (void)onQueryFinished:(uint64_t)qid;
 // AppStore.sync for restore finished.
 - (void)onSyncFinished:(uint64_t)syncId ok:(BOOL)ok error:(NSString*)error;

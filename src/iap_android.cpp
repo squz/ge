@@ -153,6 +153,7 @@ struct AndroidStore : Store {
 
     void setCatalogue(std::vector<Product>) override;
     bool owned(const std::string&) const override;
+    Ownership ownership(const std::string&) const override;
     std::vector<LocalisedProduct> products() const override;
     void buy(Operation, const std::string&, BuyCallback) override;
     void launchPurchase(Operation, const std::string&);
@@ -360,6 +361,11 @@ bool AndroidStore::owned(const std::string& id) const {
     return ledger.owned(id);
 }
 
+Ownership AndroidStore::ownership(const std::string& id) const {
+    std::lock_guard lock(mu);
+    return ledger.ownership(id);
+}
+
 std::vector<LocalisedProduct> AndroidStore::products() const {
     std::lock_guard lock(mu);
     std::vector<LocalisedProduct> out;
@@ -372,7 +378,7 @@ void AndroidStore::buy(Operation op, const std::string& id, BuyCallback cb) {
     Effects e;
     {
         std::lock_guard lock(mu);
-        e = ledger.beginPlayBuy(op, id, std::move(cb), [this, op, id] { launchPurchase(op, id); });
+        e = ledger.beginBuy(op, id, std::move(cb), [this, op, id] { launchPurchase(op, id); });
     }
     run(std::move(e));
 }
@@ -584,6 +590,7 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryPurchase(JNIEnv* env, jcla
     std::lock_guard lock(g_instance->mu);
     if (state == playbilling::kPurchased) g_instance->ledger.queryCredit(qid, localId);
     else if (state == playbilling::kPending) g_instance->ledger.queryPending(qid, localId);
+    else g_instance->ledger.queryUnverified(qid);
 }
 
 // Query `qid` ended: ok, failed, or timed out.

@@ -9,7 +9,7 @@
 //     (Transaction.updates listener, Transaction.currentEntitlements
 //     walk, Product.purchase, AppStore.sync). Pure Swift, async/await.
 //     On-device JWS verification: only `.verified` transactions credit
-//     entitlements; `.unverified` are logged and dropped.
+//     entitlements. An unverified result makes the walk incomplete.
 //   * `iap_apple_bridge.h` — Obj-C protocols (`GEStoreKit2Bridge` +
 //     `GEStoreKit2Listener`) so this file can talk to the Swift class
 //     via typed `id<GEStoreKit2Bridge>` without importing the
@@ -174,6 +174,7 @@ struct AppleStore : Store {
 
     void setCatalogue(std::vector<Product> next) override;
     bool owned(const std::string& id) const override;
+    Ownership ownership(const std::string& id) const override;
     std::vector<LocalisedProduct> products() const override;
     void buy(Operation, const std::string& id, BuyCallback) override;
     void restore(Operation, RestoreCallback) override;
@@ -189,7 +190,7 @@ struct AppleStore : Store {
     void onProductFetched(const std::string& sku, LocalisedProduct lp);
     void onPurchaseResult(Operation op, const std::string& sku, PurchaseReport r);
     void onLiveTransaction(const std::string& sku, bool revoked);
-    void onQueryEntitlement(QueryId qid, const std::string& sku);
+    void onQueryEntitlement(QueryId qid, const std::string& sku, bool revoked);
     void onQueryFinished(QueryId qid, bool ok, const std::string& error);
     void onSyncFinished(SyncId id, bool ok, const std::string& error);
     void onForeground();
@@ -248,9 +249,15 @@ struct AppleStore : Store {
     self.owner->onLiveTransaction(ge::iap::detail::nsstr(sku), revoked == YES);
 }
 
-- (void)onQueryEntitlement:(uint64_t)qid sku:(NSString*)sku {
+- (void)onQueryUnverified:(uint64_t)qid {
     if (!self.owner) return;
-    self.owner->onQueryEntitlement(qid, ge::iap::detail::nsstr(sku));
+    std::lock_guard lock(self.owner->mu);
+    self.owner->ledger.queryUnverified(qid);
+}
+
+- (void)onQueryEntitlement:(uint64_t)qid sku:(NSString*)sku revoked:(BOOL)revoked {
+    if (!self.owner) return;
+    self.owner->onQueryEntitlement(qid, ge::iap::detail::nsstr(sku), revoked);
 }
 
 - (void)onQueryFinished:(uint64_t)qid {
@@ -372,6 +379,11 @@ bool AppleStore::owned(const std::string& id) const {
     return ledger.owned(id);
 }
 
+Ownership AppleStore::ownership(const std::string& id) const {
+    std::lock_guard lock(mu);
+    return ledger.ownership(id);
+}
+
 std::vector<LocalisedProduct> AppleStore::products() const {
     std::lock_guard lock(mu);
     std::vector<LocalisedProduct> out;
@@ -382,15 +394,18 @@ std::vector<LocalisedProduct> AppleStore::products() const {
 
 void AppleStore::buy(Operation op, const std::string& id, BuyCallback cb) {
     Effects e;
-    std::string platformId;
-    bool launch;
     {
         std::lock_guard lock(mu);
-        launch = ledger.beginBuy(op, id, std::move(cb), e);
-        if (launch) platformId = platformSkuByLocal.at(id);
+        e = ledger.beginBuy(op, id, std::move(cb), [this, id, op] {
+            std::string platformId;
+            {
+                std::lock_guard lock(mu);
+                platformId = platformSkuByLocal.at(id);
+            }
+            [bridge purchase:[NSString stringWithUTF8String:platformId.c_str()] op:op];
+        });
     }
     run(std::move(e));
-    if (launch) [bridge purchase:[NSString stringWithUTF8String:platformId.c_str()] op:op];
 }
 
 void AppleStore::restore(Operation op, RestoreCallback cb) {
@@ -450,14 +465,15 @@ void AppleStore::onLiveTransaction(const std::string& sku, bool revoked) {
     run(std::move(e));
 }
 
-void AppleStore::onQueryEntitlement(QueryId qid, const std::string& sku) {
+void AppleStore::onQueryEntitlement(QueryId qid, const std::string& sku, bool revoked) {
     std::lock_guard lock(mu);
     const std::string localId = localIdFor(sku);
     if (localId.empty()) {
         SPDLOG_INFO("StoreKit 2 currentEntitlements: {} is not in the catalogue — ignored", sku);
         return;
     }
-    ledger.queryCredit(qid, localId);
+    if (revoked) ledger.queryRevoked(qid, localId);
+    else ledger.queryCredit(qid, localId);
 }
 
 void AppleStore::onQueryFinished(QueryId qid, bool ok, const std::string& error) {

@@ -115,6 +115,12 @@ void setCatalogue(std::vector<Product> catalogue);
 // run, or for an unregistered ID.
 bool owned(const std::string& id);
 
+// Presentation state for a non-consumable. Cached access stays Owned
+// during a check or outage. Only Unowned means the store confirmed
+// absence. Unavailable is retryable via restore(). Poll like owned().
+enum class Ownership { Checking, Owned, Unowned, Unavailable };
+Ownership ownership(const std::string& id);
+
 // Localised product metadata for price labels in UI. Empty before
 // setCatalogue has run, or while the platform store hasn't yet
 // returned product info (StoreKit / Play Billing populate
@@ -129,7 +135,7 @@ std::vector<LocalisedProduct> products();
 // onEntitlementsChanged); "purchaseInProgress" (another buy is open);
 // "interrupted" (the purchase sheet closed without an answer — owned() and
 // onEntitlementsChanged still report it if it went through).
-// Play checks non-consumables before checkout. "ownershipUnconfirmed"
+// Play and StoreKit check non-consumables before checkout. "ownershipUnconfirmed"
 // means the check could not establish absence and no sheet was opened.
 // Result::alreadyOwned distinguishes recovery from a new purchase.
 // May fire synchronously (StubStore) or asynchronously (platform stores).

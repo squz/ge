@@ -22,6 +22,7 @@
 #include <vector>
 
 using ge::iap::Operation;
+using ge::iap::Ownership;
 using ge::iap::Result;
 using ge::iap::Type;
 using namespace ge::iap::detail;
@@ -72,15 +73,17 @@ struct Rig {
 
     // Convenience drivers.
     void catalogue() { apply(L.catalogueMapped(true)); }
-    void playBuy(Operation op, const std::string& id = "pro",
+    void requestBuy(Operation op, const std::string& id = "pro",
                  EntitlementLedger::Clock::time_point now = EntitlementLedger::Clock::now()) {
-        apply(L.beginPlayBuy(op, id, {}, [this] { ++checkouts; }, now));
+        apply(L.beginBuy(op, id, {}, [this] { ++checkouts; }, now));
     }
     bool buy(Operation op, const std::string& id) {
-        Effects e;
-        bool launch = L.beginBuy(op, id, {}, e);
-        apply(std::move(e));
-        return launch;
+        // Convenience for tests that start at the purchase sheet.
+        REQUIRE(query == 0);
+        int before = checkouts;
+        requestBuy(op, id);
+        if (query) finishQuery(L.set());
+        return checkouts > before;
     }
     void restore(Operation op) { apply(L.beginRestore(op, {})); }
     void finishQuery(Set credits, bool ok = true, std::string err = {},
@@ -570,13 +573,13 @@ TEST_CASE("ITEM_ALREADY_OWNED reconciles and answers the buy by ownership") {
 TEST_CASE("a known non-consumable never opens checkout, including during launch") {
     Rig r(kAndroid, {"pro"});
     r.catalogue();
-    r.playBuy(1);
+    r.requestBuy(1);
     CHECK(r.checkouts == 0);
     CHECK(r.only(1).ok);
     CHECK(r.only(1).alreadyOwned);
     CHECK(r.L.openBuys() == 0);
     r.finishQuery({}); // confirmed refund
-    r.playBuy(2);
+    r.requestBuy(2);
     r.finishQuery({});
     REQUIRE(r.checkouts == 1);
     r.apply(r.L.purchaseResult(2, "pro", {PurchaseOutcome::Purchased, {}}));
@@ -586,9 +589,9 @@ TEST_CASE("a known non-consumable never opens checkout, including during launch"
 TEST_CASE("Play Buy before launch reconciliation cannot outrun ownership") {
     Rig r(kAndroid);
     r.catalogue();
-    r.playBuy(1);
+    r.requestBuy(1);
     CHECK(r.checkouts == 0);
-    r.playBuy(2);
+    r.requestBuy(2);
     CHECK(r.only(2).error == "purchaseInProgress");
     SUBCASE("launch finds it") { r.finishQuery({"pro"}); }
     SUBCASE("launch missed it, fresh query finds it") {
@@ -611,25 +614,25 @@ TEST_CASE("Play Buy requires a timely, authoritative absence and no pending paym
     using Clock = EntitlementLedger::Clock;
     auto start = Clock::now();
     SUBCASE("too late") {
-        r.playBuy(1, "pro", start - std::chrono::milliseconds(kQueryTimeoutMs));
+        r.requestBuy(1, "pro", start - std::chrono::milliseconds(kQueryTimeoutMs));
         r.finishQuery({"gold"});
     }
     SUBCASE("app left during check") {
-        r.playBuy(1);
+        r.requestBuy(1);
         r.apply(r.L.foreground());
         r.finishQuery({"gold"});
         r.finishQuery({"gold"});
     }
     SUBCASE("failed query") {
-        r.playBuy(1);
+        r.requestBuy(1);
         r.finishQuery({}, false, "timeout");
     }
     SUBCASE("unconfirmed even when another item is found") {
-        r.playBuy(1);
+        r.requestBuy(1);
         r.finishAddOnly({"gold"});
     }
     SUBCASE("pending payment") {
-        r.playBuy(1);
+        r.requestBuy(1);
         r.L.queryPending(r.query, "pro");
         r.finishQuery({"gold"});
         CHECK(r.only(1).error == "pending");
@@ -644,7 +647,7 @@ TEST_CASE("Play opens once after a fresh miss, cancellation and genuine failures
     Rig r(kAndroid);
     r.catalogue();
     r.finishQuery({});
-    r.playBuy(1);
+    r.requestBuy(1);
     CHECK(r.checkouts == 0);
     r.finishQuery({});
     REQUIRE(r.checkouts == 1);
@@ -686,7 +689,9 @@ TEST_CASE("already-owned waits for a fresh query for this SKU, never grants by r
 TEST_CASE("an ownership report racing a credit still reconciles and respects a refund") {
     Rig r(kAndroid);
     r.catalogue();
+    r.finishQuery({});
     REQUIRE(r.buy(1, "pro"));
+    r.apply(r.L.storeReady());
     r.finishQuery({"pro"});
     r.apply(r.L.purchaseResult(1, "pro", {PurchaseOutcome::AlreadyOwned, "alreadyOwned"}));
     REQUIRE(r.query != 0);
@@ -703,10 +708,65 @@ TEST_CASE("an ownership report racing a credit still reconciles and respects a r
     CHECK(r.only(1).alreadyOwned);
 }
 
+TEST_CASE("both stores: delayed launch, failed check, verified empty and retry") {
+    for (auto opts : {kApple, kAndroid}) {
+        Rig r(opts);
+        r.catalogue();
+        CHECK(r.L.ownership("pro") == Ownership::Checking);
+        r.requestBuy(1, "pro", EntitlementLedger::Clock::now() - std::chrono::seconds(5));
+        CHECK(r.checkouts == 0);
+        r.finishQuery({"pro"});
+        CHECK(r.only(1).alreadyOwned);
+        CHECK(r.L.ownership("pro") == Ownership::Owned);
+        r.finishQuery({}, false, "offline");
+        CHECK(r.L.ownership("pro") == Ownership::Owned);
+        CHECK(r.L.ownership("gold") == Ownership::Unavailable);
+        r.requestBuy(2, "gold");
+        r.finishQuery({}, false, "timeout");
+        CHECK(r.only(2).error == "ownershipUnconfirmed");
+        CHECK(r.checkouts == 0);
+        r.apply(r.L.foreground());
+        r.finishQuery({});
+        CHECK(r.L.ownership("pro") == Ownership::Unowned);
+        r.requestBuy(3);
+        r.finishQuery({});
+        REQUIRE(r.checkouts == 1);
+        r.apply(r.L.purchaseResult(3, "pro", {PurchaseOutcome::Purchased, {}}));
+        CHECK(r.only(3).ok);
+        CHECK_FALSE(r.only(3).alreadyOwned);
+        CHECK(r.L.ownership("pro") == Ownership::Owned);
+    }
+}
+
+TEST_CASE("StoreKit: unverified entries cannot revoke cached access or prove absence") {
+    Rig r(kApple, {"gold"});
+    r.catalogue();
+    r.L.queryUnverified(r.query);
+    r.finishQuery({});
+    CHECK(r.disk == Set{"gold"});
+    CHECK(r.L.ownership("pro") == Ownership::Unavailable);
+    r.requestBuy(1);
+    r.L.queryUnverified(r.query);
+    r.finishQuery({});
+    CHECK(r.checkouts == 0);
+    CHECK(r.only(1).error == "ownershipUnconfirmed");
+    r.restore(2);
+    r.finishSync();
+    r.L.queryUnverified(r.query);
+    r.L.queryRevoked(r.query, "gold");
+    r.finishQuery({"pro"});
+    CHECK(r.disk == Set{"pro"});
+    CHECK_FALSE(r.only(2).ok);
+    r.apply(r.L.foreground());
+    r.L.queryUnverified(r.query - 1);
+    r.finishQuery({});
+    CHECK(r.L.ownership("pro") == Ownership::Unowned);
+}
+
 TEST_CASE("unknown products are refused at once") {
     Rig r(kAndroid);
     r.catalogue();
-    CHECK_FALSE(r.buy(130, "nope"));
+    r.requestBuy(130, "nope"); CHECK(r.checkouts == 0);
     CHECK(r.only(130).error == "unknown product");
 }
 
@@ -777,7 +837,10 @@ TEST_CASE("randomized event orderings keep the ledger consistent with the store"
                     const std::string p = products[pick(3)];
                     const Operation op = nextOp++;
                     issued.insert(op);
-                    if (r.buy(op, p)) openBuys[op] = p;
+                    r.apply(r.L.beginBuy(op, p, {}, [&, op, p] {
+                        CHECK_FALSE(r.L.owned(p));
+                        openBuys[op] = p;
+                    }));
                     queryStartedIfAny();
                 } else if (ev == 1 && !openBuys.empty()) {           // the store answers a buy
                     auto it = std::next(openBuys.begin(), pick(static_cast<int>(openBuys.size())));

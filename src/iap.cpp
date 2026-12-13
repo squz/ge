@@ -238,6 +238,7 @@ Store& store() {
 
 void setCatalogue(std::vector<Product> c)                     { store().setCatalogue(std::move(c)); }
 bool owned(const std::string& id)                             { return store().owned(id); }
+Ownership ownership(const std::string& id)                    { return store().ownership(id); }
 std::vector<LocalisedProduct> products()                      { return store().products(); }
 namespace {
 
