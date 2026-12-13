@@ -2,8 +2,8 @@
   "warning": "TEST KEYS, published on purpose. No build or authority may trust them.",
   "generatedBy": "protocol/v1/vectors/make_vectors.py",
   "trustedKeys": {
-    "yourworld2/test-2026-12": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENWZxLRJ-sJDB_5AM-Zw7YlF7l-L3wkYWdMsnYHIgAs5CZ_ni3vsWVD9zu5NbTfglB8IcbEtkUwPd8RJnB96epg",
-    "yourworld2/test-other": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESPDILKrZ2wnDU65C0OqkfTsrM38JmEIxMxiRNrg4VYqNeui5szMntyQfNkgqg4c7fSRVnE2F71nkR-QY8d0hEA"
+    "yourworld2/test-2026-12": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEoMXS5Fb05JPqF14aGIwN_oj-Oqqz_MXOOgXevdUk-ktCZcbjtTvAbXnHpYWMQCvonQ3RkOxyvitTGmIHQi_RhQ",
+    "yourworld2/test-other": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgPIIK1jJOGH3MSmgYvo6x8mUbuJx3Tm42LXrvKCgBIBkYZw5BPBMXvfA2DUUDt3AOLdFMRA9nGqKY0NhNBfV_A"
   },
   "operations": [
     {
@@ -91,11 +91,11 @@
   "commands": [
     {
       "name": "a well-formed grant for this installation",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.3xGqB6rB5zHKil5t_X_jshQTWHYuA1cYPxIgNFr1aKGPmC-K5shdJpyEy6soHII3tMEcS9feuY_c6rKnhKzzWw",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.N1qIlLDXiymKQEg4sph0BAO4RVk-PfxyJg1wq0uKEx2IpOomUS4tcev36KFtE86lXW8KAC2wo-MWsUB1DwfNxg",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -107,7 +107,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -116,11 +116,11 @@
     },
     {
       "name": "a non-grant operation with no policy at all",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7Im5hbWUiOiJzcGVlZCIsInZhbHVlIjoyLjV9LCJlbnZpcm9ubWVudCI6ImJldGEiLCJleHAiOjE3NjU1ODQ4NDAwMDAsImlhdCI6MTc2NTU4Mzk0MDAwMCwiaWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImluc3RhbGxhdGlvbiI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwib3BlcmF0aW9uIjoidHVuYWJsZS5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NRx5ypiB1JKC5XvX3-hOJm21FNJ86Cknv_A8Z8n9ZAOQ76kUbCRq6NjXU5zu-czBhnEOOPglRsN5Bg5C5Bks8A",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7Im5hbWUiOiJzcGVlZCIsInZhbHVlIjoyLjV9LCJlbnZpcm9ubWVudCI6ImJldGEiLCJleHAiOjE3NjU1ODQ4NDAwMDAsImlhdCI6MTc2NTU4Mzk0MDAwMCwiaWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImluc3RhbGxhdGlvbiI6ImJucnkzdHQydDRudXhwM3dhZGkzZXJ2ajJxIiwib3BlcmF0aW9uIjoidHVuYWJsZS5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.RjpuqsLJuH9DiYf4l1smJQN5tV0jF28FUcn9qoZ6ljhjpudynmGXwiduwhqEL2rlz3l9bg6MXVAZcLM2CZqagg",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -145,7 +145,7 @@
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -157,7 +157,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -166,11 +166,11 @@
     },
     {
       "name": "an algorithm other than ES256",
-      "jws": "eyJhbGciOiJIUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.RUKIe42HoSxpCo4V94yM3B9B1OGDZEp9MZaJ7R5P4upQw_XIhGwzLQpNSozxftGv02p6l4Rr1uwr_rVa52LGLQ",
+      "jws": "eyJhbGciOiJIUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.bs9F-PgLos8RbTHuVY0sX-PIt6AgVe5lBEMJK8wp5naGvrDtfZXQ4k86Pti3DrHmgONjzA-8W0abR8PgKDch8w",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -182,7 +182,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -191,11 +191,11 @@
     },
     {
       "name": "the wrong token type",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiSldUIn0.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.b2XBzNu6NHj1QpIFoJ1w5OQO46DWsOXP0NG8tju8LA_ytO_oFqEVdlotKh8SMHvuJzk236jm82DG2_qRLepX2A",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiSldUIn0.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.GylKN_s3cmSzk-0kj777PEjXVAiG9y0xW0KGZ-u3FbnIgL-e23klYIAcNDPftgOIFQeTmfnVAp0viLRSZ_m0og",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -207,7 +207,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -216,11 +216,11 @@
     },
     {
       "name": "a key the build doesn't trust",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InNvbWVvbmUvZWxzZSIsInR5cCI6ImRyb3BzaGlwLWNvbW1hbmQrandzIn0.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.EkOeJZHBCMoOz2JFP4sZZPCoR_oFOGeiTmqZEIRWkv81oHI0-jFX1f4ul1h6Jiadesd4VLwbC7I6gpBuUqtmwQ",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InNvbWVvbmUvZWxzZSIsInR5cCI6ImRyb3BzaGlwLWNvbW1hbmQrandzIn0.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.B_9yFqZ4XPU72ugmB81CXeZm0YhO3-6MS0JRvLv_gVo5LhXFWqYlZFxC1MNJcmCYiqt9a-VDyCnyBBE4kqlZpA",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -232,7 +232,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -241,11 +241,11 @@
     },
     {
       "name": "a key the policy has revoked",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.9J_ChJnn9tBqopxtwKqD-DbZ2GY26LTmWt3iNYF6U64v-nCqJOzFvvRtujUt8WZzAuPwEY3SWriZsnCjUwAY-A",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.TsLyI4i7xZ7rn3O1GHO1CxrbwjYupQs9otDqJAAL2f9htI3JJC4tdnUU-0xF48zu3PiB5jwR2JPW7k6qK_vHXA",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -257,7 +257,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC1vdGhlciIsInR5cCI6ImRyb3BzaGlwLXBvbGljeStqd3MifQ.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImtleXMiOlsieW91cndvcmxkMi90ZXN0LTIwMjYtMTIiXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.C-8E9u7FU9zJYWGFGt7dKlPPrWchfmSL6vpnlHqINJSBc_qrOvDrntSPl719U0sD-acZK4YiHKtw06quzx4ozA",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC1vdGhlciIsInR5cCI6ImRyb3BzaGlwLXBvbGljeStqd3MifQ.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImtleXMiOlsieW91cndvcmxkMi90ZXN0LTIwMjYtMTIiXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.DQfs-Y5aIYEotR7MOjLJVKQxqXGKK72AsmV8SOnNSrUInV70-8cQ1BP01FfIqwTIlNUqnfEdej9R6vqOACoeeg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -266,11 +266,11 @@
     },
     {
       "name": "a trusted kid signed by another key",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.h9w5ci1GSU7NFZWiiTpvUgA4vy4IukQSBnxTvSjoPc3VDilGQoP5pwAya2R_BqX7M3LpV8dv1otuIVqdE-Ww8A",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.7kYbqD0SfbjG9ZmLT2zfgwxvuvEWLSnN1lkVlkvBcmZEg3h2shEiXkGI1SW4bFe91jYdHPyoqVL86aU80DMiHg",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -282,7 +282,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -291,11 +291,11 @@
     },
     {
       "name": "the payload changed after signing",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYmU2eG10Z2locXVycG14NnpzdTRqcTV4YXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.-M5ook7tagdM1mn_xUaeqYrDC9wUPz0QHozkpH9nw3W1MG-s9KfnSGOU2RkMybfOaw3a2E6cW69Txfc6OKk2Hw",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYTdudmJla294aWVrY2hzb3hzaXRiZGZmZ2EiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.GBAgUNgKiIJUV0gp6Ni4kkAbH-ao_6-MHkkwpiV7DCqTu5pkkNDubgqSfmnA-WyoYEtZe9FTV9-1xmNLSlaasQ",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -307,7 +307,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -316,11 +316,11 @@
     },
     {
       "name": "for another tenant",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJzdG9ja2NhcnMiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.yH_iZU1sRrN6tQWYFhYNKnK4LW3IUm1Wp42vH4kztQlEAfh-u_DCza7zmL3NImOYxG0lBFvMGVpO4CxXqNCQhg",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJzdG9ja2NhcnMiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.M-j3_a1kKmfPJKYZ_W7E9KWF6Pt-VxaArcHQC1L18Pfuo-ar7oAwMM0Bfd6yvIzyEXEKN-RQNLM6Q8YpH-ELdg",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -332,7 +332,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -341,11 +341,11 @@
     },
     {
       "name": "for another app",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei5tdWx0aW1hemUiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.Lv0Rks1zs3dXOBX5bp4xUaeubspOwqMxJKPLr1K80llQpswqwEZZdItxEBRd1m70DdKFUJALVBSBte2E-2B3dA",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei5tdWx0aW1hemUiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.VOtTxsDU8ZovJW4PAxUJNz1avfbvwW0QhApjFN89_WasReT_9Xr9xBw5jMqdHs273LPBDHgpcy1vtRC73aDbZQ",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -357,7 +357,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -366,11 +366,11 @@
     },
     {
       "name": "for another installation",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYmU2eG10Z2locXVycG14NnpzdTRqcTV4YXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.3u2ghft1RmJQTHwc8zrx41iLdnEYg8iw_9j0HKa8HAzHIU8B82kNm-e4SjfZHIFwujP6WQRl-VuhL5HKZqpNyA",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYTdudmJla294aWVrY2hzb3hzaXRiZGZmZ2EiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.qa6jy6dA7W5VW20-hjafjZUSxcXRSn2vQaER76PNuRajXysAQ0uwlP3Ict191ZBGGH9eSw9sQN3BUvEuWPmyhw",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -382,7 +382,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -391,11 +391,11 @@
     },
     {
       "name": "for another environment",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.QgMY27NEMGd7eU8WfNIzZ7xEiD8dukSK9FGwX5cLxn6uJXJeaGBZdXvUwIqCfWq2psEmOBF4BVY4SYonpH0DLw",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.733N76iibZugHFSr_CxUb7hOdepbnQrcA5cAMhykhTuHxtb-unERnFGIBXiHM4s8MSJIb7sAzzHM7WgqJmGhfA",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -407,7 +407,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -415,12 +415,12 @@
       "reason": "wrong-environment"
     },
     {
-      "name": "issued in the future beyond the skew",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NTIwMDAwMCwiaWF0IjoxNzY1NTg0NjAwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.-mVtRgugrnLrNfw0d6IMLnH2J9BDmDGsQ3nDbEuqECsViGG2sClkuTlMKqZ8DheJEtyx0tffNT7_6DNimhTieA",
+      "name": "for another platform",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImlvcyIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.afQpRHZSpWHkdaNlwZWOhFIecepFayB2fuwvOu83Nfr0fFEeMJ6rXlcFvoTm--sef_O9R-VG1C7TiCcLGwJekQ",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -432,7 +432,57 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "wrong-platform"
+    },
+    {
+      "name": "without a platform",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.LsUDk4SKT6evZUd4b9qTlMwYRDMG4lJpvTleG2H3kaFLKvPHCc90LfLfRsPHRBmq-5tfTNwG4A24nO02DJ7vqg",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
+        "policyVerifiedAtMs": 1765580400000,
+        "seen": {}
+      },
+      "result": "rejected",
+      "reason": "malformed"
+    },
+    {
+      "name": "issued in the future beyond the skew",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NTIwMDAwMCwiaWF0IjoxNzY1NTg0NjAwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.g3QiJd55iEl3c9An5PPmSlJAfydbrT_1tRWV5M0oYS9YJb2QoD5-BDo-54PpxLrrtHYT0sbFdgZG22O71z7-QQ",
+      "context": {
+        "tenant": "yourworld2",
+        "app": "com.squz.yourworld",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
+        "environment": "beta",
+        "platform": "android",
+        "trustedKids": [
+          "yourworld2/test-2026-12",
+          "yourworld2/test-other"
+        ],
+        "operations": [
+          "entitlement.set",
+          "tunable.set"
+        ],
+        "nowMs": 1765584000000,
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -441,11 +491,11 @@
     },
     {
       "name": "arriving after it expired",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4MzQwMDAwMCwiaWF0IjoxNzY1NTgyMjAwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NzsNqH0i5q5k-FiJ9vfUTgNOdJo9-7WDBFQD9ucT6xgTBRFrZbq_I1ATvtEKlMtWjFeVSWSyJbm25Qh5W5ScGg",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4MzQwMDAwMCwiaWF0IjoxNzY1NTgyMjAwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.5VVYmChuP6CphzaeQZNYVIlzbws1Mx3ZqLQx9p_ueX_FsjEK-6pJqCliLMVLJvJeSatneYCE6ll48y42eWv4eg",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -457,7 +507,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -466,11 +516,11 @@
     },
     {
       "name": "within the clock skew of its expiry",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4Mzc2MDAwMCwiaWF0IjoxNzY1NTgyMjAwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.UZSXElbr5VE5f6CTxozBA7Dy7RL3eFLMEc1DPFL0tee3MBr460Im_jSS9wT9ttrnYuHaA3OgGgY7xsWz1Zuvog",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4Mzc2MDAwMCwiaWF0IjoxNzY1NTgyMjAwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.yJwFPpfGTdr8D4ZW1qq4waUxH38Ha1vZY9LBSD4JHnjzxvFYlvUdBssC-HiqdwkVkhlABr8SR88q45Mpht1SFA",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -482,7 +532,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -491,11 +541,11 @@
     },
     {
       "name": "already applied once",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.1tJCO7W7kX1HCj1uqPXoYZ6VgpT02beoCdTuVFiIa-o71AQJyRHjjX8psJPOvKh8IgMDNpUvvLOErVUlfMS3KQ",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.QvZ5tFw4iNeE2N-DIvFUV9gJboXT7YCFuLVDRKVtjX8esmSvT1jU_Jjz_29jOmmRgfoFg7r__8LgmbxxmsiwFA",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -507,7 +557,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {
           "aaaaaaaaaaaaaaaaaaaaaaaaaa": 1765584840000
@@ -518,11 +568,11 @@
     },
     {
       "name": "a command the policy revoked",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.g8lm7hbdMYFiW3-FuTdO24Ku_-vW0OalyBQbdBFEmqUTUBvUatZLm12NLgfILEqjfup1ky6rQerJS9NyBTX8lA",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.H3Y-S8Bs6aFhzaiCiLmVBknts-l6qfIP_1SXsUyC-A1Kjvvy_T2U1LujaVx14BY9WusnmXWCXzlZ4wMv58HNUA",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -534,7 +584,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIl19LCJzZXJpYWwiOjMsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJwb2xpY3kiLCJ2IjoxfQ.OIybWRA3g_X-ALAZe59w-UU5iQZf5YwXjSXBCOiXceXk7eMvT038sH3MQ1SFkFbDc4n9yqwb-hJ__e6ShWQouA",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIl19LCJzZXJpYWwiOjMsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJwb2xpY3kiLCJ2IjoxfQ.bD79olBECYog0hj5V0qg7URJvI2XfadlZoGrHisxk0HakfTEd3-gLU7zV90SGUklV6aBjZBZ8iVkEB7Y5VsKsA",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -543,11 +593,11 @@
     },
     {
       "name": "an installation the policy revoked",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.OfFdhE2yLZvf_nWTiZFZ27L1rxNFnNKZya4O8nLLvGuTrOC1vicIOGl2JeCnolR5nJkTGnxHyLPU4r_b6vAqGg",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.KPnBWuPqGSZD-ZN70R26u-KzwjKTNYiYbZv9vUnoSH5xaGMlGYfFpgTHz3g58tSkL9QY318cEpBoCi9cbrqydw",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -559,7 +609,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7Imluc3RhbGxhdGlvbnMiOlsibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.A70XjishHGDWRUoC_8dXEMnmJWUpS3QUuBUaNt7fZyn5niv7yz_N4yj92zZDWCBvqEqQbdWZ52fdRD0t3j81AQ",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7Imluc3RhbGxhdGlvbnMiOlsiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.C1FULMieSYb2vlMhU3T9u4sAtTTJDtKcXFfYUUz_Xyhxm46XiBKZs1kaCjZox7e7RRcpj4FXdq6WooIWACEIiQ",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -568,11 +618,11 @@
     },
     {
       "name": "an operation this build doesn't advertise",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7ImFtb3VudCI6NX0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJjdXJyZW5jeS5hZGQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.zxYp1kDLo2QM4hrlsEsTaawoDSfC-NBaY1yFxRUQqbiot80a9hLcU2cBl_d4c8Frd14UAOGKvZjXdsBtIIYqWA",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7ImFtb3VudCI6NX0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJjdXJyZW5jeS5hZGQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.9aXlRE8P9ju5SxPPjQi7Sh9nqvF0zv-dtlFLHEjWQwxrZwtrL_Fq6msHVGaw4VB6sllmpdkNLSST5qMo-rGOsQ",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -584,7 +634,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -593,11 +643,11 @@
     },
     {
       "name": "args outside the operation's types",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJmcmVlIn0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.yRsLZHyHUzt9qKgNaElOQl7jayPiuX6rwPsp7fH-L3b5qVXprLTbrg-RKP0eH0u0uHNIJJ8oPDASlNT6MMs1QQ",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJmcmVlIn0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.7mOmi_A5XPwHJ9N663FnwwAHFh_YVtsWI8l-1InaEHgnKcKjczvJClbV5_YenlHtRpskoQLaiQVoti5lJQvfyA",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -609,7 +659,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -618,11 +668,11 @@
     },
     {
       "name": "an unknown parameter",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByaWNlIjowLCJwcm9kdWN0IjoiYmFzZSIsInN0YXRlIjoiZnVsbCJ9LCJlbnZpcm9ubWVudCI6ImJldGEiLCJleHAiOjE3NjU1ODQ4NDAwMDAsImlhdCI6MTc2NTU4Mzk0MDAwMCwiaWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImluc3RhbGxhdGlvbiI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwib3BlcmF0aW9uIjoiZW50aXRsZW1lbnQuc2V0Iiwic3RhZmYiOiIwMTIzNDU2Nzg5YWJjZGVmIiwidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6ImNvbW1hbmQiLCJ2IjoxfQ.TPH94PNiLa50tMejrHMP4ezT-XIgjL0UHw5B4cBuuzfvS1M3Hl44TMfrDXDT9SHMrEeHYLaoyxvi3I93bAR3Cg",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByaWNlIjowLCJwcm9kdWN0IjoiYmFzZSIsInN0YXRlIjoiZnVsbCJ9LCJlbnZpcm9ubWVudCI6ImJldGEiLCJleHAiOjE3NjU1ODQ4NDAwMDAsImlhdCI6MTc2NTU4Mzk0MDAwMCwiaWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImluc3RhbGxhdGlvbiI6ImJucnkzdHQydDRudXhwM3dhZGkzZXJ2ajJxIiwib3BlcmF0aW9uIjoiZW50aXRsZW1lbnQuc2V0IiwicGxhdGZvcm0iOiJhbmRyb2lkIiwic3RhZmYiOiIwMTIzNDU2Nzg5YWJjZGVmIiwidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6ImNvbW1hbmQiLCJ2IjoxfQ.n8OJOSgFWJQUSTfmjyiCXp7-5K02ONOsbD7GUduTp9muMFqrSdZMKQYdfhlKBECzwg9LK9MNobKLlh8bi7rX1A",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -634,7 +684,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -643,11 +693,11 @@
     },
     {
       "name": "grants switched off for this platform",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.1p8xFYqYwrlJKbgx8OMTCA3S1_qHpxxGCeYik8oguMPfN76lxV4U1TPwjHiNR57iTqY_We3Fdt2dA0RV30qshw",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.Mm0t4Z5m0tyITiEPmhTw8BtKbC7OOH2eosoyjYTPMwjjOCPes5Koe4I5h_tVV4AcAzs3tn3ffBPxIJF8u74DoA",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -659,7 +709,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjpmYWxzZSwiZW52aXJvbm1lbnRzIjpbImJldGEiXX0sImlvcyI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIl19fSwiaWF0IjoxNzY1NDk3NjAwMDAwLCJtYXhTdGFsZVMiOjYwNDgwMCwicmV2b2tlZCI6eyJjb21tYW5kcyI6W10sImdyYW50cyI6W10sImluc3RhbGxhdGlvbnMiOltdLCJrZXlzIjpbXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.cw1DfE6buwY_DL8BNJRYAky_3lsK8mfeF_tvrTiwYmzs6XMEShdbUxSawpf8uEZIfJXpez8D9c59OGdH-PuI9A",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjpmYWxzZSwiZW52aXJvbm1lbnRzIjpbImJldGEiXX0sImlvcyI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIl19fSwiaWF0IjoxNzY1NDk3NjAwMDAwLCJtYXhTdGFsZVMiOjYwNDgwMCwicmV2b2tlZCI6eyJjb21tYW5kcyI6W10sImdyYW50cyI6W10sImluc3RhbGxhdGlvbnMiOltdLCJrZXlzIjpbXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.xZd6CMwKv51dDe0tDfwynv__EitwI07yzRZeb_wuVGWB-ssz-Shsn1CkCsGhuX8YXCpZgkzkA0G1lYJB650ptw",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -668,11 +718,11 @@
     },
     {
       "name": "production not among the policy's environments",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.rEu85Me5DuDAFB3sI4v7cnu3OEyO1xvceeXS_xzwcoeyYV-dEhNjJuQeBG35MBgUZQAd_5DWuUU_34QXcTLgSA",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImlvcyIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.Rg_BL3IAYQjiS8CknFwQa2_EfRYhBJ3hLLvcUIgmdb4xlagnupHwvMgQEF1Z_Zpp9qBFTBy-kspR8kUVNpLt2w",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "production",
         "platform": "ios",
         "trustedKids": [
@@ -684,7 +734,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -693,11 +743,11 @@
     },
     {
       "name": "a grant with no policy at all",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.-zAqv_Qe57fJSRSYh-bDKOW3bQYiR1_gACSJgSxPLLrPzOA3I7iKN2mo0YRsBDN6efLQ74I9QnLc1VCwcfV2oQ",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.2bI7_XSqEiPzvX-O5TvtODYBTarcuBOasZ_6uTXj-21hU6v9GYfAzFfYOpmVhO91U0Q0rfd3p0bBhNszkf9zcA",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -718,11 +768,11 @@
     },
     {
       "name": "a grant whose policy has gone stale",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.EfoHDhzfsNb7YsFtYUCChrgRDpcydEtgI2jP-uKKMcELQo9UkFKL01ZbCe2e6Qv36oz2dlIyJpgsg5wnRQussg",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.h4hIf24_auotfYL42p7rKd0jrOpu0wsVq-h0h_1jE0d0JoMw2PbMPPiHSe4cqfby4XV7ePk6_ATYxXDa8xSvQg",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -734,7 +784,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1764892800000,
         "seen": {}
       },
@@ -743,11 +793,11 @@
     },
     {
       "name": "a lifetime over 24 hours",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTc1NjgwMDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.wTypNHEcOu0WcAOy0ZjIkWuq7FYMkzJfjvl_riqSTha9dBpzk73uBF3tLwZxsck44Z3LwrtJ4KPV0klsCLgyrg",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTc1NjgwMDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.XMGrOEocITaGmaFJFOt_Xw033PavJ-mibX2G8KTgi11Oq5MANgvOP_jToer_5pO3l2m3LZH8Y77fgrO-zurOgQ",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -759,7 +809,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -768,11 +818,11 @@
     },
     {
       "name": "a malformed command id",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6InNob3J0IiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.YCQaSi2X9Z8Fg93x0_lmI93-bGLnlmjWcEaX_Ws1hfWAVe9NyJ5CpNjfcVJug88Xcq36-qJlXEOzZXbGVEHBuQ",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6InNob3J0IiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.PXJsVTemalXbH8V8kRIRof_4FIlioMGM17EXKK9IzbCDnYdRg9UvJeng0JQ066a-jas_f3eQOsyheCi2HjEsLQ",
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -784,7 +834,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -795,13 +845,13 @@
   "grants": [
     {
       "name": "a valid full grant unlocks what the store doesn't",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.0jY6dV4zSpgwBk1u41Aqyc2P86N_MJjCFTEFKUfrEItCmVXSr68t3vmXRophL9hiz-cbUv0yNiPqHpj-jLYJ3A",
       "product": "base",
       "storeOwned": false,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -813,7 +863,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -821,13 +871,13 @@
     },
     {
       "name": "a valid trial grant locks what the store owns",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJ0cmlhbCIsInVudGlsIjoxNzY4MTc2MDAwMDAwfSwiZW52aXJvbm1lbnQiOiJiZXRhIiwiZXhwIjoxNzY1NTg0ODQwMDAwLCJpYXQiOjE3NjU1ODM5NDAwMDAsImlkIjoidHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dDIiLCJpbnN0YWxsYXRpb24iOiJtd2JkMjdwc2ZhMjZscjJrd2tpN2lpeDR5cSIsIm9wZXJhdGlvbiI6ImVudGl0bGVtZW50LnNldCIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.DTYNV9YISeyaBCpEhANBIfhFgO2l_Me2I019JWIpHYVGK3xdxw1HfXgFK6J9lTu8TlDCOm-Fp56CKSOeSP6Kww",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJ0cmlhbCIsInVudGlsIjoxNzY4MTc2MDAwMDAwfSwiZW52aXJvbm1lbnQiOiJiZXRhIiwiZXhwIjoxNzY1NTg0ODQwMDAwLCJpYXQiOjE3NjU1ODM5NDAwMDAsImlkIjoidHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dDIiLCJpbnN0YWxsYXRpb24iOiJibnJ5M3R0MnQ0bnV4cDN3YWRpM2VydmoycSIsIm9wZXJhdGlvbiI6ImVudGl0bGVtZW50LnNldCIsInBsYXRmb3JtIjoiYW5kcm9pZCIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.xWwromcaCl6doyKprOgGYMYq95JrlDj5Iqja-liGowT_QLBa_yikex2u-fDeoUlIkleyWTPb5l4W5kjGavxegQ",
       "product": "base",
       "storeOwned": true,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -839,7 +889,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -853,7 +903,7 @@
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -865,7 +915,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -873,13 +923,13 @@
     },
     {
       "name": "a grant past its until: the store decides",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.0jY6dV4zSpgwBk1u41Aqyc2P86N_MJjCFTEFKUfrEItCmVXSr68t3vmXRophL9hiz-cbUv0yNiPqHpj-jLYJ3A",
       "product": "base",
       "storeOwned": false,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -891,7 +941,7 @@
           "tunable.set"
         ],
         "nowMs": 1768262400000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -899,13 +949,13 @@
     },
     {
       "name": "a grant whose command exp has passed still holds until its until",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.0jY6dV4zSpgwBk1u41Aqyc2P86N_MJjCFTEFKUfrEItCmVXSr68t3vmXRophL9hiz-cbUv0yNiPqHpj-jLYJ3A",
       "product": "base",
       "storeOwned": false,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -917,7 +967,7 @@
           "tunable.set"
         ],
         "nowMs": 1765670400000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -925,13 +975,13 @@
     },
     {
       "name": "grants switched off for the platform: the store decides",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.0jY6dV4zSpgwBk1u41Aqyc2P86N_MJjCFTEFKUfrEItCmVXSr68t3vmXRophL9hiz-cbUv0yNiPqHpj-jLYJ3A",
       "product": "base",
       "storeOwned": false,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -943,7 +993,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjpmYWxzZSwiZW52aXJvbm1lbnRzIjpbXX0sImlvcyI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIl19fSwiaWF0IjoxNzY1NDk3NjAwMDAwLCJtYXhTdGFsZVMiOjYwNDgwMCwicmV2b2tlZCI6eyJjb21tYW5kcyI6W10sImdyYW50cyI6W10sImluc3RhbGxhdGlvbnMiOltdLCJrZXlzIjpbXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.rrPtZvlim4eQLabjSyudgkc1jkHXiKQHwcP4fItZm8BG45amkqKWxLJqz6O4mC0iMW5RVtWnL_86ue36iYVz-Q",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjpmYWxzZSwiZW52aXJvbm1lbnRzIjpbXX0sImlvcyI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIl19fSwiaWF0IjoxNzY1NDk3NjAwMDAwLCJtYXhTdGFsZVMiOjYwNDgwMCwicmV2b2tlZCI6eyJjb21tYW5kcyI6W10sImdyYW50cyI6W10sImluc3RhbGxhdGlvbnMiOltdLCJrZXlzIjpbXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.DLzvlx1ERndq_v9doyg2c1ReELGVFOUyJrDvB1b2hXIcDoQrfzsSHTVWxSlsX6zAbLM7Pgs7yaFQg2s6Lmg1eg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -951,13 +1001,13 @@
     },
     {
       "name": "no policy: the store decides",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.0jY6dV4zSpgwBk1u41Aqyc2P86N_MJjCFTEFKUfrEItCmVXSr68t3vmXRophL9hiz-cbUv0yNiPqHpj-jLYJ3A",
       "product": "base",
       "storeOwned": false,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -977,13 +1027,13 @@
     },
     {
       "name": "a stale policy: the store decides",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJ0cmlhbCIsInVudGlsIjoxNzY4MTc2MDAwMDAwfSwiZW52aXJvbm1lbnQiOiJiZXRhIiwiZXhwIjoxNzY1NTg0ODQwMDAwLCJpYXQiOjE3NjU1ODM5NDAwMDAsImlkIjoidHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dDIiLCJpbnN0YWxsYXRpb24iOiJtd2JkMjdwc2ZhMjZscjJrd2tpN2lpeDR5cSIsIm9wZXJhdGlvbiI6ImVudGl0bGVtZW50LnNldCIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.DTYNV9YISeyaBCpEhANBIfhFgO2l_Me2I019JWIpHYVGK3xdxw1HfXgFK6J9lTu8TlDCOm-Fp56CKSOeSP6Kww",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJ0cmlhbCIsInVudGlsIjoxNzY4MTc2MDAwMDAwfSwiZW52aXJvbm1lbnQiOiJiZXRhIiwiZXhwIjoxNzY1NTg0ODQwMDAwLCJpYXQiOjE3NjU1ODM5NDAwMDAsImlkIjoidHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dDIiLCJpbnN0YWxsYXRpb24iOiJibnJ5M3R0MnQ0bnV4cDN3YWRpM2VydmoycSIsIm9wZXJhdGlvbiI6ImVudGl0bGVtZW50LnNldCIsInBsYXRmb3JtIjoiYW5kcm9pZCIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.xWwromcaCl6doyKprOgGYMYq95JrlDj5Iqja-liGowT_QLBa_yikex2u-fDeoUlIkleyWTPb5l4W5kjGavxegQ",
       "product": "base",
       "storeOwned": true,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -995,7 +1045,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1764892800000,
         "seen": {}
       },
@@ -1003,13 +1053,13 @@
     },
     {
       "name": "a revoked grant: the store decides",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.NwCSUvZuiPMQo-dvK1Q5v5WD_HDeCNaUB7bSx9EubjngAR_bbKQnEyEnKWbRWWZst4pi46xbHfGNFsGoYpu2IQ",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYyIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.0jY6dV4zSpgwBk1u41Aqyc2P86N_MJjCFTEFKUfrEItCmVXSr68t3vmXRophL9hiz-cbUv0yNiPqHpj-jLYJ3A",
       "product": "base",
       "storeOwned": false,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -1021,7 +1071,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImdyYW50cyI6WyJmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmMiJdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.X4jp1_XV02R-q_XVoqNnlRXqqNMzGich5KdXxtQKm1bzDz9HNYzGCnXgP18_j2LbZQP8NMWBrJZUL_TGbWAwBw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImdyYW50cyI6WyJmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmMiJdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.T1Ti-RKvRATXMqPLwjukZMcJg1nbcK1p4n-tP43J9tQtYe_xSW4wh93TM3UxeWc7t98qo562Nvw7N30XoIjF8A",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -1029,13 +1079,13 @@
     },
     {
       "name": "a grant for another installation is worthless",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6Im9vb29vb29vb29vb29vb29vb29vb29vb28yIiwiaW5zdGFsbGF0aW9uIjoiYmU2eG10Z2locXVycG14NnpzdTRqcTV4YXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.yUQ9KiT-fmOfQQMN1yZT97Yqw_B7wYktwHr5zV5C-7sksgb_PHQxVTMvLwnxH9H5As3Y4YtUG1I85EGaT0wgFQ",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwicHVycG9zZSI6InRlc3QiLCJzdGF0ZSI6ImZ1bGwiLCJ1bnRpbCI6MTc2ODE3NjAwMDAwMH0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6Im9vb29vb29vb29vb29vb29vb29vb29vb28yIiwiaW5zdGFsbGF0aW9uIjoiYTdudmJla294aWVrY2hzb3hzaXRiZGZmZ2EiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.QkFe2cAhcuSaVxH6Zy5TH-5HWNCFLYVDbk2e9a9GUykcDOFzKS8QTgrG-vadMGNVqDl0lFYNXCQ2joIgiWWmbQ",
       "product": "base",
       "storeOwned": false,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -1047,7 +1097,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -1055,13 +1105,13 @@
     },
     {
       "name": "a grant for another product: the store decides",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJleHRyYSIsInN0YXRlIjoiZnVsbCIsInVudGlsIjoxNzY1NjcwNDAwMDAwfSwiZW52aXJvbm1lbnQiOiJiZXRhIiwiZXhwIjoxNzY1NTg0ODQwMDAwLCJpYXQiOjE3NjU1ODM5NDAwMDAsImlkIjoicHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcDIiLCJpbnN0YWxsYXRpb24iOiJtd2JkMjdwc2ZhMjZscjJrd2tpN2lpeDR5cSIsIm9wZXJhdGlvbiI6ImVudGl0bGVtZW50LnNldCIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.dmf0ONBgkN7ka7DaP2ar_bBTnq4Qyzkjae-1-a3GNQkEICOzgf0SAhVG6jSsZTun1_Vyk7gzE6oaeCCZ1WuO9Q",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJleHRyYSIsInN0YXRlIjoiZnVsbCIsInVudGlsIjoxNzY1NjcwNDAwMDAwfSwiZW52aXJvbm1lbnQiOiJiZXRhIiwiZXhwIjoxNzY1NTg0ODQwMDAwLCJpYXQiOjE3NjU1ODM5NDAwMDAsImlkIjoicHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcDIiLCJpbnN0YWxsYXRpb24iOiJibnJ5M3R0MnQ0bnV4cDN3YWRpM2VydmoycSIsIm9wZXJhdGlvbiI6ImVudGl0bGVtZW50LnNldCIsInBsYXRmb3JtIjoiYW5kcm9pZCIsInN0YWZmIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInRlbmFudCI6InlvdXJ3b3JsZDIiLCJ0eXAiOiJjb21tYW5kIiwidiI6MX0.EozZ868SrB355TO-azVooQVSfgJjqIk5_99Xn0smu2loilrRwqWYAE1IZi0BW_vkoVaSHCY32gEXztVlXBe3kQ",
       "product": "base",
       "storeOwned": false,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -1073,7 +1123,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -1081,13 +1131,13 @@
     },
     {
       "name": "a grant without an until is worthless",
-      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJmdWxsIn0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6InV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXUyIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.y6ilyjKnkFDHG0hkgYnBQVE_Q71FHgpXwT_znqlTAg5SCkBZG1-A8UeY5cFWC-Gw5YY6Xb70VEhxaYuiVdMGvA",
+      "grant": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtY29tbWFuZCtqd3MifQ.eyJhcHAiOiJjb20uc3F1ei55b3Vyd29ybGQiLCJhcmdzIjp7InByb2R1Y3QiOiJiYXNlIiwic3RhdGUiOiJmdWxsIn0sImVudmlyb25tZW50IjoiYmV0YSIsImV4cCI6MTc2NTU4NDg0MDAwMCwiaWF0IjoxNzY1NTgzOTQwMDAwLCJpZCI6InV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXUyIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJvcGVyYXRpb24iOiJlbnRpdGxlbWVudC5zZXQiLCJwbGF0Zm9ybSI6ImFuZHJvaWQiLCJzdGFmZiI6IjAxMjM0NTY3ODlhYmNkZWYiLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoiY29tbWFuZCIsInYiOjF9.gJiQTTO19otVUbDrs0dXtmCpAkPTVpk50UaUb6iYS6tai-JDpiMCr8nKxiBWV1218DrBzPDDBBNWtYkDr6pQNQ",
       "product": "base",
       "storeOwned": false,
       "context": {
         "tenant": "yourworld2",
         "app": "com.squz.yourworld",
-        "installation": "mwbd27psfa26lr2kwki7iix4yq",
+        "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
         "environment": "beta",
         "platform": "android",
         "trustedKids": [
@@ -1099,7 +1149,7 @@
           "tunable.set"
         ],
         "nowMs": 1765584000000,
-        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+        "policy": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
         "policyVerifiedAtMs": 1765580400000,
         "seen": {}
       },
@@ -1109,49 +1159,49 @@
   "policies": [
     {
       "name": "a valid policy",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
       "storedSerial": -1,
       "reason": "",
       "serial": 3
     },
     {
       "name": "an older serial than the one held (rollback)",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
       "storedSerial": 4,
       "reason": "rollback",
       "serial": null
     },
     {
       "name": "the same serial again is accepted",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.HCT0N3MADt5YvlTML9zVRNl32bjb49bh15is2-cekWZECM1_ENg4KUp3RmUe-mWcGbvOKgrUVgoOcqw3bqaLCw",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.wdsdvou_Rc7aghRPEb5AlZgHxgIRrcN_rJhUmKbFQxHY1jlH_9eV4mQItbvMtBmPlcnDpOEoouNzO7CkbVC3jg",
       "storedSerial": 3,
       "reason": "",
       "serial": 3
     },
     {
       "name": "for another tenant",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJzdG9ja2NhcnMiLCJ0eXAiOiJwb2xpY3kiLCJ2IjoxfQ.JC3zT4GxvErpC_qWVBp0M1fc9V1FMAwnjwMZfmT9n_efy1LTBALYTqfSFyVBdbbIort9PTINF9EPVknzk8VuRA",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJzdG9ja2NhcnMiLCJ0eXAiOiJwb2xpY3kiLCJ2IjoxfQ.o7pK5h8YCIcdTTVR7UADEZrJzG6aiLagWyEgBX-2qS14UBEyrRrUo6cqPF2wQrTB5FmZmy9T5Iayvgr7RuN2SA",
       "storedSerial": -1,
       "reason": "wrong-tenant",
       "serial": null
     },
     {
       "name": "signed by an untrusted key",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InNvbWVvbmUvZWxzZSIsInR5cCI6ImRyb3BzaGlwLXBvbGljeStqd3MifQ.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.-YXNRjlAyWtG87U_IuXO0EwG1EZdbWWcLmYatIC7d-hhmQpVgCtBgQFLUE--amDBK8H90n0uXFliBYjz4u-e-w",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InNvbWVvbmUvZWxzZSIsInR5cCI6ImRyb3BzaGlwLXBvbGljeStqd3MifQ.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.ERNoXA1NWCYJXknizCsdwj6rPYRy7Cx-6uzselADcP8UUf8ZNAwQO76McClFD5Fmw0Z1ts73X7ZXha99apMcVw",
       "storedSerial": -1,
       "reason": "unknown-key",
       "serial": null
     },
     {
       "name": "a trusted kid signed by another key",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.rq-zCHuf4OKVB4ZVDpOlzt0WBotXsilijKq-ckxfHfUCEwxCJG-XBwZqhsA2nXRs77gcDfev75rLTIWrAgh7Sw",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImNvbW1hbmRzIjpbXSwiZ3JhbnRzIjpbXSwiaW5zdGFsbGF0aW9ucyI6W10sImtleXMiOltdfSwic2VyaWFsIjozLCJ0ZW5hbnQiOiJ5b3Vyd29ybGQyIiwidHlwIjoicG9saWN5IiwidiI6MX0.MeB67EsUc1rFEwXCqvzxdb8b825bT_3reFVdgnUHT-aYi0xhY8U6yuRLNNLh-sKVUnfJzrVp2n5z_vtzPKCzPg",
       "storedSerial": -1,
       "reason": "bad-signature",
       "serial": null
     },
     {
       "name": "revoking its own signing key",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImtleXMiOlsieW91cndvcmxkMi90ZXN0LTIwMjYtMTIiXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.LcyEApMbaFQC3eHr49B4Fcbt7WO8eBero5LmyZXu_9tLyYZY2av-vt_wvcDvD35IwhUGQXi5fihyJ28Cl5jkng",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InlvdXJ3b3JsZDIvdGVzdC0yMDI2LTEyIiwidHlwIjoiZHJvcHNoaXAtcG9saWN5K2p3cyJ9.eyJncmFudHMiOnsiYW5kcm9pZCI6eyJlbmFibGVkIjp0cnVlLCJlbnZpcm9ubWVudHMiOlsiZGV2ZWxvcG1lbnQiLCJiZXRhIiwicHJvZHVjdGlvbiJdfSwiaW9zIjp7ImVuYWJsZWQiOnRydWUsImVudmlyb25tZW50cyI6WyJkZXZlbG9wbWVudCIsImJldGEiXX19LCJpYXQiOjE3NjU0OTc2MDAwMDAsIm1heFN0YWxlUyI6NjA0ODAwLCJyZXZva2VkIjp7ImtleXMiOlsieW91cndvcmxkMi90ZXN0LTIwMjYtMTIiXX0sInNlcmlhbCI6MywidGVuYW50IjoieW91cndvcmxkMiIsInR5cCI6InBvbGljeSIsInYiOjF9.cyDVvdPs7g-R9YWPVls9GtmG8dcVA_zfEvpX_BZO7Xy-dHgkMEdXIMK2eKfEu7vmkdIbuGaaPNheLZkAFdaIMQ",
       "storedSerial": -1,
       "reason": "revoked-key",
       "serial": null
@@ -1160,30 +1210,30 @@
   "acks": [
     {
       "name": "an ack signed by the installation",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJyZXN1bHQiOiJhcHBsaWVkIiwic3RhdGUiOnsiZWZmZWN0aXZlIjp0cnVlLCJwcm9kdWN0IjoiYmFzZSIsInN0YXRlIjoiZnVsbCJ9LCJ0eXAiOiJhY2siLCJ2IjoxfQ.5zvyK_ak1EGGbmXCdH4L93azZPI9PGGe2Viy__mWT2TmGA3CvQx64qf-E43HPHpqPbjyOHQC2TZc3MW4oEASBA",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImJucnkzdHQydDRudXhwM3dhZGkzZXJ2ajJxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJyZXN1bHQiOiJhcHBsaWVkIiwic3RhdGUiOnsiZWZmZWN0aXZlIjp0cnVlLCJwcm9kdWN0IjoiYmFzZSIsInN0YXRlIjoiZnVsbCJ9LCJ0eXAiOiJhY2siLCJ2IjoxfQ.2RyTZ122WIIoaTLqnlyCnvtf2S5LIaWnsKXYQYlafhMtrw1OEni8YExNhc2L9NyYT7ZS57OgZNT9ukDW8-ty0g",
       "command": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
+      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEjNMYuZ1MGHT0hAnwGek3Q5D9hQDO5nEkrgFI59fWLSEXecfDZk02YcQFcu5wUbS7ASUqkne5GI4uv6OEVVDvw",
       "valid": true
     },
     {
       "name": "a rejection ack",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJyZWFzb24iOiJkaXNhYmxlZC1ieS1wb2xpY3kiLCJyZXN1bHQiOiJyZWplY3RlZCIsInR5cCI6ImFjayIsInYiOjF9.WORqUFtASqKnGUXK5tkKM-4iI_8BLdSl6D3uNTa8WpdzEONg3Z8nmswdsjxi8qLFgeo7ScUB1P4qsjhGX4SqzQ",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImJucnkzdHQydDRudXhwM3dhZGkzZXJ2ajJxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJyZWFzb24iOiJkaXNhYmxlZC1ieS1wb2xpY3kiLCJyZXN1bHQiOiJyZWplY3RlZCIsInR5cCI6ImFjayIsInYiOjF9.7sQA2MIBAOwKgR4RpyKPV6RbMeOrl1oqhPsMTD7SejXr9oQMzSq_AD6d9-Y572G0h7AtrG44S-Mo9vakyB7ZCw",
       "command": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
+      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEjNMYuZ1MGHT0hAnwGek3Q5D9hQDO5nEkrgFI59fWLSEXecfDZk02YcQFcu5wUbS7ASUqkne5GI4uv6OEVVDvw",
       "valid": true
     },
     {
       "name": "an ack for another command",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJyZXN1bHQiOiJhcHBsaWVkIiwidHlwIjoiYWNrIiwidiI6MX0.iJyfIFYJTFCtU7Zc9Ow1EtQKhXrcFfDeReRbtcQXGfqdaUo7Ix3x6dSORjUDd9rdr88Oabj4YGOG-D0PrI5R4A",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImJucnkzdHQydDRudXhwM3dhZGkzZXJ2ajJxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJyZXN1bHQiOiJhcHBsaWVkIiwidHlwIjoiYWNrIiwidiI6MX0.UU1LwsZKucgC1Yx-g4ZTQJlYAoKQz3Ztv6XTPLdOrNVx8SRibCVQFYp0MkDzz79IgN56U-Y_2ZQeZGY3vqc-Pw",
       "command": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
+      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEjNMYuZ1MGHT0hAnwGek3Q5D9hQDO5nEkrgFI59fWLSEXecfDZk02YcQFcu5wUbS7ASUqkne5GI4uv6OEVVDvw",
       "valid": false
     },
     {
       "name": "an ack forged by another key under this installation's id",
-      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6Im13YmQyN3BzZmEyNmxyMmt3a2k3aWl4NHlxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoibXdiZDI3cHNmYTI2bHIya3draTdpaXg0eXEiLCJyZXN1bHQiOiJhcHBsaWVkIiwidHlwIjoiYWNrIiwidiI6MX0.vnGkBhVpClZUsj0ThDCeZI4XNEgCS6PtKNWSvh4V5M0zh7Xr9jVDXd2i5oWooUCFKR70pGx_nscscAk7aU4uoQ",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImJucnkzdHQydDRudXhwM3dhZGkzZXJ2ajJxIiwidHlwIjoiZHJvcHNoaXAtYWNrK2p3cyJ9.eyJhdCI6MTc2NTU4NDAwMDAwMCwiY29tbWFuZCI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaW5zdGFsbGF0aW9uIjoiYm5yeTN0dDJ0NG51eHAzd2FkaTNlcnZqMnEiLCJyZXN1bHQiOiJhcHBsaWVkIiwidHlwIjoiYWNrIiwidiI6MX0.SUJDCXv5s-lWIqU0Pz7k04XKD337p_eL3kCBq21O3AWsmQo0_dmav8hRY1K0RgP_Nlxivu2_lKYbSyOqeV9zuA",
       "command": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
+      "installationSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEjNMYuZ1MGHT0hAnwGek3Q5D9hQDO5nEkrgFI59fWLSEXecfDZk02YcQFcu5wUbS7ASUqkne5GI4uv6OEVVDvw",
       "valid": false
     }
   ],
@@ -1192,9 +1242,9 @@
     "app": "com.squz.yourworld",
     "code": "c0dec0dec0dec0dec0dec0dec0dec0de",
     "environment": "beta",
-    "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuihIb4sZrf21X-jyBayll_pccazrYDTvi-LcMdGMgrlxOt-08L_4uNb9H6PW_0NjybrKBHGL91MXcGTc451SfQ",
-    "proof": "blWu2HhOdIfAM8ZqP7BhUeOCs_BuCEsrs7pC3t8Cr8cG6a1nhkCmcdSm9AoQOIbE5Pb_9v9kDCGAdamkYs42lQ",
-    "installation": "mwbd27psfa26lr2kwki7iix4yq",
-    "signedBytes": "{\"app\":\"com.squz.yourworld\",\"code\":\"c0dec0dec0dec0dec0dec0dec0dec0de\",\"environment\":\"beta\",\"installation\":\"mwbd27psfa26lr2kwki7iix4yq\",\"tenant\":\"yourworld2\",\"typ\":\"pairing\",\"v\":1}"
+    "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEjNMYuZ1MGHT0hAnwGek3Q5D9hQDO5nEkrgFI59fWLSEXecfDZk02YcQFcu5wUbS7ASUqkne5GI4uv6OEVVDvw",
+    "proof": "X4roMhJLEkWDIOFOOyePk4gruJB1OQY7rlyaVM0TN94EacF2aBaFhJsvXzGWg5odYrAp5Z8n6pwVJs-07d8Vgg",
+    "installation": "bnry3tt2t4nuxp3wadi3ervj2q",
+    "signedBytes": "{\"app\":\"com.squz.yourworld\",\"code\":\"c0dec0dec0dec0dec0dec0dec0dec0de\",\"environment\":\"beta\",\"installation\":\"bnry3tt2t4nuxp3wadi3ervj2q\",\"tenant\":\"yourworld2\",\"typ\":\"pairing\",\"v\":1}"
   }
 }

@@ -228,8 +228,8 @@ Verdict Protocol::check(const string& jws, Ms now, bool stored, const string& re
     auto& p = t.payload;
     if (p["typ"] != "command" || !p["id"].is_string() || !idValid(p["id"]) || !p["tenant"].is_string() ||
         !p["app"].is_string() || !p["installation"].is_string() || !p["environment"].is_string() ||
-        !p["operation"].is_string() || !p["args"].is_object() || !natural(p["iat"]) ||
-        !natural(p["exp"]) || p.size() != (p.contains("staff") ? 12 : 11))
+        !p["platform"].is_string() || !p["operation"].is_string() || !p["args"].is_object() ||
+        !natural(p["iat"]) || !natural(p["exp"]) || p.size() != (p.contains("staff") ? 13 : 12))
         return reject("malformed");
     static const std::regex staff("[0-9a-f]{16}");
     if (p.contains("staff") &&
@@ -242,6 +242,7 @@ Verdict Protocol::check(const string& jws, Ms now, bool stored, const string& re
     if (p["app"] != app) return reject("wrong-app");
     if (p["installation"] != id) return reject("wrong-installation");
     if (p["environment"] != environment) return reject("wrong-environment");
+    if (p["platform"] != platform) return reject("wrong-platform");
     if (now < 0 || start - now > skew) return reject("not-yet-valid");
     string cid = p["id"], name = p["operation"];
     if (!stored && now - end > skew) return {"expired", "", p};

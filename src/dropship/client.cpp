@@ -180,6 +180,9 @@ void Client::commands(const Json& records) {
     if (!data.contains("channel")) throw std::logic_error("Dropship not paired");
     if (!healthy || (!records.is_object() && !records.is_null()))
         throw std::runtime_error("invalid Dropship command state");
+    auto acks = request("GET", channel() + "/acks.json");
+    if (acks.status != 200 || (!acks.body.is_object() && !acks.body.is_null()))
+        throw std::runtime_error("Dropship acknowledgement read failed");
     // Sort on authenticated payloads only. Recheck immediately before
     // dispatch so earlier commands and the clock are reflected.
     std::vector<std::pair<Ms, string>> order;
@@ -196,9 +199,15 @@ void Client::commands(const Json& records) {
             if (decision.at("digest") != digest) {
                 // A resend can replace an overwritten ack, never the original outcome.
                 decision["digest"] = digest;
-                decision["pending"] = true;
-                changed = true;
+                decision.erase("frozen");
+            } else {
+                if (decision.at("pending").get<bool>() || decision.value("frozen", false)) continue;
+                auto slot = acks.body.find(id);
+                if (slot != acks.body.end() && decision.at("ack") == field(*slot, "jws")) continue;
             }
+            // A resend, deleted slot or overwritten slot needs the original signed bytes.
+            decision["pending"] = true;
+            changed = true;
             continue;
         }
         auto v = p.check(jws, now(), false, id);
@@ -265,9 +274,11 @@ void Client::commands(const Json& records) {
             } catch (const std::exception&) {
                 // Treat transport exceptions like status 0. Try every other ack first.
             }
-            if (status == 403 || status == 401)
+            if (status == 403 || status == 401) {
+                // The database closed this slot. Only a new command JWS reopens it.
+                (*it)["frozen"] = true;
                 refused = true;
-            else if (!success(status)) {
+            } else if (!success(status)) {
                 retry = true;
                 ++it;
                 continue;
@@ -367,14 +378,19 @@ void Client::pump(bool foreground) {
     }
     if (clock() < next) return;
     try {
-        auto follow = [&](const string& url, auto consume, bool refresh = false) {
+        bool refreshed = false;
+        auto poll = [&](const string& url) {
             auto event = config.transport->poll(url);
             if (event == Transport::Event::Disconnected)
                 throw std::runtime_error("Dropship disconnected");
-            if (!refresh && connected >= 0 && event != Transport::Event::Changed) return;
+            return event == Transport::Event::Changed;
+        };
+        auto follow = [&](const string& url, auto consume, bool refresh = false) {
+            if (!poll(url) && !refresh && connected >= 0) return;
             auto r = request("GET", url);
             if (r.status != 200) throw std::runtime_error("Dropship read failed");
             consume(r.body);
+            refreshed = true;
         };
         // A healthy but quiet stream can outlive maxStaleS. Only a fresh
         // read can extend the policy, never the heartbeat or a cached event.
@@ -403,7 +419,10 @@ void Client::pump(bool foreground) {
                 connected = -1;
                 return;
             }
-            follow(channel() + "/commands.json", [&](auto& j) { commands(j); });
+            // Read both snapshots on each pass, including ack-only events. The heartbeat
+            // covers a missed event without doing a synchronous GET every rendered frame.
+            bool repair = poll(channel() + "/acks.json") || refreshed || clock() >= heartbeat;
+            follow(channel() + "/commands.json", [&](auto& j) { commands(j); }, repair);
             if (dirty || connected < 0 || clock() >= heartbeat) {
                 auto caps = capabilities();
                 if (dirty || connected < 0 || caps != lastCaps) {

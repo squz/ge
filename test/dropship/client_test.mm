@@ -67,23 +67,32 @@ detail::Protocol context(const Json& c) {
 struct Fake : Transport {
     std::map<string, Json> reads, writes;
     std::map<string, int> ackStatus;
+    std::map<string, int> gets;
+    std::set<string> events;
     std::map<string, std::vector<string>> attempts;
     bool failAck = false, changed = false;
     int closes = 0, polls = 0;
     Reply request(string method, string url, Json body) override {
-        if (method == "GET") return {200, reads[url]};
-        if (url.find("/acks/") != string::npos) {
+        if (method == "GET") {
+            ++gets[url];
+            return {200, reads[url]};
+        }
+        constexpr std::string_view prefix = "/acks/";
+        if (auto pos = url.find(prefix); pos != string::npos) {
             attempts[url].push_back(body.at("jws"));
             if (failAck) return {0, {}};
             if (ackStatus.contains(url)) return {ackStatus.at(url), {}};
+            auto start = pos + prefix.size();
+            auto id = url.substr(start, url.rfind('.') - start);
+            reads[url.substr(0, pos) + "/acks.json"][id] = body;
         }
         writes[url] = body;
         if (method == "POST") return {200, {{"channel", string(32, 'f')}}};
         return {200, Json::object()};
     }
-    Event poll(string) override {
+    Event poll(string url) override {
         ++polls;
-        return changed ? Event::Changed : Event::Idle;
+        return changed || events.erase(url) ? Event::Changed : Event::Idle;
     }
     void disconnect() override { ++closes; }
 };
@@ -133,6 +142,7 @@ struct Fixture {
                 {"app", tenant.app},
                 {"installation", installation(device.spki)},
                 {"environment", device.environment},
+                {"platform", device.platform},
                 {"iat", now},
                 {"exp", now + 60'000},
                 {"operation", "entitlement.set"},
@@ -168,7 +178,7 @@ TEST_CASE("every frozen v1 command, grant, policy and ack") {
         CHECK((actual.reason == row.at("reason").get<string>()));
         if (actual.result == "rejected") reasons.insert(actual.reason);
     }
-    CHECK(reasons.size() == 14); // failed requires a real handler, below
+    CHECK(reasons.size() == 15); // failed requires a real handler, below
     for (auto& row : v.at("grants")) {
         CAPTURE(row.at("name"));
         auto& ctx = row.at("context");
@@ -225,6 +235,31 @@ TEST_CASE("grants are separate, durable, checked on every read, and expire indep
     CHECK((restarted.grantFor("base") == false));
     restarted.commands({{c, {{"jws", f.token(f.command(c, "store"))}}}});
     CHECK_FALSE(f.open().grantFor("base").has_value());
+}
+TEST_CASE("signed platform binding applies to live commands and stored grants on every query") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    auto policy = f.policy();
+    policy["grants"]["ios"] = policy["grants"]["macos"];
+    client.policy(f.token(policy));
+    auto other = f.command(a);
+    other["platform"] = "ios";
+    auto legacy = f.command(b);
+    legacy.erase("platform");
+    auto wrong = f.token(other), missing = f.token(legacy);
+    client.commands({{a, {{"jws", wrong}}}, {b, {{"jws", missing}}}});
+    CHECK(f.ack(a)["reason"] == "wrong-platform");
+    CHECK(f.ack(b)["reason"] == "malformed");
+    CHECK_FALSE(client.grantFor("base").has_value());
+    client.commands({{c, {{"jws", f.token(f.command(c))}}}});
+    REQUIRE(client.grantFor("base") == true);
+    for (const auto& invalid : {wrong, missing}) {
+        client.data["grants"]["base"] = invalid;
+        client.save();
+        CHECK_FALSE(client.grantFor("base").has_value());
+        CHECK_FALSE(f.open().grantFor("base").has_value());
+    }
 }
 TEST_CASE("policy failure, rollback and cumulative revocation survive restart") {
     Fixture f;
@@ -312,8 +347,8 @@ TEST_CASE("pairing bytes, proof and actual claim") {
     CHECK((installation(d.spki) == v.at("installation").get<string>()));
     CHECK((pairing(t, d, v.at("code")) == v.at("signedBytes").get<string>()));
     CHECK((verify(d.spki, v.at("signedBytes"), decode(v.at("proof")))));
-    // Dropship cb028d7 channel_for on the frozen proof.
-    CHECK(channelFor(decode(v.at("proof"))) == "8a1238dc4fe2dda29807f6394f272719");
+    // Dropship 76a2dc2 channel_for on the frozen proof.
+    CHECK(channelFor(decode(v.at("proof"))) == "4e95a5e2173ceebe016034a7d7127469");
     Fixture f;
     auto client = f.open();
     CHECK_FALSE(client.link("other://"));
@@ -393,6 +428,95 @@ TEST_CASE("resends after restart deliver identical applied and rejected acks wit
     records = nullptr;
     reopened.pump(true);
     CHECK(f.open().data.at("decisions").empty());
+}
+TEST_CASE("ack-only changes and quiet heartbeats repair live slots with the original bytes") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    int calls = 0;
+    client.add(vectors().at("operations")[1], [&](const Json&) {
+        ++calls;
+        return Json::object();
+    });
+    auto tune = f.command(a);
+    tune["operation"] = "tunable.set";
+    tune["args"] = {{"name", "gain"}, {"value", 2}};
+    auto commands = f.root + "/commands.json", acks = f.root + "/acks.json";
+    auto url = [&](string id) { return f.root + "/acks/" + id + ".json"; };
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+    f.net->reads[commands] = {{a, {{"jws", f.token(tune)}}}, {b, {{"jws", "invalid"}}}};
+    client.pump(true);
+    REQUIRE(f.ack(a)["result"] == "applied");
+    REQUIRE(f.ack(b)["result"] == "rejected");
+    auto& slots = f.net->reads.at(acks);
+    const auto original = slots;
+    auto& attempts = f.net->attempts;
+    slots.erase(a);
+    slots[b] = original.at(a); // valid signature, different command
+    f.net->events.insert(acks);
+    client.pump(true);
+    CHECK(slots == original);
+    CHECK(attempts.at(url(a)).size() == 2);
+    CHECK(attempts.at(url(b)).size() == 2);
+    f.net->events.insert(commands);
+    client.pump(true);
+    CHECK(f.net->gets.at(acks) == 3);
+    CHECK(attempts.at(url(a)).size() == 2);
+    CHECK(attempts.at(url(b)).size() == 2);
+    slots = nullptr;
+    f.now += 30'000;
+    client.pump(true);
+    CHECK(slots == original);
+    CHECK(calls == 1);
+    f.net->reads[commands].erase(a);
+    slots.erase(a);
+    f.net->events.insert(acks);
+    client.pump(true);
+    CHECK_FALSE(slots.contains(a));
+    CHECK(attempts.at(url(a)).size() == 3);
+    // An unreadable snapshot isn't proof that every slot is empty.
+    slots = "bad snapshot";
+    f.net->events.insert(acks);
+    CHECK_THROWS(client.pump(true));
+    CHECK(attempts.at(url(b)).size() == 3);
+    slots = nullptr;
+    f.now += 2'000;
+    client.pump(true);
+    CHECK(slots.at(b) == original.at(b));
+    CHECK_FALSE(slots.contains(a));
+}
+TEST_CASE("a refused repair stays undelivered across restart until a command resend") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    Json records = {{a, {{"jws", "invalid"}}}, {b, {{"jws", "invalid"}}}};
+    client.commands(records);
+    auto& slots = f.net->reads.at(f.root + "/acks.json");
+    const auto original = slots;
+    const auto url = f.root + "/acks/" + a + ".json";
+    slots[a] = {{"jws", "overwritten"}};
+    slots.erase(b);
+    f.net->ackStatus[url] = 403;
+    client.commands(records);
+    CHECK(f.notice == "ACKNOWLEDGEMENT REFUSED");
+    CHECK(slots.at(a) != original.at(a));
+    CHECK(slots.at(b) == original.at(b));
+    f.net->ackStatus.clear();
+    auto reopened = f.open();
+    CHECK(reopened.data.at("decisions").at(a).at("frozen") == true);
+    reopened.commands(records);
+    CHECK(f.net->attempts.at(url).size() == 2);
+    records[a]["jws"] = f.token(f.command(a));
+    reopened.commands(records);
+    CHECK(f.net->attempts.at(url).size() == 3);
+    CHECK(slots == original);
+    slots.erase(a);
+    f.net->ackStatus[url] = 503;
+    CHECK_THROWS(reopened.commands(records));
+    f.net->ackStatus.clear();
+    f.open().commands(records);
+    CHECK(slots == original);
+    CHECK(f.net->attempts.at(url).size() == 5);
 }
 TEST_CASE("a 403 stops retries and a transient failure cannot block later acks") {
     Fixture f;
@@ -525,7 +649,7 @@ TEST_CASE("malformed type, lifetime, signature order and reserved registration")
     auto spec = vectors().at("operations")[0];
     CHECK_THROWS(client.add(spec, [](const Json&) { return Json::object(); }));
     auto cmd = f.command(a);
-    for (auto field : {"v", "iat", "exp", "args", "id", "staff"}) {
+    for (auto field : {"v", "iat", "exp", "args", "id", "staff", "platform"}) {
         auto invalid = cmd;
         invalid[field] = true;
         CHECK(client.protocol.check(f.token(invalid), f.now).reason == "malformed");
