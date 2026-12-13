@@ -133,23 +133,36 @@ TEST_CASE("SystemEdgeGuard: a back swipe inward from either side never reaches t
     CHECK(sdl.got.empty());
 }
 
-TEST_CASE("SystemEdgeGuard: a sideways drag along the bottom strip is the game's") {
+TEST_CASE("SystemEdgeGuard: a sideways drag along the bottom strip is the system's quick switch") {
+    // On the lab Pixel Tablet this gesture switched to the previous app; the
+    // game must not rotate under it.
     auto g = pixelGuard();
     Sdl sdl{g};
     sdl.down(1, 100, 905);
+    sdl.move(1, 130, 904);
+    sdl.move(1, 300, 903);
+    sdl.up(1, 300, 903, true);
+    sdl.pumpEnd();
+    CHECK(sdl.got.empty());
+}
+
+TEST_CASE("SystemEdgeGuard: a drag along the top strip is the game's") {
+    SystemEdgeGuard g;
+    g.setZones(EdgeZones{24 / kW, 24 / kW, 40 / kH, 32 / kH}, kW, kH);
+    Sdl sdl{g};
+    sdl.down(1, 100, 10);
     CHECK(sdl.got.empty());  // still deciding
-    sdl.move(1, 130, 904);   // along the edge, past the slop
+    sdl.move(1, 140, 12);    // along the edge, past the slop
     REQUIRE(sdl.count(SDL_EVENT_FINGER_DOWN) == 1);
     CHECK(sdl.count(SDL_EVENT_FINGER_MOTION) == 1);
-    sdl.move(1, 200, 880);
-    sdl.up(1, 200, 880);
+    sdl.move(1, 200, 30);
+    sdl.up(1, 200, 30);
     sdl.pumpEnd();
     CHECK(sdl.count(SDL_EVENT_FINGER_MOTION) == 2);
     CHECK(sdl.fingerBalance() == 0);
     CHECK(sdl.mouseBalance() == 0);
-    // The down arrives where the finger first touched.
     for (const auto& e : sdl.got)
-        if (e.type == SDL_EVENT_FINGER_DOWN) CHECK(e.tfinger.y == doctest::Approx(905 / kH));
+        if (e.type == SDL_EVENT_FINGER_DOWN) CHECK(e.tfinger.y == doctest::Approx(10 / kH));
 }
 
 TEST_CASE("SystemEdgeGuard: a drag down the side strip (along the edge) is the game's") {

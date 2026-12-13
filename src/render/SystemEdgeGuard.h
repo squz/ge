@@ -12,11 +12,12 @@
 // app was put away (YourWorld2 4.0.0, 2026-12-13).
 //
 // So such a touch is held back from the app until it shows what it is:
-// - it moves past the touch slop *toward* the system gesture (up from the
-//   bottom, down from the top, inward from a side): it is the system's, and
-//   the app sees nothing of it;
-// - it moves past the slop mostly along the edge, or away from it: it is
-//   the game's, and the app receives its down and then its moves;
+// - it moves past the touch slop the way a system gesture goes (up or
+//   along the bottom edge: home, recents, quick switch; down from the top;
+//   inward from a side): it is the system's, and the app sees nothing of it;
+// - it moves past the slop along a side or top edge, or away from the
+//   edge: it is the game's, and the app receives its down and then its
+//   moves;
 // - another finger touches while it is held: a pinch or other multi-touch
 //   gesture, which no system edge gesture is, so it is the game's;
 // - it lifts within the slop: a tap, delivered whole at lift.
@@ -210,7 +211,11 @@ private:
     // system gesture of the zone it started in goes.
     bool towardSystem(float x, float y, float dx, float dy) const {
         const float ax = std::fabs(dx), ay = std::fabs(dy);
-        if (y > 1.0f - zones_.bottom && dy < 0 && ay >= ax) return true;  // up
+        // The bottom strip has two gestures: up (home, recents) and along
+        // the edge (quick switch between apps; a sideways drag there switched
+        // the lab Pixel Tablet to the previous app, 2026-12-14). Only a move
+        // down, off the bottom, is not a system gesture.
+        if (y > 1.0f - zones_.bottom && !(dy > 0 && ay >= ax)) return true;
         if (y < zones_.top && dy > 0 && ay >= ax) return true;            // down
         if (x < zones_.left && dx > 0 && ax >= ay) return true;           // right
         if (x > 1.0f - zones_.right && dx < 0 && ax >= ay) return true;   // left
