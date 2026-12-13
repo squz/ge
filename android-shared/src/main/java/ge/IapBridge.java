@@ -321,6 +321,12 @@ public class IapBridge implements PurchasesUpdatedListener {
 
     // ── Entitlement query ──────────────────────────────────────────────
 
+    public void timeBuyCheck(long op, int timeoutMs) {
+        ui.postDelayed(() -> {
+            if (!shutDown) nativeOnBuyDeadline(op);
+        }, timeoutMs);
+    }
+
     public void queryPurchases(long qid, int timeoutMs) {
         onUi(() -> {
             if (gate == null) {
@@ -609,6 +615,7 @@ public class IapBridge implements PurchasesUpdatedListener {
     // ── JNI hooks — defined in src/iap_android.cpp ─────────────────────
     private static native void nativeOnBillingReady();
     private static native void nativeOnForeground();
+    private static native void nativeOnBuyDeadline(long op);
     private static native void nativeOnProductFetched(
             String sku, String title, String description, String price, String currency);
     private static native void nativeOnPurchaseResult(

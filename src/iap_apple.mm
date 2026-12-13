@@ -168,6 +168,7 @@ struct AppleStore : Store {
     id<GEStoreKit2Bridge> __strong                      bridge   = nil;
     NSObject<GEStoreKit2Listener>* __strong             listener = nil;
     id __strong                                         foregroundObserver = nil;
+    id __strong                                         resignObserver = nil;
 
     AppleStore();
     ~AppleStore() override;
@@ -324,10 +325,19 @@ AppleStore::AppleStore() {
                     object:nil
                      queue:[NSOperationQueue mainQueue]
                 usingBlock:^(NSNotification*) { this->onForeground(); }];
+    resignObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"UIApplicationWillResignActiveNotification"
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification*) {
+                    std::lock_guard lock(this->mu);
+                    this->ledger.resignActive();
+                }];
 }
 
 AppleStore::~AppleStore() {
     if (foregroundObserver) [[NSNotificationCenter defaultCenter] removeObserver:foregroundObserver];
+    if (resignObserver) [[NSNotificationCenter defaultCenter] removeObserver:resignObserver];
     [bridge stop];
     if (listener) {
         ((GEStoreKit2ListenerImpl*)listener).owner = nullptr;
@@ -394,6 +404,7 @@ std::vector<LocalisedProduct> AppleStore::products() const {
 
 void AppleStore::buy(Operation op, const std::string& id, BuyCallback cb) {
     Effects e;
+    bool checking;
     {
         std::lock_guard lock(mu);
         e = ledger.beginBuy(op, id, std::move(cb), [this, id, op] {
@@ -403,6 +414,18 @@ void AppleStore::buy(Operation op, const std::string& id, BuyCallback cb) {
                 platformId = platformSkuByLocal.at(id);
             }
             [bridge purchase:[NSString stringWithUTF8String:platformId.c_str()] op:op];
+        });
+        checking = ledger.checkingBuy(op);
+    }
+    if (checking) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)kQueryTimeoutMs * NSEC_PER_MSEC),
+                       dispatch_get_main_queue(), ^{
+            Effects expired;
+            {
+                std::lock_guard lock(this->mu);
+                expired = this->ledger.expireCheck(op);
+            }
+            this->run(std::move(expired));
         });
     }
     run(std::move(e));

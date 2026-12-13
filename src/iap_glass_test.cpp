@@ -287,3 +287,38 @@ TEST_CASE("iap glass: entitlements are per session") {
     CHECK(store->owned("pro"));
     detail::glassResetForTest();
 }
+
+TEST_CASE("iap glass: restoring a covering bundle blocks duplicate simulated checkout") {
+    Fixture f;
+    f.store->setCatalogue({{.id = "pack", .coveredBy = {"pro", "legacy"}}});
+    CHECK(f.store->ownership("unknown") == iap::Ownership::Unavailable);
+    CHECK(f.store->ownership("pack") == iap::Ownership::Unavailable);
+    std::optional<iap::Result> got;
+    auto capture = [&](iap::Result r) { got = r; };
+    f.store->buy(1, "pack", capture);
+    REQUIRE(got);
+    CHECK(got->error == "ownershipUnconfirmed");
+    CHECK(f.glass.sent.empty());
+    f.store->setCatalogue({{.id = "legacy"}});
+    f.store->restore(2, {});
+    CHECK(f.store->ownership("pack") == iap::Ownership::Checking);
+    got.reset();
+    f.store->buy(3, "pack", capture);
+    REQUIRE(got);
+    CHECK(got->error == "ownershipUnconfirmed");
+    f.answer(wire::kIapStatusRestored, {}, {"legacy"});
+    CHECK(f.store->owned("pack"));
+    for (const auto& id : {"pack", "legacy"}) {
+        got.reset();
+        f.store->buy(4, id, [&](iap::Result r) {
+            CHECK(f.store->owned(id));
+            got = r;
+        });
+        REQUIRE(got);
+        CHECK(got->ok);
+        CHECK(got->alreadyOwned);
+    }
+    CHECK(f.glass.sent.size() == 1);
+    f.store->testingSetOwned("legacy", false);
+    CHECK(f.store->ownership("pack") == iap::Ownership::Unowned);
+}

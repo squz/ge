@@ -122,6 +122,12 @@ bool owned(const std::string& id);
 // Presentation state for a non-consumable. Cached access stays Owned
 // during a check or outage. Only Unowned means the store confirmed
 // absence. Unavailable is retryable via restore(). Poll like owned().
+// On Apple a complete Transaction.currentEntitlements walk is the source
+// of truth, including an empty walk after a refund. It says nothing about
+// network reachability or whether a product price has loaded. A timed-out
+// or unverified walk cannot establish absence. Apple keeps transactions
+// current automatically. Only call restore() on explicit user request:
+// AppStore.sync can prompt for authentication.
 enum class Ownership { Checking, Owned, Unowned, Unavailable };
 Ownership ownership(const std::string& id);
 
