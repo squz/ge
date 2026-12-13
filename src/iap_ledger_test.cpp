@@ -39,6 +39,7 @@ struct Rig {
     Set                          disk;        // what persist() last wrote
     int                          writes = 0;
     int                          changes = 0;
+    int                          checkouts = 0;
     QueryId                      query = 0;   // started and not yet answered (by the rig)
     SyncId                       sync = 0;
     std::vector<QueryId>         queriesStarted;
@@ -60,6 +61,7 @@ struct Rig {
             query = e.startQuery;
             queriesStarted.push_back(query);
         }
+        if (e.launchPurchase) e.launchPurchase();
         for (auto& c : e.calls) {
             answers[c.result.op].push_back(c.result);
             if (c.cb) c.cb(c.result);
@@ -70,6 +72,10 @@ struct Rig {
 
     // Convenience drivers.
     void catalogue() { apply(L.catalogueMapped(true)); }
+    void playBuy(Operation op, const std::string& id = "pro",
+                 EntitlementLedger::Clock::time_point now = EntitlementLedger::Clock::now()) {
+        apply(L.beginPlayBuy(op, id, {}, [this] { ++checkouts; }, now));
+    }
     bool buy(Operation op, const std::string& id) {
         Effects e;
         bool launch = L.beginBuy(op, id, {}, e);
@@ -557,7 +563,144 @@ TEST_CASE("ITEM_ALREADY_OWNED reconciles and answers the buy by ownership") {
     REQUIRE(r.query != 0);
     r.finishQuery({"pro"});
     CHECK(r.only(120).ok);
+    CHECK(r.only(120).alreadyOwned);
     CHECK(r.L.owned("pro"));
+}
+
+TEST_CASE("a known non-consumable never opens checkout, including during launch") {
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    r.playBuy(1);
+    CHECK(r.checkouts == 0);
+    CHECK(r.only(1).ok);
+    CHECK(r.only(1).alreadyOwned);
+    CHECK(r.L.openBuys() == 0);
+    r.finishQuery({}); // confirmed refund
+    r.playBuy(2);
+    r.finishQuery({});
+    REQUIRE(r.checkouts == 1);
+    r.apply(r.L.purchaseResult(2, "pro", {PurchaseOutcome::Purchased, {}}));
+    CHECK_FALSE(r.only(2).alreadyOwned);
+}
+
+TEST_CASE("Play Buy before launch reconciliation cannot outrun ownership") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.playBuy(1);
+    CHECK(r.checkouts == 0);
+    r.playBuy(2);
+    CHECK(r.only(2).error == "purchaseInProgress");
+    SUBCASE("launch finds it") { r.finishQuery({"pro"}); }
+    SUBCASE("launch missed it, fresh query finds it") {
+        r.finishQuery({});
+        CHECK(r.checkouts == 0);
+        REQUIRE(r.query != 0);
+        r.finishAddOnly({"pro"});
+    }
+    SUBCASE("purchase completes on another device") { r.apply(r.L.liveTransaction("pro")); }
+    CHECK(r.only(1).ok);
+    CHECK(r.only(1).alreadyOwned);
+    CHECK(r.disk.contains("pro"));
+    CHECK(r.checkouts == 0);
+}
+
+TEST_CASE("Play Buy requires a timely, authoritative absence and no pending payment") {
+    Rig r(kAndroid, {"gold"});
+    r.catalogue();
+    r.finishQuery({"gold"});
+    using Clock = EntitlementLedger::Clock;
+    auto start = Clock::now();
+    SUBCASE("too late") {
+        r.playBuy(1, "pro", start - std::chrono::milliseconds(kQueryTimeoutMs));
+        r.finishQuery({"gold"});
+    }
+    SUBCASE("app left during check") {
+        r.playBuy(1);
+        r.apply(r.L.foreground());
+        r.finishQuery({"gold"});
+        r.finishQuery({"gold"});
+    }
+    SUBCASE("failed query") {
+        r.playBuy(1);
+        r.finishQuery({}, false, "timeout");
+    }
+    SUBCASE("unconfirmed even when another item is found") {
+        r.playBuy(1);
+        r.finishAddOnly({"gold"});
+    }
+    SUBCASE("pending payment") {
+        r.playBuy(1);
+        r.L.queryPending(r.query, "pro");
+        r.finishQuery({"gold"});
+        CHECK(r.only(1).error == "pending");
+    }
+    CHECK_FALSE(r.only(1).ok);
+    CHECK_FALSE(r.L.owned("pro"));
+    CHECK(r.L.owned("gold"));
+    CHECK(r.checkouts == 0);
+}
+
+TEST_CASE("Play opens once after a fresh miss, cancellation and genuine failures stay distinct") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    r.playBuy(1);
+    CHECK(r.checkouts == 0);
+    r.finishQuery({});
+    REQUIRE(r.checkouts == 1);
+    SUBCASE("cancel") {
+        r.apply(r.L.purchaseResult(1, "pro", playbilling::classify(playbilling::kUserCanceled, 0)));
+        CHECK(r.only(1).error == "userCancelled");
+    }
+    SUBCASE("error") {
+        r.apply(r.L.purchaseResult(1, "pro", playbilling::classify(playbilling::kError, 0)));
+        CHECK(r.only(1).error == "billingError 6");
+    }
+    CHECK_FALSE(r.only(1).alreadyOwned);
+    CHECK_FALSE(r.L.owned("pro"));
+}
+
+TEST_CASE("already-owned waits for a fresh query for this SKU, never grants by response code") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(1, "pro"));
+    r.apply(r.L.foreground());
+    const auto stale = r.query;
+    r.apply(r.L.purchaseResult(1, "pro", playbilling::classify(
+        playbilling::kItemAlreadyOwned, playbilling::kUnspecifiedState)));
+    CHECK_FALSE(r.L.owned("pro"));
+    r.finishQuery({"gold"});
+    CHECK(r.answers.empty());
+    REQUIRE(r.query > stale);
+    r.L.queryCredit(stale, "pro");
+    SUBCASE("another product") { r.finishQuery({"gold"}); }
+    SUBCASE("unloaded Play") { r.finishAddOnly({}); }
+    SUBCASE("timeout") { r.finishQuery({"pro"}, false, "timeout"); }
+    CHECK_FALSE(r.only(1).ok);
+    CHECK(r.only(1).alreadyOwned);
+    CHECK_FALSE(r.L.owned("pro"));
+    CHECK(r.L.owned("gold"));
+}
+
+TEST_CASE("an ownership report racing a credit still reconciles and respects a refund") {
+    Rig r(kAndroid);
+    r.catalogue();
+    REQUIRE(r.buy(1, "pro"));
+    r.finishQuery({"pro"});
+    r.apply(r.L.purchaseResult(1, "pro", {PurchaseOutcome::AlreadyOwned, "alreadyOwned"}));
+    REQUIRE(r.query != 0);
+    SUBCASE("network failure preserves verified access") {
+        r.finishQuery({}, false, "timeout");
+        CHECK(r.L.owned("pro"));
+    }
+    SUBCASE("refund wins") {
+        r.apply(r.L.revoked("pro"));
+        r.finishQuery({"pro"});
+        CHECK_FALSE(r.L.owned("pro"));
+    }
+    CHECK(r.only(1).ok == r.L.owned("pro"));
+    CHECK(r.only(1).alreadyOwned);
 }
 
 TEST_CASE("unknown products are refused at once") {

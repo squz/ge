@@ -45,6 +45,7 @@
 #include <ge/iap.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -120,6 +121,7 @@ struct Effects {
     EntitlementSet      persistSet;
     QueryId             startQuery = 0;    // start the store's entitlement query with this id
     SyncId              startSync  = 0;    // Apple: start AppStore.sync with this id
+    std::function<void()> launchPurchase;   // Play: only after checking ownership
     std::vector<Call>   calls;
     bool                changed = false;   // owned() answers changed
 
@@ -127,6 +129,7 @@ struct Effects {
         if (o.persist) { persist = true; persistSet = std::move(o.persistSet); }
         if (o.startQuery) startQuery = o.startQuery;
         if (o.startSync)  startSync  = o.startSync;
+        if (o.launchPurchase) launchPurchase = std::move(o.launchPurchase);
         for (auto& c : o.calls) calls.push_back(std::move(c));
         changed |= o.changed;
     }
@@ -173,6 +176,13 @@ public:
         const QueryId fresh = freshQuery();
         if (opts_.settleBuysOnForeground) {
             for (auto& [op, b] : buys_) {
+                if (b.checkout) {
+                    // Never open a deferred payment sheet after the player
+                    // left the game. The reconcile can still return access.
+                    b.checkout = {};
+                    b.settleAfter = fresh;
+                    b.settleError = "ownershipUnconfirmed";
+                }
                 if (b.settleAfter == 0) {
                     b.settleAfter = fresh;
                     b.settleError = "interrupted";
@@ -197,10 +207,16 @@ public:
     // ── Buy ──────────────────────────────────────────────────────────────
 
     // Returns true when the store should launch the platform purchase for
-    // `op`. False means the buy was refused and its callback is in `e`.
+    // `op`. False means the buy was answered here and its callback is in `e`.
     bool beginBuy(Operation op, const std::string& id, BuyCallback cb, Effects& e) {
         if (!known(id)) {
             e.calls.push_back({std::move(cb), failure(op, id, "unknown product")});
+            return false;
+        }
+        // Ownership may have arrived between the offer and this call.
+        if (types_.at(id) == Type::NonConsumable && owned(id)) {
+            e.calls.push_back({std::move(cb), {.ok = true, .id = id, .error = {},
+                                              .op = op, .alreadyOwned = true}});
             return false;
         }
         if (!buys_.empty()) {
@@ -214,6 +230,26 @@ public:
         return true;
     }
 
+    // All Play games use this entry point. A negative cache (even after
+    // launch) cannot tell us about another device. Only a fresh, authoritative
+    // absence permits checkout, and only within the original tap's lifetime.
+    using Clock = std::chrono::steady_clock;
+    Effects beginPlayBuy(Operation op, const std::string& id, BuyCallback cb,
+                         std::function<void()> checkout, Clock::time_point now = Clock::now()) {
+        Effects e;
+        if (!beginBuy(op, id, std::move(cb), e)) return e;
+        if (types_.at(id) != Type::NonConsumable) {
+            e.launchPurchase = std::move(checkout);
+            return e;
+        }
+        Buy& b = buys_.at(op);
+        b.checkout = std::move(checkout);
+        b.deadline = now + std::chrono::milliseconds(kQueryTimeoutMs);
+        b.settleAfter = freshQuery();
+        ensureQuery(b.settleAfter, e);
+        return e;
+    }
+
     // The platform answered buy `op`. op == 0, or an op no longer open, is an
     // unsolicited report: a Purchased one still credits and completes any buy
     // still open for that product; anything else is ignored.
@@ -224,7 +260,7 @@ public:
         if (r.outcome == PurchaseOutcome::Purchased && nonConsumable) credit(id, e);
 
         auto it = op ? buys_.find(op) : buys_.end();
-        if (it == buys_.end()) {
+        if (it == buys_.end() || it->second.id != id) {
             if (r.outcome == PurchaseOutcome::Purchased) completeBuysFor(id, e);
             return e;
         }
@@ -233,16 +269,12 @@ public:
             finishBuy(it, {.ok = true, .id = id, .error = {}, .op = op}, e);
             break;
         case PurchaseOutcome::AlreadyOwned:
-            if (nonConsumable && owned(id)) {
-                finishBuy(it, {.ok = true, .id = id, .error = {}, .op = op}, e);
-            } else {
-                // Bought on another device or before a reinstall, and our set
-                // has not caught up. Reconcile, then answer by ownership.
-                const QueryId fresh = freshQuery();
-                it->second.settleAfter = fresh;
-                it->second.settleError = r.error.empty() ? "alreadyOwned" : r.error;
-                ensureQuery(fresh, e);
-            }
+            // A resume query can predate this report. Always reconcile after
+            // it, including when an earlier snapshot has credited the item.
+            it->second.alreadyOwned = true;
+            it->second.settleAfter = freshQuery();
+            it->second.settleError = "alreadyOwned";
+            ensureQuery(it->second.settleAfter, e);
             break;
         default:
             finishBuy(it, failure(op, id, r.error.empty() ? "failed" : r.error), e);
@@ -314,6 +346,10 @@ public:
     // ── Query traffic ────────────────────────────────────────────────────
 
     // A product the store credits in query `id` (ignored unless outstanding).
+    void queryPending(QueryId id, const std::string& product) {
+        if (id && id == outstanding_ && known(product)) pendingPayments_.insert(product);
+    }
+
     void queryCredit(QueryId id, const std::string& product) {
         if (id == 0 || id != outstanding_ || !known(product)) return;
         if (types_.at(product) == Type::Consumable) return;
@@ -357,13 +393,31 @@ public:
 
         for (auto it = buys_.begin(); it != buys_.end();) {
             Buy& b = it->second;
-            if (b.settleAfter == 0 || b.settleAfter > id) { ++it; continue; }
             const Operation op = it->first;
+            if (b.checkout && owned(b.id)) {
+                // Even a launch query already in flight can prove ownership.
+                it = finishBuy(it, {.ok = true, .id = b.id, .error = {}, .op = op}, e);
+                continue;
+            }
+            if (b.settleAfter == 0 || b.settleAfter > id) { ++it; continue; }
+            if (b.checkout) {
+                if (ok && pendingPayments_.contains(b.id)) {
+                    it = finishBuy(it, failure(op, b.id, "pending"), e);
+                } else if (!ok || trust != QueryTrust::Full || Clock::now() >= b.deadline) {
+                    it = finishBuy(it, failure(op, b.id, "ownershipUnconfirmed"), e);
+                } else {
+                    b.settleAfter = 0;
+                    e.launchPurchase = std::exchange(b.checkout, {});
+                    ++it;
+                }
+                continue;
+            }
             Result r = owned(b.id) ? Result{.ok = true, .id = b.id, .error = {}, .op = op}
                                    : failure(op, b.id, ok ? b.settleError : b.settleError + ": " + why);
             it = finishBuy(it, std::move(r), e);
         }
 
+        pendingPayments_.clear();
         QueryId need = 0;
         for (const auto& w : restoresAwaitingQuery_) need = need ? std::min(need, w.minQuery) : w.minQuery;
         for (const auto& [_, b] : buys_) {
@@ -386,6 +440,9 @@ private:
         BuyCallback cb;
         QueryId     settleAfter = 0;    // nonzero: answer by ownership after this query
         std::string settleError;
+        bool alreadyOwned = false;
+        std::function<void()> checkout;
+        Clock::time_point deadline{};
     };
 
     static Result failure(Operation op, std::string id, std::string why) {
@@ -421,6 +478,7 @@ private:
     }
 
     std::map<Operation, Buy>::iterator finishBuy(std::map<Operation, Buy>::iterator it, Result r, Effects& e) {
+        r.alreadyOwned = it->second.alreadyOwned || (r.ok && it->second.checkout);
         e.calls.push_back({std::move(it->second.cb), std::move(r)});
         return buys_.erase(it);
     }
@@ -442,6 +500,7 @@ private:
     QueryId                                outstanding_ = 0;
     QueryId                                rerun_       = 0;   // a query with id >= this must follow
     EntitlementSet                         pending_;           // credited by the outstanding query
+    EntitlementSet                         pendingPayments_;   // not credited, do not sell again
     std::unordered_map<std::string, bool>  during_;            // live credit/revoke during it
 
     SyncId                                 nextSync_        = 1;
@@ -460,6 +519,7 @@ void runEffects(Effects&& e, Platform& p) {
     if (e.persist)    p.persist(e.persistSet);
     if (e.startSync)  p.startSync(e.startSync);
     if (e.startQuery) p.startQuery(e.startQuery);
+    if (e.launchPurchase) e.launchPurchase();
     for (auto& c : e.calls) p.deliver(std::move(c));
     if (e.changed)    p.changed();
 }

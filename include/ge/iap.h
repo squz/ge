@@ -95,6 +95,10 @@ struct Result {
     std::string id;
     std::string error;        // Populated when !ok
     Operation   op       = 0; // The buy()/restore() this answers
+    // A non-consumable was already held or the store reported it owned.
+    // This distinguishes recovery from a new payment. It is never proof
+    // of access: check owned() before showing a confirmation.
+    bool        alreadyOwned = false;
 };
 
 using BuyCallback     = std::function<void(Result)>;
@@ -125,6 +129,9 @@ std::vector<LocalisedProduct> products();
 // onEntitlementsChanged); "purchaseInProgress" (another buy is open);
 // "interrupted" (the purchase sheet closed without an answer — owned() and
 // onEntitlementsChanged still report it if it went through).
+// Play checks non-consumables before checkout. "ownershipUnconfirmed"
+// means the check could not establish absence and no sheet was opened.
+// Result::alreadyOwned distinguishes recovery from a new purchase.
 // May fire synchronously (StubStore) or asynchronously (platform stores).
 // Callback runs on the game thread. Returns the call's Operation id.
 Operation buy(const std::string& id, BuyCallback cb);

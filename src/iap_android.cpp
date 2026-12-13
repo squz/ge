@@ -155,6 +155,7 @@ struct AndroidStore : Store {
     bool owned(const std::string&) const override;
     std::vector<LocalisedProduct> products() const override;
     void buy(Operation, const std::string&, BuyCallback) override;
+    void launchPurchase(Operation, const std::string&);
     void restore(Operation, RestoreCallback) override;
 
     void testingSetOwned(const std::string&, bool) override {
@@ -369,15 +370,19 @@ std::vector<LocalisedProduct> AndroidStore::products() const {
 
 void AndroidStore::buy(Operation op, const std::string& id, BuyCallback cb) {
     Effects e;
-    std::string platformId;
-    bool launch;
     {
         std::lock_guard lock(mu);
-        launch = ledger.beginBuy(op, id, std::move(cb), e);
-        if (launch) platformId = platformSkuByLocal.at(id);
+        e = ledger.beginPlayBuy(op, id, std::move(cb), [this, op, id] { launchPurchase(op, id); });
     }
     run(std::move(e));
-    if (!launch) return;
+}
+
+void AndroidStore::launchPurchase(Operation op, const std::string& id) {
+    std::string platformId;
+    {
+        std::lock_guard lock(mu);
+        platformId = platformSkuByLocal.at(id);
+    }
     // 🎯T241: Java posts the billing flow to the UI thread; a launch failure
     // comes back through nativeOnPurchaseResult with this op.
     ScopedEnv env;
@@ -565,9 +570,10 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnPurchaseFailed(
     g_instance->run(std::move(e));
 }
 
-// A product query `qid` found purchased.
-JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryEntitlement(JNIEnv* env, jclass, jlong qid,
-                                                                  jstring sku) {
+// Pending payments block a duplicate checkout but confer no entitlement.
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryPurchase(JNIEnv* env, jclass, jlong qid,
+                                                              jstring sku, jint state) {
+    using namespace ge::iap::detail;
     if (!g_instance) return;
     const std::string skuStr = jstr(env, sku);
     const std::string localId = g_instance->localIdFor(skuStr);
@@ -576,7 +582,8 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryEntitlement(JNIEnv* env, j
         return;
     }
     std::lock_guard lock(g_instance->mu);
-    g_instance->ledger.queryCredit(static_cast<ge::iap::detail::QueryId>(qid), localId);
+    if (state == playbilling::kPurchased) g_instance->ledger.queryCredit(qid, localId);
+    else if (state == playbilling::kPending) g_instance->ledger.queryPending(qid, localId);
 }
 
 // Query `qid` ended: ok, failed, or timed out.

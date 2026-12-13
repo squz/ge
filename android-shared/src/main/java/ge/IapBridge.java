@@ -394,8 +394,7 @@ public class IapBridge implements PurchasesUpdatedListener {
                         + (p.isAcknowledged() ? " acknowledged" : " unacknowledged"));
                 // A PENDING purchase is not an entitlement yet; it arrives
                 // through onPurchasesUpdated or a later query when it clears.
-                if (p.getPurchaseState() != Purchase.PurchaseState.PURCHASED) continue;
-                for (String sku : p.getProducts()) nativeOnQueryEntitlement(qid, sku);
+                for (String sku : p.getProducts()) nativeOnQueryPurchase(qid, sku, p.getPurchaseState());
                 offerAck(p);
             }
             finishQuery(qid, true, "", authoritative);
@@ -413,6 +412,10 @@ public class IapBridge implements PurchasesUpdatedListener {
 
     public void launchPurchase(long op, String sku) {
         onUi(() -> {
+            if (!resumed || shutDown) {
+                nativeOnPurchaseFailed(op, sku, "ownershipUnconfirmed");
+                return;
+            }
             ProductDetails pd = productsBySku.get(sku);
             if (pd == null) {
                 nativeOnPurchaseFailed(op, sku, client.isReady()
@@ -611,7 +614,7 @@ public class IapBridge implements PurchasesUpdatedListener {
     private static native void nativeOnPurchaseResult(
             long op, String sku, int responseCode, int purchaseState, String debugMessage);
     private static native void nativeOnPurchaseFailed(long op, String sku, String error);
-    private static native void nativeOnQueryEntitlement(long qid, String sku);
+    private static native void nativeOnQueryPurchase(long qid, String sku, int state);
     private static native void nativeOnQueryFinished(long qid, boolean ok, String error,
                                                      boolean authoritative);
     private static native boolean nativeAckBegin(String token);
