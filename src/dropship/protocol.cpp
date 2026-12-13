@@ -202,9 +202,11 @@ string Protocol::adopt(const string& jws, Ms now) {
     return {};
 }
 
+Ms Protocol::policyLifetime() const {
+    return policy.is_object() ? std::min(7 * day, policy.at("maxStaleS").get<Ms>() * 1000) : 0;
+}
 bool Protocol::enabled(Ms now) const {
-    if (!policy.is_object() || confirmed < 0 || now < confirmed ||
-        now - confirmed > std::min(7 * day, policy.at("maxStaleS").get<Ms>() * 1000))
+    if (!policy.is_object() || confirmed < 0 || now < confirmed || now - confirmed > policyLifetime())
         return false;
     auto& platforms = policy.at("grants");
     if (!platforms.contains(platform)) return false;

@@ -46,5 +46,7 @@ bool handleLink(const std::string&);
 void registerOperation(Json spec, Handler);
 void pump(bool foreground = true);
 Json capabilities();
+// IAP ownership override callback. Only owned() may use this. nullopt
+// preserves the store answer, including before install or on failure.
 std::optional<bool> grantFor(const std::string& product);
 } // namespace ge::dropship
