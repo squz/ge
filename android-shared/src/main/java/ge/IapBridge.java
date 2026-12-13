@@ -16,10 +16,20 @@
 // Requests carry ids. launchPurchase(op, sku) answers with op; a purchase Play
 // reports with no flow of ours open (a pending purchase that completed, one
 // made while the app was away) answers with op 0. queryPurchases(qid, ms)
-// answers exactly once with qid: with the result, a failure, or "timeout"
-// after ms. A query asked for while disconnected is held (one slot: native
-// never has two outstanding) and runs when the connection comes up, inside
-// the same timeout.
+// answers exactly once with qid: with the result, a failure, or a timeout
+// after ms. A query asked for before the store is ready is held (one slot:
+// native never has two outstanding) and runs when it is, inside the same
+// timeout.
+//
+// "Ready" means connected AND Play has returned product details for this
+// app's catalogue. Right after a fresh install Play can connect at once yet
+// not have loaded the app: product details come back PRODUCT_NOT_FOUND and
+// queryPurchasesAsync answers OK with an empty list, though the account owns
+// the product (lab ASUS, Play internal vc5, 2026-12-13). That empty answer is
+// not "not owned", it is "not known yet", and native would replace the
+// owned set with it. So no purchases query runs until the catalogue has been
+// fetched; product details are retried with backoff until they arrive, and
+// arriving reports nativeOnBillingReady so native reconciles at once.
 //
 // Lifecycle: the bridge reconnects with backoff when Play disconnects, and
 // reports resume (nativeOnForeground) so native reconciles. Acknowledgements
@@ -32,6 +42,7 @@ package ge;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -62,6 +73,8 @@ public class IapBridge implements PurchasesUpdatedListener {
     private static final String TAG = "ge.iap";
     private static final long RECONNECT_FIRST_MS = 1_000;
     private static final long RECONNECT_MAX_MS   = 60_000;
+    private static final long PRODUCTS_RETRY_FIRST_MS = 1_000;
+    private static final long PRODUCTS_RETRY_MAX_MS   = 30_000;
 
     private final Activity activity;
     private final BillingClient client;
@@ -79,16 +92,27 @@ public class IapBridge implements PurchasesUpdatedListener {
     private String inFlightSku;
     // Queries that have not answered yet (each answers exactly once).
     private final Set<Long> openQueries = new HashSet<>();
-    // A query asked for while disconnected; runs when the connection is up.
+    // A query asked for before the store was ready; runs when it is.
     private long heldQuery;
     private boolean connecting;
     private long reconnectDelayMs = RECONNECT_FIRST_MS;
+    // Play has returned details for at least one catalogue product, so it has
+    // this app's data loaded and a purchases query answers for real.
+    private boolean catalogueLoaded;
+    private boolean productFetchInFlight;
+    private boolean productRetryScheduled;
+    private long productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
+    private boolean resumed = true;
     private boolean shutDown;
+    // Debuggable builds only: until this uptime, act as if Play has not loaded
+    // the app (see simulateUnloadedPlay).
+    private final long simulateUnloadedUntilMs;
 
     private final Application.ActivityLifecycleCallbacks lifecycle;
 
     public IapBridge(Activity activity) {
         this.activity = activity;
+        this.simulateUnloadedUntilMs = simulateUnloadedPlay(activity);
         this.client = BillingClient.newBuilder(activity)
                 .setListener(this)
                 .enablePendingPurchases(
@@ -103,7 +127,9 @@ public class IapBridge implements PurchasesUpdatedListener {
             }
             @Override public void onActivityCreated(Activity a, Bundle b) {}
             @Override public void onActivityStarted(Activity a) {}
-            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {
+                if (a == IapBridge.this.activity) resumed = false;
+            }
             @Override public void onActivityStopped(Activity a) {}
             @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
             @Override public void onActivityDestroyed(Activity a) {}
@@ -136,27 +162,38 @@ public class IapBridge implements PurchasesUpdatedListener {
     private void onSetupFinished(BillingResult br) {
         connecting = false;
         if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-            Log.e(TAG, "billing setup failed (" + br.getResponseCode() + "): " + br.getDebugMessage());
+            Log.e(TAG, "billing setup failed: " + describe(br));
             // A held query fails now rather than at its timeout, so a restore
             // tapped while Play is unavailable answers promptly.
             if (heldQuery != 0) {
                 long qid = heldQuery;
                 heldQuery = 0;
-                finishQuery(qid, false, "billing unavailable (" + br.getResponseCode() + "): "
-                        + br.getDebugMessage());
+                finishQuery(qid, false, "billing unavailable: " + describe(br));
             }
             scheduleReconnect();
             return;
         }
-        Log.i(TAG, "billing connected");
+        Log.i(TAG, "billing connected: " + describe(br));
         reconnectDelayMs = RECONNECT_FIRST_MS;
         refetchMissingProducts();
-        if (heldQuery != 0) {
-            long qid = heldQuery;
-            heldQuery = 0;
-            runQuery(qid);
+        if (storeReady()) {
+            runHeldQuery();
+            nativeOnBillingReady();   // reconciles (coalesces with the held query)
+        } else if (heldQuery != 0) {
+            Log.i(TAG, "purchases query " + heldQuery + " waits for Play to load the app's products");
         }
-        nativeOnBillingReady();   // reconciles (coalesces with the held query)
+    }
+
+    // A purchases query answers for real only when this is true.
+    private boolean storeReady() {
+        return client.isReady() && catalogueLoaded;
+    }
+
+    private void runHeldQuery() {
+        if (heldQuery == 0) return;
+        long qid = heldQuery;
+        heldQuery = 0;
+        runQuery(qid);
     }
 
     private void scheduleReconnect() {
@@ -167,6 +204,8 @@ public class IapBridge implements PurchasesUpdatedListener {
     }
 
     private void onResumed() {
+        resumed = true;
+        productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
         if (!client.isReady()) {
             reconnectDelayMs = RECONNECT_FIRST_MS;
             connect();
@@ -182,13 +221,18 @@ public class IapBridge implements PurchasesUpdatedListener {
         onUi(() -> {
             catalogueSkus = skus;
             catalogueSubs = subscriptionFlags;
+            // Play returns no details for the reserved android.test.* SKUs
+            // (GE_IAP_MODE=local), so their absence says nothing about Play.
+            boolean allReserved = skus.length > 0;
+            for (String s : skus) allReserved &= s.startsWith("android.test.");
+            if (allReserved) catalogueLoaded = true;
             if (client.isReady()) fetchProducts(skus, subscriptionFlags);
-            else Log.i(TAG, "product query waits for the billing connection (" + skus.length + " products)");
+            else Log.i(TAG, "product details query waits for the billing connection (" + skus.length + " products)");
         });
     }
 
     private void refetchMissingProducts() {
-        if (catalogueSkus == null) return;
+        if (catalogueSkus == null || productFetchInFlight) return;
         List<String> missing = new ArrayList<>();
         List<Boolean> subs = new ArrayList<>();
         for (int i = 0; i < catalogueSkus.length; i++) {
@@ -217,19 +261,35 @@ public class IapBridge implements PurchasesUpdatedListener {
         QueryProductDetailsParams params = QueryProductDetailsParams.newBuilder()
                 .setProductList(products)
                 .build();
+        productFetchInFlight = true;
         client.queryProductDetailsAsync(params, (br, result) -> onUi(() -> {
+            productFetchInFlight = false;
             if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                Log.w(TAG, "queryProductDetailsAsync failed (" + br.getResponseCode() + "): "
-                        + br.getDebugMessage() + "; retried on reconnect or resume");
+                Log.w(TAG, "product details query failed: " + describe(br) + "; retrying");
+                scheduleProductRetry();
                 return;
             }
             // Billing 8: products Play could not fetch (unknown SKU, no
-            // offer for this user) come back in getUnfetchedProductList().
-            for (UnfetchedProduct up : result.getUnfetchedProductList()) {
-                Log.w(TAG, "product not fetched: " + up.getProductId()
-                        + " status " + up.getStatusCode());
+            // offer for this user, or Play has not loaded a just-installed
+            // app yet) come back in getUnfetchedProductList().
+            List<UnfetchedProduct> unfetched = result.getUnfetchedProductList();
+            List<ProductDetails> fetched = result.getProductDetailsList();
+            if (simulatingUnloadedPlay()) {
+                Log.w(TAG, "SIMULATED: Play has not loaded this app; " + fetched.size()
+                        + " product(s) reported PRODUCT_NOT_FOUND");
+                for (ProductDetails pd : fetched) {
+                    Log.w(TAG, "product not fetched: " + pd.getProductId() + " PRODUCT_NOT_FOUND (simulated)");
+                }
+                fetched = Collections.emptyList();
             }
-            for (ProductDetails pd : result.getProductDetailsList()) {
+            Log.i(TAG, "product details query: " + describe(br) + ", "
+                    + fetched.size() + " fetched, "
+                    + (skus.length - fetched.size()) + " not fetched");
+            for (UnfetchedProduct up : unfetched) {
+                Log.w(TAG, "product not fetched: " + up.getProductId() + " "
+                        + unfetchedStatusName(up.getStatusCode()));
+            }
+            for (ProductDetails pd : fetched) {
                 productsBySku.put(pd.getProductId(), pd);
                 String price = "";
                 String currency = "";
@@ -240,7 +300,35 @@ public class IapBridge implements PurchasesUpdatedListener {
                 nativeOnProductFetched(pd.getProductId(), pd.getTitle(), pd.getDescription(),
                         price, currency);
             }
+            if (fetched.size() < skus.length) scheduleProductRetry();
+            else productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
+            if (!catalogueLoaded && !productsBySku.isEmpty()) {
+                catalogueLoaded = true;
+                Log.i(TAG, "Play has loaded this app's products; purchases queries may run");
+                if (client.isReady()) {
+                    runHeldQuery();
+                    nativeOnBillingReady();   // reconcile now (coalesces with the held query)
+                }
+            }
         }));
+    }
+
+    // Product details missing: ask again with backoff while the app is in the
+    // foreground (resume and reconnect also ask again).
+    private void scheduleProductRetry() {
+        if (shutDown || productRetryScheduled) return;
+        long delay = productRetryDelayMs;
+        productRetryDelayMs = Math.min(productRetryDelayMs * 2, PRODUCTS_RETRY_MAX_MS);
+        productRetryScheduled = true;
+        ui.postDelayed(() -> {
+            productRetryScheduled = false;
+            if (shutDown) return;
+            if (!resumed) {
+                Log.i(TAG, "product details retry deferred until resume");
+                return;
+            }
+            if (client.isReady()) refetchMissingProducts(); else connect();
+        }, delay);
     }
 
     // ── Entitlement query ──────────────────────────────────────────────
@@ -248,8 +336,11 @@ public class IapBridge implements PurchasesUpdatedListener {
     public void queryPurchases(long qid, int timeoutMs) {
         onUi(() -> {
             openQueries.add(qid);
-            ui.postDelayed(() -> finishQuery(qid, false, "timeout"), timeoutMs);
-            if (client.isReady()) {
+            ui.postDelayed(() -> finishQuery(qid, false, client.isReady()
+                    ? (catalogueLoaded ? "timed out waiting for Play"
+                                       : "timed out waiting for Play to load this app's products")
+                    : "timed out waiting for the billing connection"), timeoutMs);
+            if (storeReady()) {
                 runQuery(qid);
             } else {
                 if (heldQuery != 0 && heldQuery != qid) {
@@ -258,8 +349,13 @@ public class IapBridge implements PurchasesUpdatedListener {
                     openQueries.remove(heldQuery);
                 }
                 heldQuery = qid;
-                Log.i(TAG, "purchases query " + qid + " waits for the billing connection");
-                connect();
+                if (client.isReady()) {
+                    Log.i(TAG, "purchases query " + qid + " waits for Play to load the app's products");
+                    refetchMissingProducts();
+                } else {
+                    Log.i(TAG, "purchases query " + qid + " waits for the billing connection");
+                    connect();
+                }
             }
         });
     }
@@ -268,14 +364,24 @@ public class IapBridge implements PurchasesUpdatedListener {
         QueryPurchasesParams params = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.INAPP)
                 .build();
-        client.queryPurchasesAsync(params, (br, purchases) -> onUi(() -> {
+        client.queryPurchasesAsync(params, (br, reported) -> onUi(() -> {
+            List<Purchase> purchases = reported;
             if (!openQueries.contains(qid)) return;   // timed out: the answer is stale
             if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                finishQuery(qid, false, "queryPurchases failed (" + br.getResponseCode() + "): "
-                        + br.getDebugMessage());
+                finishQuery(qid, false, "queryPurchases failed: " + describe(br));
                 return;
             }
+            if (simulatingUnloadedPlay()) {
+                Log.w(TAG, "SIMULATED: Play has not loaded this app; purchases query " + qid
+                        + " answers OK with no purchases (Play said " + purchases.size() + ")");
+                purchases = Collections.emptyList();
+            }
+            Log.i(TAG, "purchases query " + qid + ": " + describe(br) + ", "
+                    + purchases.size() + " purchase(s)");
             for (Purchase p : purchases) {
+                Log.i(TAG, "purchases query " + qid + " found " + p.getProducts()
+                        + " " + purchaseStateName(p.getPurchaseState())
+                        + (p.isAcknowledged() ? " acknowledged" : " unacknowledged"));
                 // A PENDING purchase is not an entitlement yet; it arrives
                 // through onPurchasesUpdated or a later query when it clears.
                 if (p.getPurchaseState() != Purchase.PurchaseState.PURCHASED) continue;
@@ -337,13 +443,14 @@ public class IapBridge implements PurchasesUpdatedListener {
                 // USER_CANCELED, ITEM_ALREADY_OWNED and every other non-success
                 // end the open flow; native decides what the buy hears.
                 if (inFlightSku == null) {
-                    Log.w(TAG, "purchase update " + code + " with no flow open: " + br.getDebugMessage());
+                    Log.w(TAG, "purchase update with no flow open: " + describe(br));
                     return;
                 }
                 long op = inFlightOp;
                 String sku = inFlightSku;
                 inFlightOp = 0;
                 inFlightSku = null;
+                Log.i(TAG, "purchase flow for " + sku + " ended: " + describe(br));
                 nativeOnPurchaseResult(op, sku, code,
                         Purchase.PurchaseState.UNSPECIFIED_STATE, br.getDebugMessage());
                 return;
@@ -407,6 +514,76 @@ public class IapBridge implements PurchasesUpdatedListener {
             activity.getApplication().unregisterActivityLifecycleCallbacks(lifecycle);
             if (client.isReady()) client.endConnection();
         });
+    }
+
+    // ── Fault injection (debuggable builds only) ───────────────────────
+    // `adb shell setprop debug.ge.iap.unloaded_ms 20000` makes the next launch
+    // see what Play returned on the lab ASUS on 2026-12-13 for the first 20 s:
+    // every product PRODUCT_NOT_FOUND and purchases queries OK with no
+    // purchases. It is how the fresh-install fix is checked on a device, since
+    // that Play state cannot be produced on demand. Release builds ignore it.
+
+    private static long simulateUnloadedPlay(Activity activity) {
+        if ((activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return 0;
+        long ms = 0;
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            ms = (Long) sp.getMethod("getLong", String.class, long.class)
+                    .invoke(null, "debug.ge.iap.unloaded_ms", 0L);
+        } catch (Exception e) {
+            return 0;
+        }
+        if (ms <= 0) return 0;
+        Log.w(TAG, "SIMULATED: acting as if Play has not loaded this app for " + ms + " ms");
+        return android.os.SystemClock.uptimeMillis() + ms;
+    }
+
+    private boolean simulatingUnloadedPlay() {
+        return simulateUnloadedUntilMs != 0 && android.os.SystemClock.uptimeMillis() < simulateUnloadedUntilMs;
+    }
+
+    // ── Names for logs ─────────────────────────────────────────────────
+
+    static String describe(BillingResult br) {
+        String msg = br.getDebugMessage();
+        return responseCodeName(br.getResponseCode())
+                + (msg == null || msg.isEmpty() ? "" : " (" + msg + ")");
+    }
+
+    static String responseCodeName(int code) {
+        switch (code) {
+            case BillingClient.BillingResponseCode.OK:                  return "OK";
+            case BillingClient.BillingResponseCode.USER_CANCELED:       return "USER_CANCELED";
+            case BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE: return "SERVICE_UNAVAILABLE";
+            case BillingClient.BillingResponseCode.BILLING_UNAVAILABLE: return "BILLING_UNAVAILABLE";
+            case BillingClient.BillingResponseCode.ITEM_UNAVAILABLE:    return "ITEM_UNAVAILABLE";
+            case BillingClient.BillingResponseCode.DEVELOPER_ERROR:     return "DEVELOPER_ERROR";
+            case BillingClient.BillingResponseCode.ERROR:               return "ERROR";
+            case BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED:  return "ITEM_ALREADY_OWNED";
+            case BillingClient.BillingResponseCode.ITEM_NOT_OWNED:      return "ITEM_NOT_OWNED";
+            case BillingClient.BillingResponseCode.NETWORK_ERROR:       return "NETWORK_ERROR";
+            case BillingClient.BillingResponseCode.SERVICE_DISCONNECTED: return "SERVICE_DISCONNECTED";
+            case BillingClient.BillingResponseCode.FEATURE_NOT_SUPPORTED: return "FEATURE_NOT_SUPPORTED";
+            default: return "code " + code;
+        }
+    }
+
+    static String unfetchedStatusName(int status) {
+        switch (status) {
+            case UnfetchedProduct.StatusCode.UNKNOWN:                   return "UNKNOWN";
+            case UnfetchedProduct.StatusCode.INVALID_PRODUCT_ID_FORMAT: return "INVALID_PRODUCT_ID_FORMAT";
+            case UnfetchedProduct.StatusCode.PRODUCT_NOT_FOUND:         return "PRODUCT_NOT_FOUND";
+            case UnfetchedProduct.StatusCode.NO_ELIGIBLE_OFFER:         return "NO_ELIGIBLE_OFFER";
+            default: return "status " + status;
+        }
+    }
+
+    static String purchaseStateName(int state) {
+        switch (state) {
+            case Purchase.PurchaseState.PURCHASED: return "PURCHASED";
+            case Purchase.PurchaseState.PENDING:   return "PENDING";
+            default: return "UNSPECIFIED_STATE";
+        }
     }
 
     private void onUi(Runnable r) {
