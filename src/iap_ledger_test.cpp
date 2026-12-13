@@ -519,6 +519,18 @@ TEST_CASE("Apple buys do not settle on foreground: purchase() always returns") {
     CHECK(r.only(80).error == "userCancelled");
 }
 
+TEST_CASE("Play interrupted after the sheet reports a stable result even if the check fails") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(1, "pro"));
+    r.apply(r.L.foreground());
+    r.finishQuery({}, false, "timeout");
+    CHECK_FALSE(r.only(1).ok);
+    CHECK(r.only(1).error == "interrupted");
+    CHECK_FALSE(r.only(1).alreadyOwned);
+}
+
 // ── Finding 7: every operation has its own identity ──────────────────────────
 
 TEST_CASE("finding 7: a late answer to an earlier buy cannot complete the current one") {
@@ -1090,4 +1102,36 @@ TEST_CASE("Play unknown state cannot reset the incomplete-query grace window") {
     r.finishQuery({}, true, {}, trust);
     CHECK(r.L.ownership("pro") == Ownership::Unavailable);
     CHECK_FALSE(r.L.owned("pro"));
+}
+
+TEST_CASE("idle store UI is woken on checks without any change to receipts") {
+    struct View {
+        EntitlementLedger ledger{kApple};
+        std::vector<Ownership> seen;
+        int receiptChanges = 0;
+        void persist(const Set&) {}
+        void startQuery(QueryId) {}
+        void startSync(SyncId) {}
+        void deliver(Effects::Call) {}
+        void changed() { ++receiptChanges; storeChanged(); }
+        void storeChanged() { seen.push_back(ledger.ownership("pack")); }
+    } view;
+    auto& ledger = view.ledger;
+    ledger.setProduct("pack", Type::NonConsumable);
+    runEffects(ledger.catalogueMapped(true), view);
+    runEffects(ledger.queryFinished(1, false, "timeout"), view);
+    runEffects(ledger.storeReady(), view);
+    runEffects(ledger.queryFinished(1, true, {}), view);  // stale
+    runEffects(ledger.queryFinished(2, true, {}), view);
+    runEffects(ledger.beginRestore(10, {}), view);
+    runEffects(ledger.syncFinished(1, false, "cancelled"), view);
+    CHECK(view.seen == std::vector<Ownership>{Ownership::Checking, Ownership::Unavailable,
+                                             Ownership::Checking, Ownership::Unowned,
+                                             Ownership::Checking, Ownership::Unowned});
+    CHECK(view.receiptChanges == 0);
+    runEffects(ledger.liveTransaction("pack"), view);
+    CHECK(view.seen.back() == Ownership::Owned);
+    runEffects(ledger.revoked("pack"), view);
+    CHECK(view.seen.back() == Ownership::Unowned);
+    CHECK(view.receiptChanges == 2);
 }

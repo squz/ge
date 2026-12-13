@@ -124,6 +124,7 @@ struct Effects {
     std::function<void()> launchPurchase;   // only after checking ownership
     std::vector<Call>   calls;
     bool                changed = false;   // owned() answers changed
+    bool                checkFinished = false; // UI may change even without a receipt
 
     void merge(Effects&& o) {
         if (o.persist) { persist = true; persistSet = std::move(o.persistSet); }
@@ -132,6 +133,7 @@ struct Effects {
         if (o.launchPurchase) launchPurchase = std::move(o.launchPurchase);
         for (auto& c : o.calls) calls.push_back(std::move(c));
         changed |= o.changed;
+        checkFinished |= o.checkFinished;
     }
 };
 
@@ -361,6 +363,7 @@ public:
     Effects syncFinished(SyncId id, bool ok, const std::string& error) {
         Effects e;
         if (id == 0 || id != syncOutstanding_) return e;
+        e.checkFinished = true;
         syncOutstanding_ = 0;
         auto waiting = std::move(restoresAwaitingSync_);
         restoresAwaitingSync_.clear();
@@ -403,6 +406,7 @@ public:
                           QueryTrust trust = QueryTrust::Full, Clock::time_point now = Clock::now()) {
         Effects e;
         if (id == 0 || id != outstanding_) return e;
+        e.checkFinished = true;
         outstanding_ = 0;
         const bool incomplete = std::exchange(unverified_, false);
         if (incomplete && trust == QueryTrust::Full) trust = QueryTrust::AddOnly;
@@ -465,8 +469,10 @@ public:
                 }
                 continue;
             }
+            // The store logs query diagnostics. Preserve the stable outcome
+            // even if the follow-up query itself timed out or disconnected.
             Result r = owned(b.id) ? Result{.ok = true, .id = b.id, .error = {}, .op = op}
-                                   : failure(op, b.id, ok ? b.settleError : b.settleError + ": " + why);
+                                   : failure(op, b.id, b.settleError);
             it = finishBuy(it, std::move(r), e);
         }
 
@@ -588,7 +594,8 @@ private:
 };
 
 // Carry out `e` in the documented order. `p` provides persist(set),
-// startSync(id), startQuery(id), deliver(Effects::Call) and changed(). Call
+// startSync(id), startQuery(id), deliver(Effects::Call), changed() (which
+// also invalidates the store UI) and storeChanged() (UI only). Call
 // with no lock held: a platform may answer synchronously.
 template <class Platform>
 void runEffects(Effects&& e, Platform& p) {
@@ -598,6 +605,7 @@ void runEffects(Effects&& e, Platform& p) {
     if (e.launchPurchase) e.launchPurchase();
     for (auto& c : e.calls) p.deliver(std::move(c));
     if (e.changed)    p.changed();
+    else if (e.startSync || e.startQuery || e.checkFinished) p.storeChanged();
 }
 
 } // namespace ge::iap::detail

@@ -176,6 +176,7 @@ struct AndroidStore : Store {
         postToGameThread([cb = std::move(c.cb), r = std::move(c.result)]() mutable { cb(std::move(r)); });
     }
     void changed() { postToGameThread([] { notifyEntitlementsChanged(); }); }
+    void storeChanged() { postToGameThread([] { notifyStoreChanged(); }); }
 
     std::string localIdFor(const std::string& sku) const {
         std::lock_guard lock(mu);
@@ -538,14 +539,17 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnProductFetched(
         SPDLOG_WARN("Play Billing responded with unmapped product identifier: {}", skuStr);
         return;
     }
-    std::lock_guard lock(g_instance->mu);
-    g_instance->localised[localId] = {
-        .id          = localId,
-        .title       = jstr(env, title),
-        .description = jstr(env, desc),
-        .price       = jstr(env, price),
-        .currency    = jstr(env, currency),
-    };
+    {
+        std::lock_guard lock(g_instance->mu);
+        g_instance->localised[localId] = {
+            .id          = localId,
+            .title       = jstr(env, title),
+            .description = jstr(env, desc),
+            .price       = jstr(env, price),
+            .currency    = jstr(env, currency),
+        };
+    }
+    g_instance->storeChanged();
 }
 
 // The raw Play result for buy `op` (0 = no flow of ours: a pending purchase
