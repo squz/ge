@@ -78,6 +78,18 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // back to SDL's safe area.
     private volatile int[] uiSafeInsets = null;
 
+    // System-gesture zones (left, right, top, bottom in pixels):
+    // systemGestures (the back strips and the home strip of gesture
+    // navigation) unioned with mandatorySystemGestures. Native
+    // (render/SystemEdgeGuard.h) never lets a touch that starts there
+    // become a game drag. null until the first insets pass (API 30+).
+    private volatile int[] systemGestureInsets = null;
+
+    // Immersive as the app asked for it, and whether navigation is by
+    // gesture (no tappable navigation bar). UI thread only.
+    private boolean immersiveWanted = false;
+    private boolean gestureNavigation = false;
+
     // Latest sensor-fused attitude as a unit quaternion (x, y, z, w),
     // updated by the SensorEventListener and read from native via
     // getAttitude() for the parallax pipeline. Identity until the
@@ -117,6 +129,21 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
                         | WindowInsets.Type.tappableElement()
                         | WindowInsets.Type.mandatorySystemGestures());
                 uiSafeInsets = new int[]{u.left, u.right, u.top, u.bottom};
+                Insets g = ins.getInsets(WindowInsets.Type.systemGestures()
+                        | WindowInsets.Type.mandatorySystemGestures());
+                systemGestureInsets = new int[]{g.left, g.right, g.top, g.bottom};
+                // Gesture navigation: a navigation bar exists but nothing in
+                // it is tappable (3-button navigation's is).
+                Insets nav = ins.getInsetsIgnoringVisibility(
+                        WindowInsets.Type.navigationBars());
+                Insets tap = ins.getInsetsIgnoringVisibility(
+                        WindowInsets.Type.tappableElement());
+                boolean gestures = (nav.left | nav.right | nav.bottom) != 0
+                        && (tap.left | tap.right | tap.bottom) == 0;
+                if (gestures != gestureNavigation) {
+                    gestureNavigation = gestures;
+                    if (immersiveWanted) applySystemBars();
+                }
             }
             return ins;
         });
@@ -340,6 +367,10 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // Context::uiSafeRect on Android. null = not yet known.
     public int[] getUiSafeInsets() { return uiSafeInsets; }
 
+    // Called from native (CutoutInsets_android.cpp) at each finger down.
+    // null = not yet known.
+    public int[] getSystemGestureInsets() { return systemGestureInsets; }
+
     // Called from native (Attitude_android.cpp) each frame to populate
     // Context::parallax(). Returns the current quaternion as a four-
     // element float array (x, y, z, w).
@@ -429,21 +460,42 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     }
 
     // Called from native (Immersive_android.cpp) when the app's
-    // SessionHostConfig.immersive flag changes. Hides or restores
-    // status + navigation bars (the gesture / tappable insets persist
-    // either way and continue to drive uiSafeRect). Must run on UI thread.
+    // SessionHostConfig.immersive flag changes. Must run on UI thread.
+    //
+    // Immersive hides the status bar always. It hides the navigation bar
+    // only under 3-button navigation. Under gesture navigation the bar is
+    // only a handle, and hiding it costs the player their home gesture: the
+    // first swipe up merely revealed the bar, and its touch panned the game
+    // (YourWorld2 on the Pixel Fold, 2026-12-13). So it stays, drawn over
+    // the edge-to-edge game with no scrim, and one swipe goes home. The
+    // gesture and tappable insets drive uiSafeRect either way.
     public void applyImmersive(final boolean enabled) {
         runOnUiThread(() -> {
-            getWindow().setDecorFitsSystemWindows(!enabled);
-            WindowInsetsController c = getWindow().getInsetsController();
-            if (c == null) return;
-            if (enabled) {
-                c.hide(WindowInsets.Type.systemBars());
-                c.setSystemBarsBehavior(
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            } else {
-                c.show(WindowInsets.Type.systemBars());
-            }
+            immersiveWanted = enabled;
+            applySystemBars();
         });
+    }
+
+    private void applySystemBars() {
+        // WindowInsetsController is API 30+ (minSdk is 26).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        getWindow().setDecorFitsSystemWindows(!immersiveWanted);
+        WindowInsetsController c = getWindow().getInsetsController();
+        if (c == null) return;
+        if (!immersiveWanted) {
+            c.show(WindowInsets.Type.systemBars());
+            return;
+        }
+        c.setSystemBarsBehavior(
+            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        c.hide(WindowInsets.Type.statusBars());
+        if (gestureNavigation) {
+            //noinspection deprecation (still honoured below API 35)
+            getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+            getWindow().setNavigationBarContrastEnforced(false);
+            c.show(WindowInsets.Type.navigationBars());
+        } else {
+            c.hide(WindowInsets.Type.navigationBars());
+        }
     }
 }

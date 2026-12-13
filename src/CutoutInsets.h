@@ -32,4 +32,11 @@ SafeAreaInsets queryDisplayCutoutInsets();
 // back to SDL's safe area.
 bool queryUiSafeInsets(SafeAreaInsets& out);
 
+// Android only: the system-gesture zones in pixels from the activity's
+// `getSystemGestureInsets()` — WindowInsets systemGestures (the left/right
+// back strips and the bottom home strip of gesture navigation) unioned
+// with mandatorySystemGestures. A touch starting there is the OS's, never
+// a game drag (render/SystemEdgeGuard.h). Returns false when unavailable.
+bool querySystemGestureInsets(SafeAreaInsets& out);
+
 } // namespace ge
