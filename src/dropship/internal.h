@@ -61,6 +61,7 @@ struct Protocol {
     string adopt(const string&, Ms now);
     Verdict check(const string&, Ms now, bool stored = false, const string& record = {}) const;
     std::optional<bool> grant(const string&, const string& product, Ms now) const;
+    Ms policyLifetime() const;
     bool enabled(Ms now) const;
     bool denied(const string& kind, const string& value) const;
 };

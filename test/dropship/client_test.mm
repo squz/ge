@@ -343,3 +343,54 @@ TEST_CASE("typed operations, order, failed handler, wrong record id and no relea
     CHECK_THROWS(client.add(spec, {}));
     CHECK((parse(R"({"a":1,"a":2})").is_null()));
 }
+
+#if GE_DS_GRANTS
+TEST_CASE("ownership callback rechecks the signed grant and leaves store operations independent") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    std::function<std::optional<bool>(const string&)> override = ge::dropship::grantFor;
+    CHECK_FALSE(override("base").has_value());
+    override = [&](const string& product) { return client.grantFor(product); };
+    bool storeOwned = false;
+    auto owned = [&] { return override("base").value_or(storeOwned); };
+    auto p = f.policy();
+    p["maxStaleS"] = 60;
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(p)}};
+    f.net->reads[f.root + "/commands.json"] = {{a, {{"jws", f.token(f.command(a))}}}};
+    client.pump(true);
+    REQUIRE(owned());
+    CHECK_FALSE(storeOwned);
+    f.now += 30'000;
+    client.pump(true); // re-confirm even without an SSE change
+    f.now += 30'001;
+    CHECK(owned());
+    client.commands({{b, {{"jws", f.token(f.command(b, "trial"))}}}});
+    storeOwned = true;
+    CHECK_FALSE(owned());
+    f.now += 30'000;
+    CHECK(owned());
+    CHECK_FALSE(override("base").has_value());
+}
+#endif
+
+TEST_CASE("malformed type, lifetime, signature order and reserved registration") {
+    Fixture f;
+    auto client = f.open();
+    auto spec = vectors().at("operations")[0];
+    CHECK_THROWS(client.add(spec, [](const Json&) { return Json::object(); }));
+    auto cmd = f.command(a);
+    for (auto field : {"v", "iat", "exp", "args", "id", "staff"}) {
+        auto invalid = cmd;
+        invalid[field] = true;
+        CHECK(client.protocol.check(f.token(invalid), f.now).reason == "malformed");
+    }
+    cmd["exp"] = cmd.at("iat");
+    CHECK(client.protocol.check(f.token(cmd), f.now).reason == "malformed");
+    auto altered = f.token(cmd);
+    auto at = altered.rfind('.') + 1;
+    altered[at] = altered[at] == 'A' ? 'B' : 'A';
+    CHECK(client.protocol.check(altered, f.now).reason == "bad-signature");
+    client.protocol.revoked["keys"].insert("current");
+    CHECK(client.protocol.check(altered, f.now).reason == "revoked-key");
+}

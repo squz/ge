@@ -254,7 +254,7 @@ bool Client::link(const string& url) {
     if (post.status == 409) return notice("CODE ALREADY USED");
     if (post.status == 403) return notice("CODE EXPIRED");
     if (!success(post.status)) return notice("NO CONNECTION");
-    auto issued = post.body.is_object() ? post.body.value("channel", code) : code;
+    auto issued = post.body.contains("channel") ? field(post.body, "channel") : code;
     if (!std::regex_match(issued, codePattern)) return notice("BAD CODE");
     config.transport->disconnect();
     data["channel"] = issued;
@@ -293,17 +293,22 @@ void Client::pump(bool foreground) {
     }
     if (clock() < next) return;
     try {
-        auto follow = [&](const string& url, auto consume) {
+        auto follow = [&](const string& url, auto consume, bool refresh = false) {
             auto event = config.transport->poll(url);
             if (event == Transport::Event::Disconnected)
                 throw std::runtime_error("Dropship disconnected");
-            if (connected >= 0 && event != Transport::Event::Changed) return;
+            if (!refresh && connected >= 0 && event != Transport::Event::Changed) return;
             auto r = request("GET", url);
             if (r.status != 200) throw std::runtime_error("Dropship read failed");
             consume(r.body);
         };
-        follow(config.database + "/t/" + config.tenant + "/policy.json",
-               [&](auto& j) { policy(field(j, "jws")); });
+        // A healthy but quiet stream can outlive maxStaleS. Only a fresh
+        // read can extend the policy, never the heartbeat or a cached event.
+        bool renew = protocol.confirmed >= 0 &&
+                     now() - protocol.confirmed >= protocol.policyLifetime() - heartbeatMs;
+        follow(
+            config.database + "/t/" + config.tenant + "/policy.json",
+            [&](auto& j) { policy(field(j, "jws")); }, renew);
         if (data.contains("channel")) {
             follow(channel() + "/control.json", [&](auto& j) {
                 if (j.is_null() && data.value("controlled", false)) {
