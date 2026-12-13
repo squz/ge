@@ -53,6 +53,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -349,9 +350,18 @@ int main(int argc, char* argv[]) {
          .title = "Power boost ×" "10", .price = "$0.99"},
     });
     if (tiltbuggy::IapDemo::enabledByEnv()) state.iapDemo = std::make_unique<tiltbuggy::IapDemo>();
-    ge::iap::restore([](ge::iap::Result r) {
-        SPDLOG_INFO("iap: restore complete ok={} error={}", r.ok, r.error);
-    });
+    // 🎯T242 proving ground: TILTBUGGY_IAP_RESTORES=N issues N restores at
+    // once, as a player hammering Restore would. Every one must be answered
+    // exactly once (they share one store query), even with the store down.
+    int restores = 1;
+    if (const char* n = std::getenv("TILTBUGGY_IAP_RESTORES")) restores = std::max(1, std::atoi(n));
+    for (int i = 0; i < restores; ++i) {
+        const ge::iap::Operation op = ge::iap::restore([](ge::iap::Result r) {
+            SPDLOG_INFO("iap: restore op {} complete ok={} error={} owned(pro)={}", r.op, r.ok,
+                        r.error, ge::iap::owned("pro"));
+        });
+        SPDLOG_INFO("iap: restore op {} issued", op);
+    }
 
     // 🎯T92.5 App-channel state registry — the copyable proving-ground for
     // ge consumers. Registered BEFORE ge::run so the slice names ride in the
