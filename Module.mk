@@ -1749,13 +1749,14 @@ ge/ci-init:
 ifeq ($(GE_DROPSHIP),1)
 ge/DS_DEBUG := $(if $(filter -DNDEBUG%,$(CXXFLAGS)),,$(filter -DDEBUG -DDEBUG=1,$(CXXFLAGS)))
 ge/DS_DIR := $(BUILD_DIR)/dropship/$(if $(ge/DS_DEBUG),debug,$(if $(filter 1,$(GE_DROPSHIP_GRANTS)),grants,default))
+ge/DS_FLAGS := $(if $(filter 1,$(GE_DROPSHIP_GRANTS)),-DGE_DROPSHIP_GRANTS=1)
 ge/DS_OBJ := $(addprefix $(ge/DS_DIR)/,api.o client.o operations.o protocol.o apple.o)
 $(ge/DS_DIR)/%.o: $(ge)/src/dropship/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $(if $(filter 1,$(GE_DROPSHIP_GRANTS)),-DGE_DROPSHIP_GRANTS=1) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(ge/DS_FLAGS) -MMD -MP -c $< -o $@
 $(ge/DS_DIR)/apple.o: $(ge)/src/dropship/apple.mm
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -fobjc-arc -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(ge/DS_FLAGS) -fobjc-arc -MMD -MP -c $< -o $@
 $(APP): $(ge/DS_OBJ)
 FRAMEWORKS += -framework Security
 endif

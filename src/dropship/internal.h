@@ -8,7 +8,7 @@
 #if defined(DEBUG) && DEBUG && !defined(NDEBUG)
 #define GE_DS_DEVELOPMENT 1
 #endif
-#if GE_DS_DEVELOPMENT || GE_DROPSHIP_GRANTS
+#if !defined(GE_SERVER_BUILD) && (GE_DS_DEVELOPMENT || GE_DROPSHIP_GRANTS == 1)
 #define GE_DS_GRANTS 1
 #endif
 
@@ -24,6 +24,7 @@ struct Device {
     std::function<string()> read;
     std::function<void(const string&)> write; // atomic, throws on failure
 };
+void installClient(const Tenant&, Device, std::function<Ms()>);
 Device openDevice(const string& app, const string& tenant);
 string sha256(const string&);
 bool verifyDer(const string& spki, const string& bytes, const string& signature);
@@ -50,6 +51,11 @@ struct Verdict {
     string result, reason;
     Json payload;
 };
+struct Grant {
+    bool owned;
+    Ms until;
+    string command;
+};
 struct Protocol {
     string tenant, app, id, environment, platform;
     std::map<string, string> keys; // DER
@@ -60,7 +66,7 @@ struct Protocol {
     std::map<string, Ms> seen;
     string adopt(const string&, Ms now);
     Verdict check(const string&, Ms now, bool stored = false, const string& record = {}) const;
-    std::optional<bool> grant(const string&, const string& product, Ms now) const;
+    std::optional<Grant> grant(const string&, const string& product, Ms now) const;
     Ms policyLifetime() const;
     bool enabled(Ms now) const;
     bool denied(const string& kind, const string& value) const;
@@ -79,6 +85,12 @@ struct Client {
     bool dirty = true, active = true, healthy = true;
     Client(Tenant, Device, std::function<Ms()>, const std::vector<std::pair<string, string>>&);
     Ms now() const { return clock() + offset; }
+#if GE_DS_GRANTS
+    // Notification state only. Ownership queries never consult this map.
+    std::map<string, string> announced;
+    Ms nextCheck = 0, lastCheck = 0;
+    bool grantsChanged();
+#endif
     void save();
     void add(Json spec, Handler);
     Json capabilities() const;

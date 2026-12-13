@@ -29,6 +29,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace ge::iap::detail {
@@ -67,6 +68,12 @@ struct Store {
     virtual void testingSetOwned(const std::string& id, bool)    = 0;
     virtual void testingClearAll()                               = 0;
 };
+
+// Optional app-linked client. Only owned() consults this callback. The
+// backend, including purchase and restore, never sees an override.
+using OwnershipOverride = std::optional<bool> (*)(const std::string&);
+void setOwnershipOverride(OwnershipOverride);
+std::vector<std::pair<std::string, std::string>> catalogueForOverrides();
 
 // Tell the consumer's onEntitlementsChanged listener (iap.cpp). Call on the
 // game thread, with no store lock held.

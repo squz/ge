@@ -24,9 +24,11 @@ multiple games never choose a tenant or enable production grants.
 
 Call ge::dropship::install once after ge::iap::setCatalogue. Supply a compiled
 Tenant with the app ID, model, endpoints, preview link prefix, pinned current
-and next public keys, notice callback, transport and local product IDs and
-titles from that catalogue. Use local IDs such as base, never the store SKU.
-No keys or endpoints are inferred from incoming links.
+and next public keys, notice callback and transport. Installation snapshots
+local product IDs and titles from the registered catalogue, before the
+store needs to return its listings. For YourWorld2, register base with
+title Countries pack and the store SKU com.squz.yourworld.base. No keys
+or endpoints are inferred from incoming links.
 
 Register operations with registerOperation(spec, handler). The spec follows
 the v1 capabilities schema. Return a state object or throw to reject.
@@ -43,9 +45,18 @@ HTTP Date in Unix ms. A successful claim may return the issued channel,
 otherwise the pairing code is the channel as in v0. Do not log URLs.
 There is no Firebase client, project configuration or authority in ge.
 
-The pending IAP integration point is grantFor(id). Its optional bool is the
-ownership override. A missing value delegates to the store. Call it only
-from owned(), never from buy, restore, transaction handling or analytics.
+With grant support enabled, install attaches grantFor(id) to ge::iap::owned.
+Each query verifies the signed grant again. A missing or invalid grant
+delegates to the store. The store ledger, buy, restore, transaction handling
+and purchase analytics never consult the override.
+
+Register ge::iap::onEntitlementsChanged on the game thread and re-read
+owned("base") there. Read once at startup as well. The listener receives
+grant transitions even when a purchase keeps the answer true. Expiry is
+reported on the next pump, including while disconnected. Continue pumping
+on a timer when rendering is idle. Store purchase and restore buttons must
+remain accessible under a Full game grant.
+
 The signed state file belongs exclusively to Dropship. Apple uses a
 backup-excluded Application Support directory and random key tag. On iOS a
 fresh container loses the tag even when the Keychain survives. Android uses

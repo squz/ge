@@ -17,6 +17,7 @@
 #include <TargetConditionals.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdlib>
@@ -125,7 +126,17 @@ namespace {
 std::mutex            g_listenerMu;
 std::function<void()> g_listener;
 std::function<void()> g_storeListener;
+std::atomic<OwnershipOverride> g_override{nullptr};
+std::mutex g_catalogueMu;
+std::vector<std::pair<std::string, std::string>> g_catalogue;
 } // namespace
+
+void setOwnershipOverride(OwnershipOverride fn) { g_override.store(fn); }
+
+std::vector<std::pair<std::string, std::string>> catalogueForOverrides() {
+    std::lock_guard lock(g_catalogueMu);
+    return g_catalogue;
+}
 
 void notifyEntitlementsChanged() {
     std::function<void()> cb;
@@ -262,9 +273,34 @@ Store& store() {
 
 } // namespace
 
-void setCatalogue(std::vector<Product> c)                     { store().setCatalogue(std::move(c)); }
-bool owned(const std::string& id)                             { return store().owned(id); }
-Ownership ownership(const std::string& id)                    { return store().ownership(id); }
+void setCatalogue(std::vector<Product> c) {
+    // Local IDs are available before either store returns its listings.
+    {
+        std::lock_guard lock(detail::g_catalogueMu);
+        for (const auto& product : c) {
+            auto& catalogue = detail::g_catalogue;
+            auto matches = [&](const auto& entry) { return entry.first == product.id; };
+            if (std::none_of(catalogue.begin(), catalogue.end(), matches))
+                catalogue.emplace_back(product.id, product.title);
+        }
+    }
+    store().setCatalogue(std::move(c));
+}
+
+bool owned(const std::string& id) {
+    if (auto override = detail::g_override.load()) {
+        if (auto answer = override(id)) return *answer;
+    }
+    return store().owned(id);
+}
+
+Ownership ownership(const std::string& id) {
+    if (auto override = detail::g_override.load()) {
+        if (auto answer = override(id)) return *answer ? Ownership::Owned : Ownership::Unowned;
+    }
+    return store().ownership(id);
+}
+
 std::vector<LocalisedProduct> products()                      { return store().products(); }
 namespace {
 

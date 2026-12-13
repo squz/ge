@@ -35,8 +35,7 @@ struct Tenant {
     std::string app, model;
     std::shared_ptr<Transport> transport;
     std::function<void(std::string)> notice;
-    std::function<void(const Json&)> preview;                  // untrusted v0 control only
-    std::vector<std::pair<std::string, std::string>> products; // local catalogue IDs and titles
+    std::function<void(const Json&)> preview; // untrusted v0 control only
 };
 
 // Call on the game thread after setCatalogue. Configuration, key and
