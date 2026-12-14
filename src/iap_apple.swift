@@ -15,13 +15,16 @@
 //
 // Verification policy: only `.verified` results from
 // `VerificationResult<Transaction>` reach the listener. `.unverified`
-// transactions are logged and dropped — they don't credit
-// entitlements. This is the on-device JWS verification floor that
+// transactions mark a walk incomplete without forwarding an untrusted
+// product ID. This is the on-device JWS verification floor that
 // motivated the migration.
 
 import Foundation
 import os.log
 import StoreKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @available(iOS 15.0, iPadOS 15.0, tvOS 15.0, watchOS 8.0, *)
 @objc(GEStoreKit2BridgeImpl)
@@ -29,16 +32,20 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     @objc public weak var listener: GEStoreKit2Listener?
 
     private var products: [String: Product] = [:]
+    private var fetching = Set<String>()
     private var updatesTask: Task<Void, Never>?
     private let log = OSLog(subsystem: "ge.iap", category: "storekit2")
 
     // MARK: - Lifecycle
 
+    // 🎯T242: Transaction.updates is its own path. An approved Ask to Buy or a
+    // pending payment that cleared arrives here with no purchase call waiting;
+    // it is reported (and persisted by the C++ ledger) before it is finished.
     @objc public func start() {
         guard updatesTask == nil else { return }
         updatesTask = Task.detached { [weak self] in
             for await result in Transaction.updates {
-                await self?.handleTransactionUpdate(result, sku: nil)
+                await self?.handleLiveUpdate(result)
             }
         }
     }
@@ -51,11 +58,17 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     // MARK: - Product catalogue
 
     @objc public func fetchProducts(_ skus: [String]) {
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
-            do {
-                let fetched = try await Product.products(for: skus)
-                await MainActor.run {
+            let missing = skus.filter { self.products[$0] == nil && self.fetching.insert($0).inserted }
+            guard !missing.isEmpty else { return }
+            defer { self.fetching.subtract(missing) }
+            // Retry transient errors briefly. A legacy restore-only product
+            // may have no listing, so do not keep polling a successful reply.
+            let retryDelays: [UInt64] = [1, 2, 4]
+            for attempt in 0...retryDelays.count {
+                do {
+                    let fetched = try await Product.products(for: missing)
                     for p in fetched {
                         self.products[p.id] = p
                         let currency = p.priceFormatStyle.currencyCode
@@ -65,79 +78,121 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
                                                         price: p.displayPrice,
                                                         currency: currency)
                     }
-                    if fetched.count < skus.count {
-                        let returned = Set(fetched.map(\.id))
-                        for sku in skus where !returned.contains(sku) {
-                            os_log("StoreKit 2 product not found: %{public}@",
-                                   log: self.log, type: .info, sku)
-                        }
+                    let returned = Set(fetched.map(\.id))
+                    for sku in missing where !returned.contains(sku) {
+                        os_log("StoreKit 2 product not found: %{public}@",
+                               log: self.log, type: .info, sku)
                     }
+                    return
+                } catch {
+                    os_log("Product.products failed: %{public}@",
+                           log: self.log, type: .error, error.localizedDescription)
+                    guard attempt < retryDelays.count else { return }
+                    do { try await Task.sleep(nanoseconds: retryDelays[attempt] * NSEC_PER_SEC) }
+                    catch { return }  // cancelled during backoff
                 }
-            } catch {
-                os_log("Product.products failed: %{public}@",
-                       log: self.log, type: .error, error.localizedDescription)
             }
         }
     }
 
     // MARK: - Purchase
 
-    @objc public func purchase(_ sku: String) {
-        guard let product = products[sku] else {
-            listener?.onTransactionUpdate(sku,
-                                          ok: false,
-                                          error: "product not yet fetched from store")
-            return
-        }
-        Task { [weak self] in
+    @objc public func purchase(_ sku: String, op: UInt64) {
+        Task { @MainActor [weak self] in
             guard let self else { return }
+            // Even after the ledger check, the app may have become inactive
+            // before StoreKit's presentation task reached the main actor.
+            #if canImport(UIKit)
+            guard UIApplication.shared.applicationState == .active else {
+                self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed, error: "ownershipUnconfirmed")
+                return
+            }
+            #endif
+            guard let product = self.products[sku] else {
+                self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
+                                               error: "product not yet fetched from store")
+                self.fetchProducts([sku])  // prices only, never reopen the player's tap
+                return
+            }
             do {
                 let result = try await product.purchase()
-                await MainActor.run {
-                    switch result {
-                    case .success(let verification):
-                        Task { await self.handleTransactionUpdate(verification, sku: sku) }
-                    case .userCancelled:
-                        self.listener?.onTransactionUpdate(sku, ok: false, error: "userCancelled")
-                    case .pending:
-                        self.listener?.onTransactionUpdate(sku, ok: false, error: "pending")
-                    @unknown default:
-                        self.listener?.onTransactionUpdate(sku, ok: false, error: "unknownPurchaseResult")
+                switch result {
+                case .success(.verified(let transaction)):
+                    guard transaction.productID == sku, transaction.revocationDate == nil else {
+                        await MainActor.run {
+                            self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
+                                                            error: "ownershipUnconfirmed")
+                        }
+                        return
+                    }
+                    await MainActor.run {
+                        self.listener?.onPurchaseResult(op, sku: sku, outcome: .purchased, error: "")
+                    }
+                    await transaction.finish()
+                case .success(.unverified(let transaction, let error)):
+                    os_log("Purchase unverified for %{public}@: %{public}@", log: self.log,
+                           type: .error, transaction.productID, error.localizedDescription)
+                    await MainActor.run {
+                        self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
+                                                        error: "unverified: \(error.localizedDescription)")
+                    }
+                    // Not finished: StoreKit offers it again.
+                case .pending:
+                    await MainActor.run {
+                        self.listener?.onPurchaseResult(op, sku: sku, outcome: .pending, error: "pending")
+                    }
+                case .userCancelled:
+                    await MainActor.run {
+                        self.listener?.onPurchaseResult(op, sku: sku, outcome: .cancelled, error: "userCancelled")
+                    }
+                @unknown default:
+                    await MainActor.run {
+                        self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed, error: "unknownPurchaseResult")
                     }
                 }
             } catch {
                 await MainActor.run {
-                    self.listener?.onTransactionUpdate(sku, ok: false, error: error.localizedDescription)
+                    self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
+                                                    error: error.localizedDescription)
                 }
             }
         }
     }
 
-    // MARK: - Current entitlements (silent auto-restore)
+    // MARK: - Entitlement query (launch, foreground, restore)
 
-    @objc public func loadCurrentEntitlements() {
+    @objc public func queryEntitlements(_ qid: UInt64) {
         Task { [weak self] in
             guard let self else { return }
             for await result in Transaction.currentEntitlements {
-                await self.handleTransactionUpdate(result, sku: nil, finishTransaction: false)
+                guard case .verified(let transaction) = result else {
+                    if case .unverified(let transaction, let error) = result {
+                        os_log("Entitlement unverified for %{public}@: %{public}@", log: self.log,
+                               type: .error, transaction.productID, error.localizedDescription)
+                    }
+                    await MainActor.run { self.listener?.onQueryUnverified(qid) }
+                    continue
+                }
+                await MainActor.run {
+                    self.listener?.onQueryEntitlement(qid, sku: transaction.productID,
+                                                      revoked: transaction.revocationDate != nil)
+                }
             }
-            await MainActor.run {
-                self.listener?.onCurrentEntitlementsFinished()
-            }
+            await MainActor.run { self.listener?.onQueryFinished(qid) }
         }
     }
 
     // MARK: - Restore (user-driven)
 
-    @objc public func restore() {
+    @objc public func sync(_ syncId: UInt64) {
         Task { [weak self] in
             guard let self else { return }
             do {
                 try await AppStore.sync()
-                await MainActor.run { self.listener?.onRestoreFinished(true, error: "") }
+                await MainActor.run { self.listener?.onSyncFinished(syncId, ok: true, error: "") }
             } catch {
                 await MainActor.run {
-                    self.listener?.onRestoreFinished(false, error: error.localizedDescription)
+                    self.listener?.onSyncFinished(syncId, ok: false, error: error.localizedDescription)
                 }
             }
         }
@@ -145,38 +200,19 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
 
     // MARK: - Internal
 
-    // Routes a verified/unverified transaction result to the listener.
-    // `sku` is supplied when the caller knows what they bought (post-
-    // purchase); the Transaction.updates and currentEntitlements
-    // paths pass nil and we derive the SKU from the transaction.
-    private func handleTransactionUpdate(_ result: VerificationResult<Transaction>,
-                                         sku: String?,
-                                         finishTransaction: Bool = true) async {
+    private func handleLiveUpdate(_ result: VerificationResult<Transaction>) async {
         switch result {
         case .verified(let transaction):
-            let productID = sku ?? transaction.productID
+            let revoked = transaction.revocationDate != nil
             await MainActor.run {
-                if let entitlementSku = sku {
-                    self.listener?.onTransactionUpdate(entitlementSku, ok: true, error: "")
-                } else {
-                    self.listener?.onCurrentEntitlement(productID)
-                }
+                self.listener?.onLiveTransaction(transaction.productID, revoked: revoked)
             }
-            if finishTransaction {
-                await transaction.finish()
-            }
+            await transaction.finish()
         case .unverified(let transaction, let error):
-            os_log("Transaction unverified for %{public}@: %{public}@",
+            os_log("Transaction update unverified for %{public}@: %{public}@",
                    log: log, type: .error,
                    transaction.productID, error.localizedDescription)
-            if let entitlementSku = sku {
-                await MainActor.run {
-                    self.listener?.onTransactionUpdate(entitlementSku,
-                                                       ok: false,
-                                                       error: "unverified: \(error.localizedDescription)")
-                }
-            }
-            // Don't finish unverified — let Apple decide on the next launch.
+            // Not finished: StoreKit offers it again.
         }
     }
 }

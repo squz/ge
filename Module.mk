@@ -345,8 +345,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/long_press_test.cpp \
 	$(ge)/src/sdl_input_test.cpp \
 	$(ge)/src/iap_test.cpp \
-	$(ge)/src/iap_entitlement_cache_test.cpp \
-	$(ge)/src/iap_entitlement_sync_test.cpp \
+	$(ge)/src/iap_ledger_test.cpp \
 	$(ge)/src/iap_play_billing_test.cpp \
 	$(ge)/src/iap_local_test.cpp \
 	$(ge)/src/iap_glass_test.cpp \
@@ -788,8 +787,25 @@ ge/app-icons: $(ge/ICON_GEN) $(ge/APP_ICON_SVG)
 ge/TEST_BIN = bin/ge-test
 
 .PHONY: unit-test
-unit-test: $(ge/TEST_BIN) ge/astc-pitch-test
+unit-test: $(ge/TEST_BIN) ge/astc-pitch-test ge/iap-java-test
 	$(ge/TEST_BIN)
+
+ifeq ($(shell uname -s),Darwin)
+unit-test: ge/iap-apple-test
+.PHONY: ge/iap-apple-test
+ge/iap-apple-test:
+	@mkdir -p $(BUILD_DIR)
+	xcrun swiftc -Xcc -DGE_IAP_BRIDGE_TEST -import-objc-header $(ge)/src/iap_apple_bridge.h $(ge)/src/iap_apple.swift $(ge)/tools/IapMetadataTest.swift -o $(BUILD_DIR)/ge-iap-apple-test
+	$(BUILD_DIR)/ge-iap-apple-test
+endif
+
+# PlayQueryGate (🎯T243) is plain Java: when a Play purchases query may be sent
+# and when it times out. Its test needs only a JDK, no Android.
+.PHONY: ge/iap-java-test
+ge/iap-java-test:
+	@mkdir -p $(BUILD_DIR)/ge-iap-java-test
+	javac -d $(BUILD_DIR)/ge-iap-java-test $(ge)/android-shared/src/main/java/ge/PlayQueryGate.java $(ge)/tools/PlayQueryGateTest.java
+	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayQueryGateTest
 
 .PHONY: ge/astc-pitch-test
 ge/astc-pitch-test: $(BUILD_DIR)/ge-astc-pitch-test

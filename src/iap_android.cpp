@@ -1,33 +1,30 @@
 // Copyright 2026 Marcelo Cantos
 // SPDX-License-Identifier: Apache-2.0
 //
-// Android Play Billing 7+ backend for ge::iap (🎯T65.3).
+// Android Play Billing 8 backend for ge::iap (🎯T65.3, 🎯T241).
 //
-// JNI bridge to android-shared/src/main/java/ge/IapBridge.java. The
-// Java side owns BillingClient + the PurchasesUpdatedListener; this
-// file translates between the C++ Store interface and JNI calls,
-// keeping state (catalogue, entitlements, pending callbacks) in
-// pure C++.
+// JNI bridge to android-shared/src/main/java/ge/IapBridge.java. The Java side
+// owns BillingClient and does every Play call on the UI thread; this file
+// feeds what Play reports into the shared EntitlementLedger (iap_ledger.h)
+// and carries out what the ledger decides. Purchase state lives in the ledger
+// and in a file, never in callbacks:
 //
-// Bundle-ID prefixing: same as Apple — local ID "pro" becomes
-// "com.squz.tiltbuggy.pro" against Play Billing, matching the SKU
-// registered in Play Console.
+//   * Owned non-consumables are persisted (iap_entitlement_file.h) and primed
+//     in the constructor, before gameplay, so an offline relaunch keeps them.
+//   * Launch, resume and reconnect reconcile with one queryPurchases; a
+//     successful query prunes refunds, a failed or timed-out one keeps the set.
+//   * Every buy and query carries an id through Java and back, so a late
+//     answer cannot complete a newer request.
+//   * Acknowledgements retry with backoff until Play confirms (AckTracker).
+//   * Consumer callbacks and onEntitlementsChanged run on the game thread
+//     (SDL_RunOnMainThread); Play's callbacks arrive on the UI thread.
 //
-// Threading: BillingClient callbacks run on whichever thread
-// BillingClient picks (typically a background HandlerThread). All
-// shared state is protected by a coarse mutex. JNI calls into Java
-// take whichever thread the caller is on; we attach via JavaVM if
-// necessary.
-//
-// Verification status: this file has NOT been verified on a real
-// Android device yet — that's part of 🎯T65.7's demonstration. The
-// flow follows Google's Play Billing 7 documentation; subtle bugs
-// may surface at first device run (especially around acknowledge
-// semantics, PENDING handling, and the JNI attach lifecycle).
+// Bundle-ID prefixing: local ID "pro" becomes "com.squz.tiltbuggy.pro"
+// against Play Billing, matching the SKU registered in Play Console.
 
 #include "iap_internal.h"
-#include "iap_entitlement_cache.h"
-#include "iap_entitlement_sync.h"
+#include "iap_entitlement_file.h"
+#include "iap_ledger.h"
 #include "iap_play_billing.h"
 #include "iap_local_sku.h"
 
@@ -35,15 +32,18 @@
 
 #include <spdlog/spdlog.h>
 
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_system.h>
 
 #include <jni.h>
 
+#include <cerrno>
+#include <cstdio>
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace ge::iap::detail {
@@ -53,12 +53,10 @@ namespace {
 JavaVM* g_jvm = nullptr;
 jobject g_activity = nullptr;   // global ref, set by app at startup
 
-// String formed by prefixing local id with the activity's package name.
-std::string platformSku(JNIEnv* env, const std::string& localId);
-std::string localIdFromSku(JNIEnv* env, const std::string& sku);
+constexpr const char* kEntitlementFileName = "ge_iap_entitlements";
+constexpr const char* kUnverifiedFileName    = "ge_iap_unverified";
 
-// JNIEnv attach helper — Play Billing callbacks may come on a thread
-// that isn't attached to the JVM.
+// JNIEnv attach helper — callers may be on a thread the JVM does not know.
 struct ScopedEnv {
     JNIEnv* env  = nullptr;
     bool    detach = false;
@@ -75,39 +73,91 @@ struct ScopedEnv {
     }
 };
 
+std::string jstr(JNIEnv* env, jstring s) {
+    if (!s) return {};
+    const char* c = env->GetStringUTFChars(s, nullptr);
+    std::string out = c ? c : "";
+    env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+
+std::string packageName(JNIEnv* env) {
+    if (!g_activity) return {};
+    jclass cls = env->GetObjectClass(g_activity);
+    jmethodID m = env->GetMethodID(cls, "getPackageName", "()Ljava/lang/String;");
+    jstring pkg = static_cast<jstring>(env->CallObjectMethod(g_activity, m));
+    std::string base = jstr(env, pkg);
+    env->DeleteLocalRef(pkg);
+    env->DeleteLocalRef(cls);
+    return base;
+}
+
+// Context.getNoBackupFilesDir(): the entitlement cache must not come back from
+// a device backup or a transfer to another phone, where it would grant until
+// the first trusted store answer (🎯T243). Empty if it cannot be read.
+std::string noBackupDir(JNIEnv* env) {
+    if (!g_activity) return {};
+    jclass cls = env->GetObjectClass(g_activity);
+    jmethodID m = env->GetMethodID(cls, "getNoBackupFilesDir", "()Ljava/io/File;");
+    jobject file = m ? env->CallObjectMethod(g_activity, m) : nullptr;
+    std::string out;
+    if (file && !env->ExceptionCheck()) {
+        jclass fcls = env->GetObjectClass(file);
+        jmethodID abs = env->GetMethodID(fcls, "getAbsolutePath", "()Ljava/lang/String;");
+        jstring path = static_cast<jstring>(env->CallObjectMethod(file, abs));
+        if (path && !env->ExceptionCheck()) out = jstr(env, path);
+        env->DeleteLocalRef(path);
+        env->DeleteLocalRef(fcls);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (file) env->DeleteLocalRef(file);
+    env->DeleteLocalRef(cls);
+    return out;
+}
+
+// Run fn on the game thread (SDL's main thread on Android is the SDL thread).
+void postToGameThread(std::function<void()> fn) {
+    auto* heap = new std::function<void()>(std::move(fn));
+    const bool queued = SDL_RunOnMainThread(
+        [](void* u) {
+            std::unique_ptr<std::function<void()>> f(static_cast<std::function<void()>*>(u));
+            (*f)();
+        },
+        heap, false);
+    if (!queued) {
+        SPDLOG_WARN("ge::iap: could not post to the game thread (SDL shutting down?): {}",
+                    SDL_GetError());
+        delete heap;
+    }
+}
+
 } // namespace
 
 struct AndroidStore : Store {
     mutable std::mutex                                  mu;
     std::unordered_map<std::string, Product>            catalogue;
-    // 🎯T65.5: Android EncryptedSharedPreferences entitlement cache —
-    // deferred. T69 (multimaze2 iOS App Store v1.0) is iOS-only; the
-    // Android equivalent of the iOS Keychain priming (see iap_apple.mm)
-    // lands when an Android consumer game ships. The pattern is the
-    // same: prime `entitled` from a JNI call to GetEntitlementCache on
-    // construction; persist via PutEntitlementCache after every
-    // successful purchase ack and after the launch reconciliation
-    // completes. Until then, owned() returns false for the first ~1 s
-    // after Android process launch (BillingClient queryPurchases async
-    // latency).
-    EntitlementSync                                     cache;   // 🎯T126/🎯T211: entitlement set + walk/restore ordering
+    EntitlementLedger                                   ledger{{.restoreNeedsSync = false,
+                                                                .settleBuysOnForeground = true}};
+    playbilling::AckTracker                             acks;
     std::unordered_map<std::string, LocalisedProduct>   localised;
-    std::unordered_map<std::string, BuyCallback>        pendingBuys;
-    // 🎯T67 SKU-mapping support — same shape as AppleStore. Populated
-    // by setCatalogue, consulted on buy() (forward) and on
-    // nativeOnProductFetched / nativeOnPurchaseUpdate (reverse).
+    // 🎯T67 SKU-mapping support — same shape as AppleStore.
     std::unordered_map<std::string, std::string>        platformSkuByLocal; // local -> platform
     std::unordered_map<std::string, std::string>        localBySkuPlatform; // platform -> local
     jobject                                             bridge = nullptr;   // global ref
+    std::string                                         cachePath;
+    std::string                                         unverifiedPath;
+    long long                                           unverifiedSince = 0;   // 🎯T243 trust bound
 
     AndroidStore();
     ~AndroidStore() override;
 
     void setCatalogue(std::vector<Product>) override;
     bool owned(const std::string&) const override;
+    Ownership ownership(const std::string&) const override;
     std::vector<LocalisedProduct> products() const override;
-    void buy(const std::string&, BuyCallback) override;
-    void restore(RestoreCallback) override;
+    void buy(Operation, const std::string&, BuyCallback) override;
+    void launchPurchase(Operation, const std::string&);
+    void restore(Operation, RestoreCallback) override;
 
     void testingSetOwned(const std::string&, bool) override {
         SPDLOG_WARN("ge::iap::testing::setOwned has no effect against AndroidStore — entitlements are owned by Play Billing");
@@ -116,63 +166,34 @@ struct AndroidStore : Store {
         SPDLOG_WARN("ge::iap::testing::clearAll has no effect against AndroidStore — entitlements are owned by Play Billing");
     }
 
-    // Called from JNI hooks.
-    void onProductFetched(const std::string& localId, LocalisedProduct lp);
-    void onPurchaseUpdate(const std::string& localId, bool ok, const std::string& error);
-    void onEntitlement(const std::string& localId);
-    void onRestoreFinished(bool ok, const std::string& error);
-    void onBillingReady(JNIEnv* env);
+    // Platform side of runEffects (iap_ledger.h).
+    void run(Effects&& e) { runEffects(std::move(e), *this); }
+    void persist(const EntitlementSet& set);
+    void startQuery(QueryId id);
+    void startSync(SyncId) { SPDLOG_ERROR("ge::iap: AndroidStore asked to sync — Play has no sync step"); }
+    void deliver(Effects::Call c) {
+        if (!c.cb) return;
+        postToGameThread([cb = std::move(c.cb), r = std::move(c.result)]() mutable { cb(std::move(r)); });
+    }
+    void changed() { postToGameThread([] { notifyEntitlementsChanged(); }); }
+    void storeChanged() { postToGameThread([] { notifyStoreChanged(); }); }
 
-    // Ask the Java bridge to run queryPurchases (the entitlement walk).
-    void startPurchasesQuery(JNIEnv* env);
+    std::string localIdFor(const std::string& sku) const {
+        std::lock_guard lock(mu);
+        auto it = localBySkuPlatform.find(sku);
+        return it == localBySkuPlatform.end() ? std::string{} : it->second;
+    }
+
+    void callBridge(const char* name, const char* sig, ...);
 };
 
 namespace {
-
 AndroidStore* g_instance = nullptr;   // set by AndroidStore ctor, cleared by dtor
-
-std::string jstringToStd(JNIEnv* env, jstring s) {
-    if (!s) return {};
-    const char* c = env->GetStringUTFChars(s, nullptr);
-    std::string out = c ? c : "";
-    env->ReleaseStringUTFChars(s, c);
-    return out;
-}
-
-std::string platformSku(JNIEnv* env, const std::string& localId) {
-    // Activity.getPackageName() yields e.g. "com.squz.tiltbuggy".
-    if (!g_activity) return localId;
-    jclass cls = env->GetObjectClass(g_activity);
-    jmethodID m = env->GetMethodID(cls, "getPackageName", "()Ljava/lang/String;");
-    jstring pkg = static_cast<jstring>(env->CallObjectMethod(g_activity, m));
-    std::string base = jstringToStd(env, pkg);
-    env->DeleteLocalRef(pkg);
-    env->DeleteLocalRef(cls);
-    return base + "." + localId;
-}
-
-std::string localIdFromSku(JNIEnv* env, const std::string& sku) {
-    if (!g_activity) return sku;
-    jclass cls = env->GetObjectClass(g_activity);
-    jmethodID m = env->GetMethodID(cls, "getPackageName", "()Ljava/lang/String;");
-    jstring pkg = static_cast<jstring>(env->CallObjectMethod(g_activity, m));
-    std::string base = jstringToStd(env, pkg);
-    env->DeleteLocalRef(pkg);
-    env->DeleteLocalRef(cls);
-    const std::string prefix = base + ".";
-    if (sku.size() > prefix.size() && sku.compare(0, prefix.size(), prefix) == 0) {
-        return sku.substr(prefix.size());
-    }
-    return sku;
-}
-
 } // namespace
 
 AndroidStore::AndroidStore() {
     // Bootstrap g_jvm + g_activity from SDL's Android bridge so consumers
-    // don't need a separate JNI_OnLoad hook. SDL_GetAndroidJNIEnv() and
-    // SDL_GetAndroidActivity() are usable any time after SDL_Init runs
-    // (which it has by the time ge::run reaches its render-loop body).
+    // don't need a separate JNI_OnLoad hook.
     if (!g_jvm) {
         JNIEnv* bootstrapEnv = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
         if (bootstrapEnv) bootstrapEnv->GetJavaVM(&g_jvm);
@@ -186,6 +207,32 @@ AndroidStore::AndroidStore() {
                 tmp.env->DeleteLocalRef(local);
             }
         }
+    }
+
+    // 🎯T241: prime before anything can ask owned(), and before Play is even
+    // reachable — an existing purchaser offline stays unlocked.
+    std::string dir;
+    {
+        ScopedEnv tmp;
+        if (tmp.env) dir = noBackupDir(tmp.env);
+    }
+    if (dir.empty()) {
+        SPDLOG_ERROR("ge::iap: no no-backup files dir; entitlements will not persist");
+    } else {
+        cachePath    = dir + "/" + kEntitlementFileName;
+        unverifiedPath = dir + "/" + kUnverifiedFileName;
+        // Pre-release builds used files/, so even a fresh install could
+        // receive a legacy backup. It cannot prove ownership on this device.
+        if (const char* old = SDL_GetAndroidInternalStoragePath()) {
+            const std::string oldPath = std::string(old) + "/" + kEntitlementFileName;
+            if (oldPath != cachePath && std::remove(oldPath.c_str()) != 0 && errno != ENOENT)
+                SPDLOG_WARN("ge::iap: could not discard legacy cache {}", oldPath);
+        }
+        auto read = loadEntitlementFile(cachePath);
+        if (!read.error.empty()) SPDLOG_ERROR("ge::iap: entitlement cache unreadable: {}", read.error);
+        SPDLOG_INFO("ge::iap: primed {} entitlement(s) from {}", read.ids.size(), cachePath);
+        ledger.prime(std::move(read.ids));
+        unverifiedSince = loadUnverifiedSince(unverifiedPath).value_or(0);
     }
 
     ScopedEnv env;
@@ -217,6 +264,7 @@ AndroidStore::AndroidStore() {
 }
 
 AndroidStore::~AndroidStore() {
+    g_instance = nullptr;
     ScopedEnv env;
     if (env.env && bridge) {
         jclass cls = env.env->GetObjectClass(bridge);
@@ -225,34 +273,72 @@ AndroidStore::~AndroidStore() {
         env.env->DeleteGlobalRef(bridge);
         env.env->DeleteLocalRef(cls);
     }
-    g_instance = nullptr;
+}
+
+void AndroidStore::callBridge(const char* name, const char* sig, ...) {
+    jobject b;
+    {
+        std::lock_guard lock(mu);
+        b = bridge;
+    }
+    ScopedEnv env;
+    if (!env.env || !b) {
+        SPDLOG_ERROR("ge::iap: IapBridge.{} not called — no JVM or no bridge", name);
+        return;
+    }
+    jclass cls = env.env->GetObjectClass(b);
+    jmethodID m = env.env->GetMethodID(cls, name, sig);
+    va_list args;
+    va_start(args, sig);
+    env.env->CallVoidMethodV(b, m, args);
+    va_end(args);
+    if (env.env->ExceptionCheck()) {
+        env.env->ExceptionDescribe();
+        env.env->ExceptionClear();
+        SPDLOG_ERROR("ge::iap: IapBridge.{} threw", name);
+    }
+    env.env->DeleteLocalRef(cls);
+}
+
+void AndroidStore::persist(const EntitlementSet& set) {
+    if (cachePath.empty()) return;
+    if (auto err = saveEntitlementFile(cachePath, set); !err.empty()) {
+        SPDLOG_ERROR("ge::iap: entitlement cache not saved ({}); a relaunch before the next "
+                     "store reconcile may show stale ownership", err);
+    }
+}
+
+void AndroidStore::startQuery(QueryId id) {
+    SPDLOG_INFO("ge::iap: entitlement query {} starts", id);
+    callBridge("queryPurchases", "(JI)V", static_cast<jlong>(id), static_cast<jint>(kQueryTimeoutMs));
 }
 
 void AndroidStore::setCatalogue(std::vector<Product> next) {
     ScopedEnv env;
     if (!env.env || !bridge) return;
 
+    const std::string pkg = packageName(env.env);
     std::vector<std::string> skus;
     std::vector<jboolean>    subs;
-    bool startWalk = false;
+    Effects e;
     {
         std::lock_guard lock(mu);
         bool gainedIds = false;
         for (const auto& p : next) {
             catalogue.try_emplace(p.id, p);
+            const Product& registered = catalogue.at(p.id);
+            ledger.setProduct(p.id, registered.type, registered.coveredBy);
             // 🎯T67: explicit override on Android takes precedence;
             // otherwise auto-prefix via Activity.getPackageName().
             std::string platformId = (p.sku && !p.sku->android.empty())
                 ? p.sku->android
-                : platformSku(env.env, p.id);
+                : (pkg.empty() ? p.id : pkg + "." + p.id);
             platformSkuByLocal[p.id] = platformId;
             gainedIds |= localBySkuPlatform.insert_or_assign(platformId, p.id).second;
             skus.push_back(platformId);
             subs.push_back(p.type == Type::AutoRenewingSubscription ? JNI_TRUE : JNI_FALSE);
         }
-        // 🎯T211: if Play Billing is already connected, the launch walk starts
-        // now that there are ids to resolve; otherwise onBillingReady starts it.
-        startWalk = cache.onCatalogueMapped(gainedIds);
+        e = ledger.catalogueMapped(gainedIds);
     }
 
     jclass strCls = env.env->FindClass("java/lang/String");
@@ -264,44 +350,22 @@ void AndroidStore::setCatalogue(std::vector<Product> next) {
     }
     jbooleanArray subArr = env.env->NewBooleanArray(subs.size());
     env.env->SetBooleanArrayRegion(subArr, 0, subs.size(), subs.data());
-
-    jclass bridgeCls = env.env->GetObjectClass(bridge);
-    jmethodID m = env.env->GetMethodID(bridgeCls, "querySkus", "([Ljava/lang/String;[Z)V");
-    env.env->CallVoidMethod(bridge, m, skuArr, subArr);
-
-    env.env->DeleteLocalRef(bridgeCls);
+    callBridge("querySkus", "([Ljava/lang/String;[Z)V", skuArr, subArr);
     env.env->DeleteLocalRef(subArr);
     env.env->DeleteLocalRef(skuArr);
     env.env->DeleteLocalRef(strCls);
 
-    if (startWalk) startPurchasesQuery(env.env);
-}
-
-void AndroidStore::startPurchasesQuery(JNIEnv* env) {
-    jobject b;
-    {
-        std::lock_guard lock(mu);
-        b = bridge;
-    }
-    if (!b) return;
-    jclass bridgeCls = env->GetObjectClass(b);
-    jmethodID m = env->GetMethodID(bridgeCls, "queryPurchases", "()V");
-    env->CallVoidMethod(b, m);
-    env->DeleteLocalRef(bridgeCls);
-}
-
-void AndroidStore::onBillingReady(JNIEnv* env) {
-    bool startWalk;
-    {
-        std::lock_guard lock(mu);
-        startWalk = cache.onStoreReady();
-    }
-    if (startWalk) startPurchasesQuery(env);
+    run(std::move(e));
 }
 
 bool AndroidStore::owned(const std::string& id) const {
     std::lock_guard lock(mu);
-    return cache.owned(id);
+    return ledger.owned(id);
+}
+
+Ownership AndroidStore::ownership(const std::string& id) const {
+    std::lock_guard lock(mu);
+    return ledger.ownership(id);
 }
 
 std::vector<LocalisedProduct> AndroidStore::products() const {
@@ -312,97 +376,48 @@ std::vector<LocalisedProduct> AndroidStore::products() const {
     return out;
 }
 
-void AndroidStore::buy(const std::string& id, BuyCallback cb) {
-    ScopedEnv env;
-    if (!env.env || !bridge) {
-        if (cb) cb({.ok = false, .id = id, .error = "JVM not available"});
-        return;
+void AndroidStore::buy(Operation op, const std::string& id, BuyCallback cb) {
+    Effects e;
+    bool checking;
+    {
+        std::lock_guard lock(mu);
+        e = ledger.beginBuy(op, id, std::move(cb), [this, op, id] { launchPurchase(op, id); });
+        checking = ledger.checkingBuy(op);
     }
+    if (checking) callBridge("timeBuyCheck", "(JI)V", static_cast<jlong>(op), static_cast<jint>(kQueryTimeoutMs));
+    run(std::move(e));
+}
 
+void AndroidStore::launchPurchase(Operation op, const std::string& id) {
     std::string platformId;
     {
         std::lock_guard lock(mu);
-        auto it = platformSkuByLocal.find(id);
-        if (it == platformSkuByLocal.end()) {
-            Result r{.ok = false, .id = id, .error = "unknown product"};
-            if (cb) cb(std::move(r));
-            return;
-        }
-        platformId = it->second;
-        pendingBuys[id] = std::move(cb);
+        platformId = platformSkuByLocal.at(id);
     }
-
+    // 🎯T241: Java posts the billing flow to the UI thread; a launch failure
+    // comes back through nativeOnPurchaseResult with this op.
+    ScopedEnv env;
+    if (!env.env) {
+        run([&] { std::lock_guard lock(mu);
+                  return ledger.purchaseResult(op, id, {PurchaseOutcome::Failed, "JVM not available"}); }());
+        return;
+    }
     jstring sku = env.env->NewStringUTF(platformId.c_str());
-    jclass bridgeCls = env.env->GetObjectClass(bridge);
-    jmethodID m = env.env->GetMethodID(bridgeCls, "launchPurchase", "(Ljava/lang/String;)Z");
-    env.env->CallBooleanMethod(bridge, m, sku);
-    env.env->DeleteLocalRef(bridgeCls);
+    callBridge("launchPurchase", "(JLjava/lang/String;)V", static_cast<jlong>(op), sku);
     env.env->DeleteLocalRef(sku);
 }
 
-void AndroidStore::restore(RestoreCallback cb) {
-    ScopedEnv env;
-    if (!env.env || !bridge) {
-        if (cb) cb({.ok = false, .id = {}, .error = "JVM not available"});
-        return;
-    }
+void AndroidStore::restore(Operation op, RestoreCallback cb) {
+    Effects e;
     {
         std::lock_guard lock(mu);
-        // 🎯T126: clear-then-populate so revoked purchases are pruned.
-        // 🎯T211: cb runs after the walk is applied to the cache.
-        cache.requestRestoreWalk(std::move(cb));
+        // One outstanding query; this restore waits on it (or starts it).
+        e = ledger.beginRestore(op, std::move(cb));
     }
-    jclass bridgeCls = env.env->GetObjectClass(bridge);
-    jmethodID m = env.env->GetMethodID(bridgeCls, "queryPurchases", "()V");
-    env.env->CallVoidMethod(bridge, m);
-    env.env->DeleteLocalRef(bridgeCls);
+    run(std::move(e));
 }
 
-void AndroidStore::onProductFetched(const std::string& localId, LocalisedProduct lp) {
-    std::lock_guard lock(mu);
-    localised[localId] = std::move(lp);
-}
-
-void AndroidStore::onPurchaseUpdate(const std::string& localId, bool ok, const std::string& error) {
-    BuyCallback cb;
-    bool isConsumable = false;
-    {
-        std::lock_guard lock(mu);
-        auto pIt = catalogue.find(localId);
-        if (pIt != catalogue.end()) isConsumable = pIt->second.type == Type::Consumable;
-        // A completed purchase credits directly, even mid-walk (the cache keeps
-        // it through the walk's finish). Cancelled, pending and failed buys
-        // (ok == false) never touch the cache. 🎯T65.8 / 🎯T211
-        if (ok && !isConsumable) cache.creditPurchase(localId);
-        auto cbIt = pendingBuys.find(localId);
-        if (cbIt != pendingBuys.end()) {
-            cb = std::move(cbIt->second);
-            pendingBuys.erase(cbIt);
-        }
-    }
-    if (cb) cb({.ok = ok, .id = localId, .error = error});
-}
-
-void AndroidStore::onEntitlement(const std::string& localId) {
-    std::lock_guard lock(mu);
-    auto pIt = catalogue.find(localId);
-    if (pIt != catalogue.end() && pIt->second.type == Type::Consumable) return;
-    cache.creditFromWalk(localId);   // swapped in when the queryPurchases walk finishes
-}
-
-void AndroidStore::onRestoreFinished(bool ok, const std::string& error) {
-    // The end of a queryPurchases walk — the launch walk (🎯T211) or a
-    // restore(). A successful walk swaps the freshly-queried set in (pruning
-    // revoked purchases, 🎯T126); a failed one is abandoned. Restore callbacks
-    // run after that, so owned() is current when they do.
-    EntitlementSync::WalkEnd end;
-    {
-        std::lock_guard lock(mu);
-        end = ok ? cache.onWalkFinished() : cache.onWalkFailed(error);
-    }
-    for (auto& r : end.release) if (r.cb) r.cb(std::move(r.result));
-}
-
+#if !defined(GE_IAP_STORE_BUILD)
 // ── AndroidLocalStore ──────────────────────────────────────────────────────
 //
 // GE_IAP_MODE=local on Android. Overrides AndroidStore::setCatalogue to
@@ -414,35 +429,17 @@ void AndroidStore::onRestoreFinished(bool ok, const std::string& error) {
 //   android.test.refunded         — immediately refunded
 //
 // All products map to android.test.purchased by default (the happy-path
-// test route). A product can override this by setting:
-//
-//   SkuMapping.android = "android.test.canceled"    // test the failure path
-//   SkuMapping.android = "android.test.item_unavailable"
-//
-// The local-id → test-sku mapping preserves all callback routing so
-// buy("pro", cb) still fires cb with id="pro".
-//
-// Verification note: Play Billing will not return real product metadata for
-// android.test.* SKUs — onProductFetched() will not be called. products()
-// returns synthetic entries (same as StubStore) so the UI can render
-// price labels during local-mode iteration.
+// test route). A product can override this by setting
+// SkuMapping.android = "android.test.canceled" (or another reserved SKU).
+// Play Billing returns no metadata for android.test.* SKUs, so products()
+// returns synthetic entries (same as StubStore).
 
 struct AndroidLocalStore : AndroidStore {
-    // Synthetic localised products (no Play Billing metadata available for
-    // android.test.* SKUs — Play Billing does not return product info for them).
     std::unordered_map<std::string, LocalisedProduct> syntheticLocalised;
 
     void setCatalogue(std::vector<Product> next) override {
-        // Remap platform SKUs to android.test.* before handing off.
         std::vector<Product> remapped = next;
-        for (auto& p : remapped) {
-            // Explicit android.test.* overrides are kept; everything else
-            // becomes android.test.purchased (src/iap_local_sku.h).
-            applyAndroidLocalSku(p);
-        }
-
-        // Populate synthetic localised entries before calling through —
-        // Play Billing won't return product info for android.test.* SKUs.
+        for (auto& p : remapped) applyAndroidLocalSku(p);   // src/iap_local_sku.h
         {
             std::lock_guard lock(mu);
             for (const auto& p : next) {
@@ -455,12 +452,10 @@ struct AndroidLocalStore : AndroidStore {
                 };
             }
         }
-
         AndroidStore::setCatalogue(std::move(remapped));
     }
 
     std::vector<LocalisedProduct> products() const override {
-        // Return synthetic entries — Play Billing won't respond for test SKUs.
         std::lock_guard lock(mu);
         std::vector<LocalisedProduct> out;
         out.reserve(syntheticLocalised.size());
@@ -469,6 +464,12 @@ struct AndroidLocalStore : AndroidStore {
     }
 };
 
+#endif
+
+#if defined(GE_IAP_STORE_BUILD)
+// Store build (iap_internal.h): always real Play Billing.
+std::unique_ptr<Store> makePlatformStore() { return std::make_unique<AndroidStore>(); }
+#else
 std::unique_ptr<Store> makePlatformStore() {
     const char* envMode = std::getenv("GE_IAP_MODE");
     if (envMode && std::string(envMode) == "local") {
@@ -478,136 +479,200 @@ std::unique_ptr<Store> makePlatformStore() {
     return std::make_unique<AndroidStore>();
 }
 
+#endif
+
 } // namespace ge::iap::detail
 
-namespace {
-
-std::string jstr(JNIEnv* env, jstring s) {
-    if (!s) return {};
-    const char* c = env->GetStringUTFChars(s, nullptr);
-    std::string out = c ? c : "";
-    env->ReleaseStringUTFChars(s, c);
-    return out;
-}
-
-// Platform SKU -> local id; empty (and a warning) when the catalogue has no
-// such product.
-std::string localIdForSku(const std::string& sku, const char* what) {
-    using namespace ge::iap::detail;
-    std::string localId;
-    {
-        std::lock_guard lock(g_instance->mu);
-        auto it = g_instance->localBySkuPlatform.find(sku);
-        if (it != g_instance->localBySkuPlatform.end()) localId = it->second;
-    }
-    if (localId.empty()) {
-        SPDLOG_WARN("Play Billing {} for unmapped product identifier: {}", what, sku);
-    }
-    return localId;
-}
-
-} // namespace
-
-// ── JNI exports ─────────────────────────────────────────────────────
+// ── JNI exports (called by IapBridge.java on the UI thread) ─────────────────
 
 extern "C" {
 
-// Called from the consuming app's JNI_OnLoad (after the existing
-// GeActivity init wiring) to publish the JavaVM + activity object
-// references that AndroidStore needs.
+using ge::iap::detail::g_instance;
+using ge::iap::detail::jstr;
+
+// Optional: an app's JNI_OnLoad may publish the JavaVM + activity directly.
 JNIEXPORT void JNICALL Java_ge_IapBridge_nativeInstall(JNIEnv* env, jclass, jobject activity) {
     env->GetJavaVM(&ge::iap::detail::g_jvm);
     if (ge::iap::detail::g_activity) env->DeleteGlobalRef(ge::iap::detail::g_activity);
     ge::iap::detail::g_activity = env->NewGlobalRef(activity);
 }
 
-JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnBillingReady(JNIEnv* env, jclass) {
-    // 🎯T211: Play Billing is connected — start the launch entitlement walk
-    // (queryPurchases) once a catalogue exists to resolve its SKUs against.
-    if (ge::iap::detail::g_instance) ge::iap::detail::g_instance->onBillingReady(env);
+// Play Billing connected (first time or after a disconnect): reconcile.
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnBillingReady(JNIEnv*, jclass) {
+    if (!g_instance) return;
+    ge::iap::detail::Effects e;
+    {
+        std::lock_guard lock(g_instance->mu);
+        e = g_instance->ledger.storeReady();
+    }
+    g_instance->run(std::move(e));
+}
+
+// The activity resumed: reconcile, and settle a buy whose flow ended unheard.
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnForeground(JNIEnv*, jclass) {
+    if (!g_instance) return;
+    ge::iap::detail::Effects e;
+    {
+        std::lock_guard lock(g_instance->mu);
+        e = g_instance->ledger.foreground();
+    }
+    g_instance->run(std::move(e));
+}
+
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnBuyDeadline(JNIEnv*, jclass, jlong op) {
+    if (!g_instance) return;
+    ge::iap::detail::Effects e;
+    {
+        std::lock_guard lock(g_instance->mu);
+        e = g_instance->ledger.expireCheck(op);
+    }
+    g_instance->run(std::move(e));
 }
 
 JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnProductFetched(
         JNIEnv* env, jclass,
         jstring sku, jstring title, jstring desc, jstring price, jstring currency) {
-    using namespace ge::iap;
-    using namespace ge::iap::detail;
     if (!g_instance) return;
-    auto j2s = [&](jstring s) -> std::string {
-        if (!s) return {};
-        const char* c = env->GetStringUTFChars(s, nullptr);
-        std::string out = c ? c : "";
-        env->ReleaseStringUTFChars(s, c);
-        return out;
-    };
-    std::string skuStr = j2s(sku);
-    std::string localId;
-    {
-        std::lock_guard lock(g_instance->mu);
-        auto it = g_instance->localBySkuPlatform.find(skuStr);
-        if (it != g_instance->localBySkuPlatform.end()) {
-            localId = it->second;
-        }
-    }
+    const std::string skuStr = jstr(env, sku);
+    const std::string localId = g_instance->localIdFor(skuStr);
     if (localId.empty()) {
         SPDLOG_WARN("Play Billing responded with unmapped product identifier: {}", skuStr);
         return;
     }
-    LocalisedProduct lp{
-        .id          = localId,
-        .title       = j2s(title),
-        .description = j2s(desc),
-        .price       = j2s(price),
-        .currency    = j2s(currency),
-    };
-    g_instance->onProductFetched(localId, std::move(lp));
-}
-
-
-// A purchase outcome the Java side already decided (product not fetched yet).
-JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnPurchaseUpdate(
-        JNIEnv* env, jclass, jstring sku, jboolean ok, jstring error) {
-    using namespace ge::iap::detail;
-    if (!g_instance) return;
-    std::string localId = localIdForSku(jstr(env, sku), "purchase update");
-    if (localId.empty()) return;
-    g_instance->onPurchaseUpdate(localId, ok == JNI_TRUE, jstr(env, error));
-}
-
-// 🎯T65.8 / 🎯T211: the raw Play Billing result (BillingResponseCode and
-// Purchase.PurchaseState). playbilling::classify decides what the buy
-// callback sees: cancel, pending and every terminal failure reach it as
-// ok=false; only OK + PURCHASED grants.
-JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnPurchaseResult(
-        JNIEnv* env, jclass, jstring sku, jint responseCode, jint purchaseState, jstring debugMessage) {
-    using namespace ge::iap::detail;
-    if (!g_instance) return;
-    std::string localId = localIdForSku(jstr(env, sku), "purchase result");
-    if (localId.empty()) return;
-    auto outcome = playbilling::classify(responseCode, purchaseState, jstr(env, debugMessage));
-    g_instance->onPurchaseUpdate(localId, outcome.ok, outcome.error);
-}
-
-// A product the queryPurchases walk found purchased (entitlement, not a buy).
-JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnEntitlement(JNIEnv* env, jclass, jstring sku) {
-    using namespace ge::iap::detail;
-    if (!g_instance) return;
-    std::string localId = localIdForSku(jstr(env, sku), "entitlement");
-    if (localId.empty()) return;
-    g_instance->onEntitlement(localId);
-}
-
-JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnRestoreFinished(
-        JNIEnv* env, jclass, jboolean ok, jstring error) {
-    using namespace ge::iap::detail;
-    if (!g_instance) return;
-    std::string errStr;
-    if (error) {
-        const char* c = env->GetStringUTFChars(error, nullptr);
-        errStr = c ? c : "";
-        env->ReleaseStringUTFChars(error, c);
+    {
+        std::lock_guard lock(g_instance->mu);
+        g_instance->localised[localId] = {
+            .id          = localId,
+            .title       = jstr(env, title),
+            .description = jstr(env, desc),
+            .price       = jstr(env, price),
+            .currency    = jstr(env, currency),
+        };
     }
-    g_instance->onRestoreFinished(ok == JNI_TRUE, errStr);
+    g_instance->storeChanged();
+}
+
+// The raw Play result for buy `op` (0 = no flow of ours: a pending purchase
+// that completed, or a purchase made while we were away).
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnPurchaseResult(
+        JNIEnv* env, jclass, jlong op, jstring sku, jint responseCode, jint purchaseState,
+        jstring debugMessage) {
+    if (!g_instance) return;
+    const std::string skuStr = jstr(env, sku);
+    const std::string localId = g_instance->localIdFor(skuStr);
+    if (localId.empty()) {
+        SPDLOG_WARN("Play Billing purchase result for unmapped product identifier: {}", skuStr);
+        return;
+    }
+    auto report = ge::iap::detail::playbilling::classify(responseCode, purchaseState,
+                                                         jstr(env, debugMessage));
+    SPDLOG_INFO("ge::iap: purchase result op {} '{}' code {} state {} -> {}", (long long)op,
+                localId, (int)responseCode, (int)purchaseState,
+                report.error.empty() ? "purchased" : report.error);
+    ge::iap::detail::Effects e;
+    {
+        std::lock_guard lock(g_instance->mu);
+        e = g_instance->ledger.purchaseResult(static_cast<ge::iap::Operation>(op), localId,
+                                              std::move(report));
+    }
+    g_instance->run(std::move(e));
+}
+
+// A failure Java decided before reaching Play (e.g. product not fetched).
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnPurchaseFailed(
+        JNIEnv* env, jclass, jlong op, jstring sku, jstring error) {
+    if (!g_instance) return;
+    const std::string localId = g_instance->localIdFor(jstr(env, sku));
+    if (localId.empty()) return;
+    ge::iap::detail::Effects e;
+    {
+        std::lock_guard lock(g_instance->mu);
+        e = g_instance->ledger.purchaseResult(
+            static_cast<ge::iap::Operation>(op), localId,
+            {ge::iap::detail::PurchaseOutcome::Failed, jstr(env, error)});
+    }
+    g_instance->run(std::move(e));
+}
+
+// Pending payments block a duplicate checkout but confer no entitlement.
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryPurchase(JNIEnv* env, jclass, jlong qid,
+                                                              jstring sku, jint state) {
+    using namespace ge::iap::detail;
+    if (!g_instance) return;
+    const std::string skuStr = jstr(env, sku);
+    const std::string localId = g_instance->localIdFor(skuStr);
+    if (localId.empty()) {
+        SPDLOG_INFO("ge::iap: query {} found {} — not in the catalogue, ignored", (long long)qid, skuStr);
+        return;
+    }
+    std::lock_guard lock(g_instance->mu);
+    if (state == playbilling::kPurchased) g_instance->ledger.queryCredit(qid, localId);
+    else if (state == playbilling::kPending) g_instance->ledger.queryPending(qid, localId);
+    else g_instance->ledger.queryUnverified(qid);
+}
+
+// Query `qid` ended: ok, failed, or timed out.
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryFinished(JNIEnv* env, jclass, jlong qid,
+                                                               jboolean ok, jstring error,
+                                                               jboolean authoritative) {
+    using namespace ge::iap::detail;
+    if (!g_instance) return;
+    const std::string err = jstr(env, error);
+    const long long now = static_cast<long long>(std::time(nullptr));
+    Effects e;
+    std::size_t owned = 0;
+    auto trust = QueryTrust::Full;
+    long long since;
+    bool saveWindow;
+    {
+        std::lock_guard lock(g_instance->mu);
+        if (!qid || static_cast<QueryId>(qid) != g_instance->ledger.outstandingQuery()) return;
+        since = g_instance->unverifiedSince;
+        if (ok == JNI_TRUE)
+            trust = playbilling::trustForAnswer(authoritative == JNI_TRUE && !g_instance->ledger.queryIncomplete(),
+                                                now, since);
+        saveWindow = since != g_instance->unverifiedSince;
+        g_instance->unverifiedSince = since;
+        e = g_instance->ledger.queryFinished(static_cast<QueryId>(qid), ok == JNI_TRUE, err, trust);
+        owned = g_instance->ledger.set().size();
+    }
+    if (saveWindow && !g_instance->unverifiedPath.empty()) {
+        if (auto werr = saveUnverifiedSince(g_instance->unverifiedPath, since); !werr.empty())
+            SPDLOG_ERROR("ge::iap: could not save verification window ({})", werr);
+    }
+    if (trust == QueryTrust::Expired) {
+        SPDLOG_WARN("ge::iap: query {} still unconfirmed after {} h; cached access expired ({} owned)",
+                    (long long)qid, playbilling::kUnverifiedGraceS / 3600, owned);
+    } else if (trust == QueryTrust::AddOnly) {
+        SPDLOG_WARN("ge::iap: entitlement query {} incomplete (products not loaded or unknown purchase state): "
+                    "added what it found, removed nothing ({} owned)", (long long)qid, owned);
+    } else if (ok == JNI_TRUE) {
+        SPDLOG_INFO("ge::iap: entitlement query {} done ({} owned)", (long long)qid, owned);
+    } else {
+        SPDLOG_WARN("ge::iap: entitlement query {} failed ({}); keeping {} owned",
+                    (long long)qid, err, owned);
+    }
+    g_instance->run(std::move(e));
+}
+
+// A PURCHASED purchase is unacknowledged. True: acknowledge it now.
+JNIEXPORT jboolean JNICALL Java_ge_IapBridge_nativeAckBegin(JNIEnv* env, jclass, jstring token) {
+    if (!g_instance) return JNI_TRUE;
+    std::lock_guard lock(g_instance->mu);
+    return g_instance->acks.begin(jstr(env, token)) ? JNI_TRUE : JNI_FALSE;
+}
+
+// An acknowledgement answered. Returns the retry delay, or -1 when done.
+JNIEXPORT jlong JNICALL Java_ge_IapBridge_nativeAckResult(JNIEnv* env, jclass, jstring token,
+                                                          jint responseCode) {
+    if (!g_instance) return -1;
+    std::lock_guard lock(g_instance->mu);
+    const long long delay = g_instance->acks.result(jstr(env, token), responseCode);
+    if (delay >= 0) {
+        SPDLOG_WARN("ge::iap: acknowledgement failed (code {}); retrying in {} ms ({} pending)",
+                    (int)responseCode, delay, g_instance->acks.pending());
+    }
+    return delay;
 }
 
 } // extern "C"

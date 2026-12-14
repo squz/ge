@@ -14,6 +14,10 @@
 // On platforms where the requested backend isn't implemented, the
 // dispatcher falls back to stub and logs a warning.
 //
+// A mobile Release build (iOS / Android with NDEBUG) is a store build: it
+// always uses the platform store, and GE_IAP_MODE and the test stores are
+// compiled out of it entirely (store review tools flag the switch's name).
+//
 // A stream-server build (GE_SERVER_BUILD, 🎯T219.4) ignores GE_IAP_MODE and
 // always uses the glass store: buy / restore go to the session's player,
 // which shows a simulated purchase sheet; nothing is granted on the server
@@ -36,6 +40,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -69,6 +74,10 @@ struct Product {
     // own localised metadata.
     std::string                 title;
     std::string                 price;
+    // Local IDs of non-consumables that also unlock this product. Declare
+    // all direct alternatives, including legacy restore-only bundles, in
+    // the catalogue. No transitive expansion or synthetic receipts.
+    std::vector<std::string>    coveredBy;
 };
 
 struct LocalisedProduct {
@@ -79,10 +88,21 @@ struct LocalisedProduct {
     std::string currency;     // ISO 4217, e.g. "USD"
 };
 
+// Identifies one buy() or restore() call. Every Result carries the id of the
+// call it answers, so a consumer tracking several requests (or a busy state)
+// can tell a late answer to an earlier call from the answer to the current
+// one. Never 0 for a real call.
+using Operation = std::uint64_t;
+
 struct Result {
     bool        ok       = false;
     std::string id;
     std::string error;        // Populated when !ok
+    Operation   op       = 0; // The buy()/restore() this answers
+    // A non-consumable was already held or the store reported it owned.
+    // This distinguishes recovery from a new payment. It is never proof
+    // of access: check owned() before showing a confirmation.
+    bool        alreadyOwned = false;
 };
 
 using BuyCallback     = std::function<void(Result)>;
@@ -94,10 +114,22 @@ using RestoreCallback = std::function<void(Result)>;
 // (assertion failure — catch in development, not at runtime in the field).
 void setCatalogue(std::vector<Product> catalogue);
 
-// True iff the product is currently entitled. Cached query — safe
+// True iff the product is currently entitled (including coveredBy). Cached query — safe
 // to call from render loops. Returns false before setCatalogue has
 // run, or for an unregistered ID.
 bool owned(const std::string& id);
+
+// Presentation state for a non-consumable. Cached access stays Owned
+// during a check or outage. Only Unowned means the store confirmed
+// absence. Unavailable is retryable via restore(). Poll like owned().
+// On Apple a complete Transaction.currentEntitlements walk is the source
+// of truth, including an empty walk after a refund. It says nothing about
+// network reachability or whether a product price has loaded. A timed-out
+// or unverified walk cannot establish absence. Apple keeps transactions
+// current automatically. Only call restore() on explicit user request:
+// AppStore.sync can prompt for authentication.
+enum class Ownership { Checking, Owned, Unowned, Unavailable };
+Ownership ownership(const std::string& id);
 
 // Localised product metadata for price labels in UI. Empty before
 // setCatalogue has run, or while the platform store hasn't yet
@@ -108,15 +140,42 @@ std::vector<LocalisedProduct> products();
 // Initiate a purchase. cb fires exactly once:
 //   ok = true,  id = product ID on success
 //   ok = false, error = reason on failure or user cancel
+// Common errors, the same on every platform: "userCancelled"; "pending"
+// (Ask to Buy, or a slow payment method: the grant arrives later through
+// onEntitlementsChanged); "purchaseInProgress" (another buy is open);
+// "interrupted" (the purchase sheet closed without an answer — owned() and
+// onEntitlementsChanged still report it if it went through).
+// Play and StoreKit check non-consumables before checkout. "ownershipUnconfirmed"
+// means the check could not establish absence and no sheet was opened.
+// "product not yet fetched from store" means the store has not listed the
+// product (yet); no sheet was opened and ge fetches the listing again.
+// Result::alreadyOwned distinguishes recovery from a new purchase.
 // May fire synchronously (StubStore) or asynchronously (platform stores).
-// Callback runs on the main thread.
-void buy(const std::string& id, BuyCallback cb);
+// Callback runs on the game thread. Returns the call's Operation id.
+Operation buy(const std::string& id, BuyCallback cb);
 
 // Re-query the platform for previously-purchased non-consumables.
 // Apple App Review requires a visible "Restore Purchases" button —
-// route it to this function. cb fires once after the query completes;
-// the entitlement cache is updated before cb runs.
-void restore(RestoreCallback cb);
+// route it to this function. cb fires exactly once after the query
+// completes (or fails or times out); the entitlement cache is updated
+// before cb runs. Repeated calls while one is in flight share one store
+// query and all get an answer. Returns the call's Operation id.
+Operation restore(RestoreCallback cb);
+
+// Called on the game thread whenever owned() answers change for any reason:
+// a purchase, a purchase approved later (Ask to Buy, a pending payment that
+// cleared), a refund or revocation, or a reconcile with the store at launch,
+// resume or reconnect. Re-read owned() in it. Replaces any earlier listener;
+// pass {} to remove it. Purchases are state, not callbacks: a buy whose
+// callback was lost (the app was killed mid-purchase) shows up here.
+void onEntitlementsChanged(std::function<void()> cb);
+
+// Game-thread invalidation for store UI, including render-on-demand games.
+// Re-read ownership() and products() and request a redraw. Fires for
+// entitlement changes, price arrivals, and checks starting or finishing
+// even when no receipts changed. May fire synchronously or coalesce.
+// Independent of onEntitlementsChanged. Pass {} to remove this listener.
+void onStoreChanged(std::function<void()> cb);
 
 // Testing surface — for unit tests and the in-engine debug menu (T65.6).
 // On StubStore these are authoritative. On platform stores they are

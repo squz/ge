@@ -192,21 +192,34 @@ Result failure(const std::string& id, std::string why) {
 
 struct GlassStore : Store {
     void setCatalogue(std::vector<Product> next) override {
-        std::lock_guard lock(hub().mu);
+        std::unique_lock lock(hub().mu);
+        bool added = false;
         for (auto& p : next) {
             auto [it, inserted] = hub().catalogue.try_emplace(p.id, p);
+            added |= inserted;
             if (!inserted && it->second.type != p.type) {
                 SPDLOG_ERROR("ge::iap(glass): product '{}' re-registered with a "
                              "different type — keeping the first", p.id);
             }
         }
+        lock.unlock();
+        if (added) notifyStoreChanged();
     }
 
     bool owned(const std::string& id) const override {
+        return ownership(id) == Ownership::Owned;
+    }
+
+    Ownership ownership(const std::string& id) const override {
         std::lock_guard lock(hub().mu);
         std::string why;
         const SessionIap* s = soleSession(nullptr, why);
-        return s && s->entitled.contains(id);
+        if (!s) return Ownership::Unavailable;
+        auto status = simulatedOwnership(hub().catalogue, s->entitled, id);
+        if (status == Ownership::Unowned)
+            for (const auto& [_, p] : s->pending)
+                if (p.kind == wire::kIapKindRestore) return Ownership::Checking;
+        return status;
     }
 
     std::vector<LocalisedProduct> products() const override {
@@ -225,22 +238,35 @@ struct GlassStore : Store {
         return out;
     }
 
-    void buy(const std::string& id, BuyCallback cb) override {
+    void buy(Operation op, const std::string& id, BuyCallback cb) override {
         std::uint32_t sid = 0, req = 0;
         GlassLink link;
         std::vector<std::uint8_t> payload;
         {
-            std::lock_guard lock(hub().mu);
+            std::unique_lock lock(hub().mu);
+            auto answer = [&](Result r) {
+                lock.unlock();  // callbacks may immediately read owned()
+                r.op = op;
+                fireNow(cb, std::move(r));
+            };
             auto pit = hub().catalogue.find(id);
             if (pit == hub().catalogue.end()) {
-                return fireNow(cb, failure(id, "unknown product"));
+                return answer(failure(id, "unknown product"));
             }
             std::string why;
             SessionIap* s = soleSession(&sid, why);
-            if (!s) return fireNow(cb, failure(id, "cannot buy on a stream server: " + why));
+            if (!s) return answer(failure(id, "cannot buy on a stream server: " + why));
+            if (pit->second.type == Type::NonConsumable) {
+                const auto status = simulatedOwnership(hub().catalogue, s->entitled, id);
+                if (status == Ownership::Owned)
+                    return answer({.ok = true, .id = id, .error = {}, .op = op, .alreadyOwned = true});
+                if (status == Ownership::Unavailable) return answer(failure(id, "ownershipUnconfirmed"));
+            }
             for (const auto& [_, p] : s->pending) {
+                if (p.kind == wire::kIapKindRestore && pit->second.type == Type::NonConsumable)
+                    return answer(failure(id, "ownershipUnconfirmed"));
                 if (p.kind == wire::kIapKindBuy) {
-                    return fireNow(cb, failure(id, "a purchase is already awaiting the player"));
+                    return answer(failure(id, "a purchase is already awaiting the player"));
                 }
             }
             link = s->link;
@@ -280,20 +306,24 @@ struct GlassStore : Store {
         fireNow(failed, failure(id, why));
     }
 
-    void restore(RestoreCallback cb) override {
+    void restore(Operation, RestoreCallback cb) override {
         std::uint32_t sid = 0, req = 0;
         GlassLink link;
         std::vector<std::uint8_t> payload;
         {
-            std::lock_guard lock(hub().mu);
+            std::unique_lock lock(hub().mu);
             std::string why;
             SessionIap* s = soleSession(&sid, why);
-            if (!s) return fireNow(cb, failure({}, "cannot restore on a stream server: " + why));
+            if (!s) {
+                lock.unlock();  // restore callbacks read owned(), even on failure
+                return fireNow(cb, failure({}, "cannot restore on a stream server: " + why));
+            }
             link = s->link;
             req = hub().nextRequest++;
             payload = encodeIapRequest(wire::kIapKindRestore, 0, req, {}, {}, {});
             s->pending[req] = {.kind = wire::kIapKindRestore, .cb = std::move(cb)};
         }
+        notifyStoreChanged();
         std::string why;
         if (!link.glassSupportsIap || !link.glassSupportsIap()) {
             why = "the stream player cannot restore purchases (it did not advertise "
@@ -318,6 +348,7 @@ struct GlassStore : Store {
             sit->second.pending.erase(it);
         }
         fireNow(failed, failure({}, why));
+        notifyStoreChanged();
     }
 
     // Dev surface (DebugPanel): authoritative on the sole session's set, the
@@ -408,6 +439,7 @@ void glassOnResult(std::uint32_t sessionId, const std::uint8_t* payload, std::si
     GlassLink link;
     Pending p;
     Result r;
+    bool changed = false;
     {
         std::lock_guard lock(hub().mu);
         auto sit = hub().sessions.find(sessionId);
@@ -425,6 +457,7 @@ void glassOnResult(std::uint32_t sessionId, const std::uint8_t* payload, std::si
         p = std::move(it->second);
         s.pending.erase(it);
         link = s.link;
+        const auto before = s.entitled;
 
         if (p.kind == wire::kIapKindBuy) {
             switch (msg.status) {
@@ -469,8 +502,17 @@ void glassOnResult(std::uint32_t sessionId, const std::uint8_t* payload, std::si
             SPDLOG_WARN("ge::iap(glass): session {} restore request {} failed: {}",
                         sessionId, msg.requestId, r.error);
         }
+        changed = before != s.entitled;
     }
     deliver(link, std::move(p.cb), std::move(r));
+    if (changed) {
+        // 🎯T241: the same entitlement-change signal the device stores give.
+        if (link.post) link.post([] { notifyEntitlementsChanged(); });
+        else           notifyEntitlementsChanged();
+    } else if (p.kind == wire::kIapKindRestore) {
+        if (link.post) link.post([] { notifyStoreChanged(); });
+        else           notifyStoreChanged();
+    }
 }
 
 void glassResetForTest() {
