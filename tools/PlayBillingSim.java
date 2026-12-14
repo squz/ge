@@ -104,7 +104,10 @@ final class PlayBillingSim {
     // Fault rates, per seed. All zero for the scripted regressions.
     static final class Faults {
         double bindHang, bindFail, setupError, transientError, ackError, ackEffectThenDrop,
-               answerOnDeath;   // a request in flight at Play's death answers SERVICE_DISCONNECTED (else times out)
+               answerOnDeath,   // a request in flight at Play's death answers SERVICE_DISCONNECTED (else times out)
+               rebindRace,      // [B8] a rebind's setup finishes inside startConnection's unlocked window
+               okAfterDisconnect, // [B8] a setup's OK from Billing's executor lands after the disconnect that followed it
+               launchError;     // [B8] launchBillingFlow fails (and reports it to onPurchasesUpdated too)
         long latency = 300;   // max Play latency per request, ms
         boolean calm;         // sheets end in a purchase; no faults
         static Faults none() { return new Faults(); }
@@ -117,6 +120,9 @@ final class PlayBillingSim {
             f.ackError = r.nextDouble() * 0.3;
             f.ackEffectThenDrop = r.nextDouble() * 0.2;
             f.answerOnDeath = r.nextDouble();
+            f.rebindRace = r.nextDouble() * 0.5;
+            f.okAfterDisconnect = r.nextDouble() * 0.5;
+            f.launchError = r.nextDouble() * 0.1;
             f.latency = 50 + r.nextInt(2000);
             return f;
         }
@@ -215,6 +221,7 @@ final class PlayBillingSim {
         final PlayConnection.Link link;
         boolean bound = true;
         boolean connected;   // onServiceConnected has run (and no death since)
+        boolean setupPending; // its setup (isBillingSupported) is running on Billing's executor
         boolean hung;        // [AND] this bind never connects
         int incarnation;
         Binding(FakeClient c, PlayConnection.Link l) { client = c; link = l; }
@@ -236,6 +243,10 @@ final class PlayBillingSim {
         FakeClient(int id) { this.id = id; }
 
         @Override public int connectionState() { return state; }
+        // [B8] zzbm: CONNECTED with a service binder and a ServiceConnection.
+        @Override public boolean isReady() {
+            return state == PlayPort.STATE_CONNECTED && binding != null && binding.bound && binding.connected;
+        }
 
         private void setup(PlayConnection.Link link, int code) {
             note("client " + id + " posts setup " + code + " to " + link);
@@ -250,10 +261,25 @@ final class PlayBillingSim {
                 case PlayPort.STATE_CLOSED:     setup(link, PlayPort.SERVICE_DISCONNECTED); return;  // [B8]
                 default: break;
             }
-            if (binding != null) binding.bound = false;   // [B8] zzbj: the old listener hears nothing new
+            Binding old = binding;
+            if (old != null) old.bound = false;   // [B8] zzbj: the old listener hears nothing new
             Binding b = new Binding(this, link);
             binding = b;
             state = PlayPort.STATE_CONNECTING;
+            // [B8] startConnection drops its lock around queryIntentServices.
+            // A rebind's setup finishing there sets CONNECTED (zzam checks only
+            // for CLOSED) and answers the old listener; startConnection then
+            // sees CONNECTED, skips bindService and answers the new listener
+            // OK. The client is CONNECTED with nothing bound: never ready.
+            if (old != null && old.setupPending && chance(faults.rebindRace)) {
+                old.setupPending = false;
+                state = PlayPort.STATE_CONNECTED;
+                b.bound = false;
+                note("client " + id + " RACE: old setup finished inside startConnection; " + link + " answered OK, nothing bound");
+                setup(old.link, PlayPort.OK);
+                setup(link, PlayPort.OK);
+                return;
+            }
             if (chance(faults.bindFail)) {                // [B8] bind refused
                 b.bound = false;
                 binding = null;
@@ -288,7 +314,7 @@ final class PlayBillingSim {
 
         private Req request(java.util.function.IntConsumer error) {
             Req r = new Req(error);
-            if (state != PlayPort.STATE_CONNECTED) {
+            if (!isReady()) {   // [B8] every request checks zzbm (isReady)
                 r.fail(PlayPort.SERVICE_DISCONNECTED);
                 return null;
             }
@@ -338,7 +364,14 @@ final class PlayBillingSim {
         }
 
         @Override public int launchBillingFlow(Object act, Object handle, String[] debug) {
-            if (state != PlayPort.STATE_CONNECTED) return PlayPort.SERVICE_DISCONNECTED;
+            int refused = !isReady() ? PlayPort.SERVICE_DISCONNECTED
+                        : chance(faults.launchError) ? PlayPort.ERROR : PlayPort.OK;
+            if (refused != PlayPort.OK) {
+                // [B8] a failed launch is also reported through
+                // onPurchasesUpdated(result, null) (BillingClientImpl.zzn).
+                if (state != PlayPort.STATE_CLOSED) playPost(() -> core.onPurchasesUpdated(refused, "", null));
+                return refused;
+            }
             if (destroyed.contains(act) || act == PROXY) fail("billing flow launched on a dead or foreign activity " + act);
             if (sheet != null) fail("two Play purchase flows open at once");
             String sku = ((String) handle).substring("details:".length());
@@ -377,10 +410,15 @@ final class PlayBillingSim {
     private void serviceConnected(Binding b) {
         if (!b.bound || b.hung || !playAlive || b.client.state == PlayPort.STATE_CLOSED || b.connected) return;
         b.connected = true;
+        b.setupPending = true;
         b.incarnation = incarnation;
         note("client " + b.client.id + " service connected (" + b.link + ")");
         sched.postDelayed(() -> {
-            if (!b.bound || !b.connected || b.incarnation != incarnation || b.client.state == PlayPort.STATE_CLOSED) return;
+            // [B8] the setup runs to the end even if its binding has since
+            // been unbound; only CLOSED or the service dying stops it.
+            if (!b.setupPending || !b.connected || b.incarnation != incarnation
+                    || b.client.state == PlayPort.STATE_CLOSED) return;
+            b.setupPending = false;
             if (chance(faults.setupError)) {
                 b.client.state = PlayPort.STATE_DISCONNECTED;
                 b.client.setup(b.link, PlayPort.SERVICE_UNAVAILABLE);
@@ -402,19 +440,26 @@ final class PlayBillingSim {
         playAlive = false;
         incarnation++;
         loaded = false;
+        // [B8] a setup OK still on its way from Billing's executor may land
+        // after this disconnect.
+        boolean okLate = chance(faults.okAfterDisconnect);
         for (FakeClient c : clients) {
             Binding b = c.binding;
             if (b == null || !b.bound || !b.connected) continue;
             b.connected = false;
+            b.setupPending = false;
             if (c.state != PlayPort.STATE_CLOSED) c.state = PlayPort.STATE_DISCONNECTED;
-            disconnect(c, b);
+            disconnect(c, b, okLate);
         }
     }
 
-    private void disconnect(FakeClient c, Binding b) {
+    private void disconnect(FakeClient c, Binding b) { disconnect(c, b, false); }
+
+    private void disconnect(FakeClient c, Binding b, boolean okLate) {
         if (loseDisconnects) { note("client " + c.id + " disconnect to " + b.link + " LOST"); return; }
-        note("client " + c.id + " posts disconnect to " + b.link);
-        playPost(() -> core.onServiceDisconnected(b.link));
+        note("client " + c.id + " posts disconnect to " + b.link + (okLate && !gap.isEmpty() ? " (ahead of a pending OK)" : ""));
+        if (okLate) sched.post(() -> core.onServiceDisconnected(b.link));
+        else playPost(() -> core.onServiceDisconnected(b.link));
     }
 
     // [AND] Play comes back: Android reconnects every binding still bound.
@@ -539,6 +584,7 @@ final class PlayBillingSim {
     }
 
     long lagSince = -1;
+    long lastEpoch;
 
     // Invariants that hold between any two events.
     void checkStep() {
@@ -550,9 +596,21 @@ final class PlayBillingSim {
         // correct bridge lags by nothing; a bridge that drops a live callback
         // lags until some later timeout (30 s) rescues it, or for good.
         FakeClient c = current();
-        boolean clientUpOnLive = c.state == PlayPort.STATE_CONNECTED && c.binding != null && c.binding.bound;
+        boolean clientUpOnLive = c.isReady();
+        // Every epoch begins on a client that is ready: an OK for a client
+        // connected to nothing, or one that died meanwhile, is not believed.
+        if (conn.isUp() && conn.upEpoch() != lastEpoch && !c.isReady()) {
+            fail("(c) epoch " + conn.upEpoch() + " began on client " + c.id + " in state " + c.state + " that is not ready");
+        }
+        lastEpoch = conn.upEpoch();
         boolean upUnbound = conn.isUp() && (c.binding == null || c.binding.link != conn.live());
-        if (clientUpOnLive != conn.isUp() || upUnbound) {
+        // Up on a client that is no longer ready, with no callback to say so,
+        // is noticed by the bridge's foreground health check or by the next
+        // request; in the background it may wait for either.
+        boolean deadUnnoticed = conn.isUp() && !clientUpOnLive;
+        boolean lagging = clientUpOnLive != conn.isUp() || upUnbound;
+        if (deadUnnoticed && !resumed) lagging = false;
+        if (lagging) {
             if (lagSince < 0) lagSince = sched.now;
             else if (sched.now - lagSince > 5_000) {
                 fail("(c) for 5 s the bridge has been " + conn.phase() + " on " + conn.live()

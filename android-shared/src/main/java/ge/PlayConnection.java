@@ -24,6 +24,22 @@
 //   * onBindingDied unbinds, sets DISCONNECTED and calls the listener's
 //     onBillingServiceDisconnected; no reconnect follows.
 //   * An ended client never connects again.
+//   * A setup that finishes on a binding already unbound still sets the
+//     client CONNECTED (zzam checks only for CLOSED) and answers its old
+//     listener. If that lands while startConnection is between unbinding
+//     and binding (it drops the lock around queryIntentServices),
+//     startConnection then sees CONNECTED, skips bindService and answers
+//     the new listener OK: the client says CONNECTED, isReady() is false,
+//     and nothing is bound, so no callback will ever come (review round 4).
+//     A CONNECTED client that is not ready is therefore treated as broken
+//     and replaced, and an OK is believed only if the client is ready when
+//     it is handled (which also covers an OK posted from Billing's
+//     executor after the disconnect that followed it).
+//   * The same late setup can leave a client CONNECTED and ready after the
+//     live listener's own setup failed: nothing will answer the live
+//     listener OK. Billing posts a listener's OK the moment it sets
+//     CONNECTED, so a client seen CONNECTED for OK_GRACE_MS without the
+//     live listener's OK is replaced too.
 //
 // So the identity that matters is the listener registered with the current
 // client: the live link. The rules:
@@ -55,6 +71,7 @@ import java.util.Map;
 
 final class PlayConnection implements PlayQueryGate.View {
     static final long CONNECT_STALE_MS = 30_000;
+    static final long OK_GRACE_MS = 3_000;
 
     // A listener handed to one client's startConnection. Only this class makes
     // them, and only the latest is live.
@@ -97,6 +114,7 @@ final class PlayConnection implements PlayQueryGate.View {
     private int nextLinkId = 1;
     private Phase phase = Phase.NONE;
     private long since;            // when the phase began (staleness of CONNECTING / DOWN)
+    private long connectedSince = -1;   // not up, yet the client was seen CONNECTED from then
     private long epochCounter;
     private CatalogueProof proof;  // only while UP, for the current epoch
     private boolean reservedCatalogue;
@@ -106,7 +124,11 @@ final class PlayConnection implements PlayQueryGate.View {
     Phase phase() { return phase; }
     // When connect() must look again even if nothing else asks: an attempt
     // in progress goes stale then. -1 when up or before the first attempt.
-    long staleAt() { return phase == Phase.CONNECTING || phase == Phase.DOWN ? since + CONNECT_STALE_MS : -1; }
+    long staleAt() {
+        if (phase != Phase.CONNECTING && phase != Phase.DOWN) return -1;
+        long at = since + CONNECT_STALE_MS;
+        return connectedSince >= 0 ? Math.min(at, connectedSince + OK_GRACE_MS) : at;
+    }
     Link live() { return live; }
     boolean isUp() { return phase == Phase.UP; }
 
@@ -128,7 +150,15 @@ final class PlayConnection implements PlayQueryGate.View {
                 return clientState == PlayPort.STATE_DISCONNECTED ? START : REPLACE;
             default:   // CONNECTING, DOWN
                 if (clientState == PlayPort.STATE_CLOSED) return REPLACE;
-                if (clientState == PlayPort.STATE_DISCONNECTED) return START;
+                if (clientState == PlayPort.STATE_DISCONNECTED) { connectedSince = -1; return START; }
+                if (clientState == PlayPort.STATE_CONNECTED) {
+                    // The live link's OK should be right behind; if it has
+                    // not come in OK_GRACE_MS, none is coming.
+                    if (connectedSince < 0) connectedSince = now;
+                    if (now - connectedSince >= OK_GRACE_MS) return REPLACE;
+                } else {
+                    connectedSince = -1;
+                }
                 // CONNECTING (setup in progress), or CONNECTED with the live
                 // link's OK still on its way: wait for it, but not for ever.
                 return now - since >= CONNECT_STALE_MS ? REPLACE : NOTHING;
@@ -143,6 +173,7 @@ final class PlayConnection implements PlayQueryGate.View {
         live = new Link(nextLinkId++, client);
         phase = Phase.CONNECTING;
         since = now;
+        connectedSince = -1;
         return live;
     }
 
@@ -154,6 +185,7 @@ final class PlayConnection implements PlayQueryGate.View {
         live = null;
         phase = Phase.NONE;
         since = now;
+        connectedSince = -1;
         return t;
     }
 
@@ -172,6 +204,7 @@ final class PlayConnection implements PlayQueryGate.View {
             t.failed = true;
         }
         since = now;
+        connectedSince = -1;
         return t;
     }
 

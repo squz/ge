@@ -346,6 +346,155 @@ public final class PlayBillingPropertyTest {
                       "catalogue: once it answers, the catalogue change is fetched");
             });
         }
+        // Review 4 blocker: Play restarts; while the rebind's setup is still
+        // running, the bridge's reconnect calls startConnection, and the old
+        // setup finishes inside startConnection's unlocked window. Billing 8
+        // then reports CONNECTED, answers the new listener OK, and binds
+        // nothing. The bridge must not go up on that client, and must
+        // replace it promptly rather than wait for a callback that never comes.
+        {
+            PlayBillingSim sim = scripted();
+            scenario("review 4 blocker: CONNECTED but not ready", sim, s -> {
+                s.faults.calm = true;
+                s.run(5_000);
+                s.nat.buy("pro");
+                s.run(3_000);
+                s.playDies();
+                s.run(50);
+                s.playRestarts(true);
+                for (int i = 0; i < 1000 && !(s.current().binding != null && s.current().binding.setupPending); i++) {
+                    s.sched.step(Long.MAX_VALUE);
+                }
+                check(s, s.current().binding.setupPending, "r4: the rebind's setup is running");
+                s.faults.rebindRace = 1;
+                s.core.connect();   // the reconnect timer, a query or a resume
+                s.faults.rebindRace = 0;
+                check(s, s.current().state == PlayPort.STATE_CONNECTED && !s.current().isReady(),
+                      "r4: Billing left the client CONNECTED with nothing bound");
+                s.run(2_000);
+                check(s, s.clients.size() == 2 && s.clients.get(0).state == PlayPort.STATE_CLOSED,
+                      "r4: the broken client was replaced within 2 s");
+                check(s, s.core.connection().isUp() && s.current().isReady(), "r4: and the bridge is up on the new one");
+                s.nat.restore();
+                s.run(3_000);
+                check(s, s.nat.lastFull && s.nat.owned.contains("pro"), "r4: queries work again");
+                s.calmAndCheck();
+            });
+        }
+        // Review 4, found by the random walk: the live listener's setup fails,
+        // and a late setup of the old (unbound) binding then leaves the client
+        // CONNECTED and ready. No OK will come to the live listener; the
+        // bridge replaces the client after OK_GRACE_MS, not 30 s.
+        {
+            PlayBillingSim sim = scripted();
+            scenario("connected after a failed setup", sim, s -> {
+                s.run(5_000);
+                PlayConnection.Link live = s.core.connection().live();
+                // The client stays CONNECTED and ready; its live listener hears a failure.
+                s.core.onSetupFinished(live, PlayPort.SERVICE_UNAVAILABLE, "");
+                check(s, !s.core.connection().isUp() && s.current().isReady(), "failed: down, though the client is ready");
+                s.run(PlayConnection.OK_GRACE_MS + 1_500);
+                check(s, s.clients.size() == 2 && s.core.connection().isUp(),
+                      "replaced after the grace and up on the new client");
+            });
+        }
+        // Review 4: Billing drops the client to DISCONNECTED with no callback
+        // to the live listener (an old binding's late setup failing). In the
+        // foreground the bridge notices within its health check, not at the
+        // next request.
+        {
+            PlayBillingSim sim = scripted();
+            scenario("silent drop while up", sim, s -> {
+                s.run(5_000);
+                s.current().state = PlayPort.STATE_DISCONNECTED;   // zzal(0) from another binding's setup
+                s.run(PlayBillingCore.HEALTH_CHECK_MS + 1_500);
+                check(s, s.core.connection().isUp() && s.current().isReady(), "silent drop: noticed and reconnected");
+            });
+        }
+        // Review 4: a setup's OK, posted from Billing's executor, lands after
+        // the disconnect that followed it. It must not bring the bridge up on
+        // a dead client.
+        {
+            PlayBillingSim sim = scripted();
+            scenario("OK after its disconnect", sim, s -> {
+                s.run(5_000);
+                s.playDies();
+                s.run(50);
+                s.playRestarts(true);
+                for (int i = 0; i < 1000 && s.current().state != PlayPort.STATE_CONNECTED; i++) s.sched.step(Long.MAX_VALUE);
+                check(s, s.current().state == PlayPort.STATE_CONNECTED && !s.core.connection().isUp(),
+                      "late OK: connected, the OK still on its way");
+                s.faults.okAfterDisconnect = 1;
+                s.playDies();       // its disconnect is posted ahead of the pending OK
+                s.faults.okAfterDisconnect = 0;
+                s.run(100);
+                check(s, !s.core.connection().isUp(), "late OK: the OK of a dead connection does not bring the bridge up");
+                s.playRestarts(true);
+                s.calmAndCheck();
+            });
+        }
+        // Review 4: a failed launch is reported twice by Billing 8 (the launch
+        // result and onPurchasesUpdated(result, null)); the buy is answered once.
+        {
+            PlayBillingSim sim = scripted();
+            scenario("failed launch reported twice", sim, s -> {
+                s.run(5_000);
+                s.faults.launchError = 1;
+                s.nat.buy("pro");
+                s.run(3_000);
+                s.faults.launchError = 0;
+                check(s, s.nat.buy == null && !"ok".equals(s.nat.lastBuyResult), "launch error: the buy failed, once");
+                s.faults.calm = true;
+                s.nat.buy("pro");
+                s.run(5_000);
+                check(s, "ok".equals(s.nat.lastBuyResult), "launch error: the next buy goes through");
+            });
+        }
+        // Review 4 nit (K12): Play loads the app after a provisional query
+        // has already finished. The arrival of the products must reconcile
+        // authoritatively by itself, with no trip to the background.
+        {
+            PlayBillingSim sim = new PlayBillingSim(1, PlayBillingSim.Faults.none());
+            scenario("products arrive after a provisional reconcile", sim, s -> {
+                s.run(15_000);
+                check(s, s.nat.outstanding == 0 && !s.nat.lastFull && s.nat.partialAnswers > 0,
+                      "k12: the launch reconcile was provisional");
+                int full = s.nat.fullAnswers;
+                s.appLoads();
+                s.run(8_000);
+                check(s, s.nat.fullAnswers > full && s.nat.lastFull, "k12: the products' arrival reconciled authoritatively");
+            });
+        }
+        // Review 4 nit: a product fetch answered SERVICE_DISCONNECTED notices
+        // a client that dropped before its disconnect arrived.
+        {
+            PlayBillingSim sim = scripted();
+            scenario("fetch notices a dead client", sim, s -> {
+                s.run(5_000);
+                s.loseDisconnects = true;
+                s.bindingDies();
+                s.loseDisconnects = false;
+                s.core.querySkus(PlayBillingSim.SKUS.clone(), new boolean[PlayBillingSim.SKUS.length]);
+                s.run(PlayBillingCore.HEALTH_CHECK_MS / 2);   // before the health check could notice
+                check(s, s.core.connection().isUp() && s.current().isReady(), "fetch: the bridge reconnected");
+            });
+        }
+        // Review 4 nit: on a reconnect to Play that has not loaded the app, the
+        // epoch's full fetch is not followed by a second, immediate one (the
+        // reconcile's own fetch request is covered by the one in flight).
+        {
+            PlayBillingSim sim = scripted();
+            scenario("one fetch per reconnect", sim, s -> {
+                s.run(5_000);
+                s.playDies();
+                s.run(50);
+                s.playRestarts(false);
+                for (int i = 0; i < 1000 && !s.core.connection().isUp(); i++) s.sched.step(Long.MAX_VALUE);
+                int n = s.fetches.size();
+                s.run(900);   // the product retry is at 1 s
+                check(s, s.fetches.size() == n, "one fetch: no second fetch before the retry");
+            });
+        }
         // A setup error on a rebind fails waiting queries at once and the
         // bridge reconnects on its own.
         {

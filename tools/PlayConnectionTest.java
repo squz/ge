@@ -87,6 +87,34 @@ public final class PlayConnectionTest {
             check(!d2.stale && d2.ended && !c.isUp(), "and the next disconnect is heard");
             check(c.plan(6_000, DISC) == PlayConnection.START, "no rebind came: start a new listener");
         }
+        // Review 4 unit gaps: a failed first setup leaves the connection down
+        // (and stale-checked), and clientNotReady does nothing unless up.
+        {
+            PlayConnection c = new PlayConnection();
+            PlayConnection.Link l = c.attach("c1", 100);
+            check(c.staleAt() == 100 + PlayConnection.CONNECT_STALE_MS, "connecting: stale 30 s after the attempt");
+            check(!c.clientNotReady(200).ended && c.phase() == PlayConnection.Phase.CONNECTING,
+                  "clientNotReady while connecting changes nothing");
+            PlayConnection.Transition t = c.onSetupFinished(l, false, 300);
+            check(t.failed && !t.ended && c.phase() == PlayConnection.Phase.DOWN, "a failed setup: down");
+            check(c.staleAt() == 300 + PlayConnection.CONNECT_STALE_MS, "down: stale 30 s after it went down");
+            c.onSetupFinished(l, true, 400);
+            check(c.staleAt() == -1, "up: no stale check");
+        }
+        // Review 4: not up, and the client is CONNECTED, but the live link's
+        // OK never comes (its own setup failed; a late setup on an unbound
+        // binding set CONNECTED). Wait OK_GRACE_MS, then replace.
+        {
+            PlayConnection c = new PlayConnection();
+            PlayConnection.Link l = c.attach("c1", 0);
+            c.onSetupFinished(l, false, 1_000);
+            check(c.plan(1_100, CONNECTED) == PlayConnection.NOTHING, "connected after a failed setup: wait for an OK");
+            check(c.staleAt() == 1_100 + PlayConnection.OK_GRACE_MS, "but only OK_GRACE_MS");
+            check(c.plan(1_100 + PlayConnection.OK_GRACE_MS - 1, CONNECTED) == PlayConnection.NOTHING, "still waiting");
+            check(c.plan(1_100 + PlayConnection.OK_GRACE_MS, CONNECTED) == PlayConnection.REPLACE, "no OK came: replace");
+            check(c.plan(5_000, CONNECTING) == PlayConnection.NOTHING && c.staleAt() == 1_000 + PlayConnection.CONNECT_STALE_MS,
+                  "a client no longer CONNECTED starts the grace afresh");
+        }
         // A setup error on a rebind, and an OK while already up (a disconnect
         // never heard), both end the epoch.
         {

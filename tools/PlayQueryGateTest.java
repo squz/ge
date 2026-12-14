@@ -355,6 +355,7 @@ public final class PlayQueryGateTest {
                 @Override public long upSince() { return 0; }
             });
             check(g.request(26, 0).isEmpty(), "a proof of another epoch is no proof: held");
+            check(g.nextWake() == PlayQueryGate.HOLD_MS, "and the wake is the end of the hold, not now");
             check(sends(g.poll(10_000), 26, false), "and sent without authority after the hold");
         }
         System.out.println("PlayQueryGateTest: " + checks + " checks passed");

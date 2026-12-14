@@ -55,6 +55,13 @@ import java.util.function.BooleanSupplier;
 final class PlayBillingCore {
     static final long RECONNECT_FIRST_MS = 1_000;
     static final long RECONNECT_MAX_MS   = 60_000;
+    // While up and in the foreground, how often to check that the client is
+    // still ready. Billing 8 can drop a client to DISCONNECTED with no
+    // callback to the live listener (a late setup of an old, unbound binding
+    // failing: zzal(0) sets the client's state whichever binding ran it), so
+    // without a look the bridge would believe it up until the next request.
+    // isReady() reads two fields: no IPC.
+    static final long HEALTH_CHECK_MS = 2_000;
     // Product details retry: quickly at first, since a buyer is looking at
     // padlocks until Play loads the app, then slowly in case a product is
     // missing for good (not configured in Play Console).
@@ -83,6 +90,7 @@ final class PlayBillingCore {
     // A fetch was wanted while one was in flight (a catalogue change, say):
     // run it when that one answers.
     private boolean refetchWanted;
+    private final java.util.Set<String> fetching = new java.util.HashSet<>();   // the fetch in flight
     private boolean refetchAll;
 
     private final Runnable gatePoll = this::syncGate;
@@ -90,6 +98,7 @@ final class PlayBillingCore {
     private long reconnectAt = -1;   // when reconnectTask runs, -1 if not scheduled
     private long reconnectDelayMs = RECONNECT_FIRST_MS;
     private final Runnable productRetryTask = this::productRetry;
+    private final Runnable healthTask = this::healthCheck;
     private boolean productRetryScheduled;
     private long productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
     private long productRetriesSinceMs;
@@ -119,10 +128,27 @@ final class PlayBillingCore {
 
     // ── Connection ─────────────────────────────────────────────────────
 
+    // The client's state as the connection logic must see it. CONNECTED
+    // without isReady() is a client Billing 8 left connected to nothing (see
+    // PlayConnection's header): no callback will ever come for it, so it is
+    // reported as CLOSED and replaced.
+    private int clientState() {
+        int st = client.connectionState();
+        if (st == PlayPort.STATE_CONNECTED && !client.isReady()) {
+            log.w("billing client reports CONNECTED but is not ready; replacing it");
+            return PlayPort.STATE_CLOSED;
+        }
+        return st;
+    }
+
+    private boolean clientReady() {
+        return client.connectionState() == PlayPort.STATE_CONNECTED && client.isReady();
+    }
+
     void connect() {
         if (shutDown) return;
         long now = sched.now();
-        int st = client.connectionState();
+        int st = clientState();
         List<PlayConnection.Transition> done = new ArrayList<>();
         if (conn.isUp() && st != PlayPort.STATE_CONNECTED) {
             log.w("billing client reports state " + st + " before its disconnect arrived; the connection has ended");
@@ -170,12 +196,22 @@ final class PlayBillingCore {
     // The live link's (or a stale link's) onBillingSetupFinished.
     void onSetupFinished(PlayConnection.Link link, int code, String debug) {
         if (shutDown) return;
-        PlayConnection.Transition t = conn.onSetupFinished(link, code == PlayPort.OK, sched.now());
+        // An OK is believed only if the client is ready now: Billing 8 can
+        // answer OK for a client left connected to nothing, and its executor
+        // can post a setup's OK after the disconnect that followed it.
+        boolean notReady = code == PlayPort.OK && link == conn.live() && !clientReady();
+        PlayConnection.Transition t = conn.onSetupFinished(link, code == PlayPort.OK && !notReady, sched.now());
         if (t.stale) {
             log.i("billing setup result " + PlayPort.codeName(code) + " from " + link + " ignored: not the live listener");
             return;
         }
         epochEnded(t);
+        if (notReady) {
+            log.w("billing setup answered OK on " + link + " but the client is not ready; reconnecting");
+            syncGate();
+            connect();
+            return;
+        }
         if (t.began) {
             log.i("billing connected (" + conn.live() + ", epoch " + conn.upEpoch() + ")");
             sched.remove(reconnectTask);
@@ -191,6 +227,7 @@ final class PlayBillingCore {
             // reconciles (coalescing with a query already waiting).
             nat.billingReady(conn.upEpoch());
             syncGate();
+            armHealthCheck();
             return;
         }
         log.e("billing setup failed: " + PlayPort.codeName(code) + (debug == null || debug.isEmpty() ? "" : " (" + debug + ")"));
@@ -242,7 +279,20 @@ final class PlayBillingCore {
         if (!conn.isUp()) reconnectDelayMs = RECONNECT_FIRST_MS;
         connect();
         if (conn.isUp()) refetchProducts(false);
+        armHealthCheck();
         nat.foreground();
+    }
+
+    private void armHealthCheck() {
+        sched.remove(healthTask);
+        if (shutDown || !conn.isUp() || !state.isResumed()) return;
+        sched.postDelayed(healthTask, HEALTH_CHECK_MS);
+    }
+
+    private void healthCheck() {
+        if (shutDown || !conn.isUp()) return;
+        if (!clientReady()) connect();   // ends the epoch and reconnects
+        armHealthCheck();
     }
 
     void onActivityPaused(Object a) { state.onPaused(a); }
@@ -267,12 +317,19 @@ final class PlayBillingCore {
     // decides which). One fetch at a time; one wanted meanwhile runs next.
     private void refetchProducts(boolean all) {
         if (catalogueSkus == null || !conn.isUp()) return;
+        int[] wanted = conn.productsToFetch(catalogueSkus, productsBySku.keySet(), all);
         if (conn.fetchInFlight()) {
-            refetchWanted = true;
-            refetchAll |= all;
+            // Ask again when this one answers, but only for something it is
+            // not already asking for (a catalogue change).
+            for (int i : wanted) {
+                if (!fetching.contains(catalogueSkus[i])) {
+                    refetchWanted = true;
+                    refetchAll |= all;
+                    break;
+                }
+            }
             return;
         }
-        int[] wanted = conn.productsToFetch(catalogueSkus, productsBySku.keySet(), all);
         if (wanted.length == 0) return;
         String[] skus = new String[wanted.length];
         boolean[] flags = new boolean[wanted.length];
@@ -281,6 +338,8 @@ final class PlayBillingCore {
             flags[i] = catalogueSubs[wanted[i]];
         }
         final long epoch = conn.beginFetch();
+        fetching.clear();
+        java.util.Collections.addAll(fetching, skus);
         client.queryProductDetails(skus, flags,
                 (code, debug, fetched, unfetched) -> onProducts(epoch, skus.length, code, debug, fetched, unfetched));
     }
@@ -296,6 +355,7 @@ final class PlayBillingCore {
         if (code != PlayPort.OK) {
             log.w("product details query failed: " + PlayPort.codeName(code) + "; retrying");
             scheduleProductRetry();
+            if (code == PlayPort.SERVICE_DISCONNECTED) connect();
             if (again) refetchProducts(againAll);
             return;
         }
@@ -558,6 +618,7 @@ final class PlayBillingCore {
         sched.remove(reconnectTask);
         reconnectAt = -1;
         sched.remove(productRetryTask);
+        sched.remove(healthTask);
         for (Runnable r : ackRetries.values()) sched.remove(r);
         ackRetries.clear();
         conn.detach(sched.now());

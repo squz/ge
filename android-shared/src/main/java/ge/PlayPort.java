@@ -97,7 +97,11 @@ final class PlayPort {
     // PlayBillingCore.onSetupFinished / onServiceDisconnected with the link
     // passed to startConnection; purchase updates go to onPurchasesUpdated.
     interface Client {
+        // getConnectionState(). Billing 8 can report CONNECTED for a client
+        // that has no service bound (see PlayConnection), so the core also
+        // asks isReady(), which is what every request checks.
         int connectionState();
+        boolean isReady();
         void startConnection(PlayConnection.Link link);
         void endConnection();
         void queryProductDetails(String[] skus, boolean[] subscription, ProductsAnswer answer);

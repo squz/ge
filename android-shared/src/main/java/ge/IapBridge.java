@@ -140,6 +140,7 @@ public class IapBridge {
         PlayClient(BillingClient bc) { this.bc = bc; }
 
         @Override public int connectionState() { return bc.getConnectionState(); }
+        @Override public boolean isReady() { return bc.isReady(); }
 
         @Override public void startConnection(PlayConnection.Link link) {
             bc.startConnection(new BillingClientStateListener() {
