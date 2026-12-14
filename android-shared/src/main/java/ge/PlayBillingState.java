@@ -22,6 +22,11 @@
 //     screen, not the one captured at construction.
 //   * A connection attempt that never answers is restarted by the next event
 //     that needs the connection, not waited on for the life of the process.
+//     A restart needs a new BillingClient (an ended one cannot be reused), so
+//     every attempt has a generation and a listener callback from an older
+//     attempt, or from a connection since dropped, is ignored.
+//   * Whether the app's products are loaded decides what is fetched: until
+//     they are, every product is asked for again, not only the missing ones.
 //
 // PlayQueryGate applies the same rule to purchases queries.
 
@@ -111,20 +116,31 @@ final class PlayBillingState {
     static final long CONNECT_STALE_MS = 30_000;
     private boolean connecting;
     private long connectingSince;
+    private int connectGeneration;
 
-    // The caller wants a connection and is not connected. What to do.
+    // The caller wants a connection and is not connected. What to do. A start
+    // or restart opens a new generation: take connectGeneration() for the
+    // listener, which must be dropped if its generation is no longer current.
     int beginConnect(long now) {
         if (connecting) {
             if (now - connectingSince < CONNECT_STALE_MS) return CONNECT_NOT_NEEDED;
             connectingSince = now;
+            connectGeneration++;
             return CONNECT_RESTART;
         }
         connecting = true;
         connectingSince = now;
+        connectGeneration++;
         return CONNECT_START;
     }
 
-    // The attempt answered (connected or failed), or the connection dropped.
+    int connectGeneration() { return connectGeneration; }
+
+    // False for a callback from an attempt that was restarted, or from a
+    // connection that has since dropped: it says nothing about the present.
+    boolean isCurrentConnect(int generation) { return generation == connectGeneration; }
+
+    // The attempt answered (connected or failed).
     void endConnect() { connecting = false; }
 
     // ── Acknowledgements ───────────────────────────────────────────────
@@ -144,8 +160,7 @@ final class PlayBillingState {
     // Its answer arrived. False if the connection that carried it is gone.
     boolean finishAck(String token, int generation) {
         if (generation != fetchGeneration) return false;
-        acksInFlight.remove(token);
-        return true;
+        return acksInFlight.remove(token) != null;
     }
 
     // ── Product details ────────────────────────────────────────────────
@@ -176,6 +191,21 @@ final class PlayBillingState {
 
     boolean fetchInFlight() { return fetchInFlight; }
 
+    // Which of `skus` to ask Play for: those not fetched yet, or all of them
+    // when asked to (a new connection) or while the app's products are not
+    // known to be loaded. Without the second rule a fetch that failed or came
+    // back empty after a reconnect finds every product "already fetched" on the
+    // retry, asks for none, and the app never counts as loaded again.
+    int[] productsToFetch(String[] skus, java.util.Set<String> fetched, boolean all) {
+        boolean everything = all || !catalogueLoaded;
+        int[] out = new int[skus.length];
+        int n = 0;
+        for (int i = 0; i < skus.length; i++) {
+            if (everything || !fetched.contains(skus[i])) out[n++] = i;
+        }
+        return java.util.Arrays.copyOf(out, n);
+    }
+
     // A product-details request is being sent. Returns its generation.
     int beginFetch() {
         fetchInFlight = true;
@@ -198,9 +228,9 @@ final class PlayBillingState {
     // probably never come, so each must be retried.
     Map<String, String> onDisconnected() {
         fetchGeneration++;
+        connectGeneration++;   // a duplicate or late callback of the dropped connection is stale
         fetchInFlight = false;
         catalogueLoaded = reservedCatalogue;
-        connecting = false;
         Map<String, String> lost = new HashMap<>(acksInFlight);
         acksInFlight.clear();
         return lost;

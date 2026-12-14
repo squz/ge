@@ -139,7 +139,9 @@ public final class PlayQueryGateTest {
             g.setConnected(true, 0);
             g.setCatalogueLoaded(0);
             List<PlayQueryGate.Action> first = g.request(9, 0);
+            check(g.accepts(9, attemptOf(first, 9)), "the attempt that is in flight is accepted");
             g.setConnected(false, 5_000);
+            check(!g.accepts(9, attemptOf(first, 9)), "once parked again, not even its own attempt is in flight");
             check(g.setConnected(true, 8_000).isEmpty(), "reconnect: held until this connection returns details");
             List<PlayQueryGate.Action> again = g.setCatalogueLoaded(8_500);
             check(g.isSent(9), "details: the query is sent again");
@@ -174,6 +176,42 @@ public final class PlayQueryGateTest {
             g.request(12, 30);
             check(sends(g.setCatalogueLoaded(1_000), 12, true), "details on the new connection: authoritative");
         }
+        // Disconnecting when already disconnected changes nothing: a catalogue
+        // of Play's reserved test SKUs counts as loaded before the first
+        // connection, and a second "disconnected" must not forget that.
+        {
+            PlayQueryGate g = new PlayQueryGate(T);
+            g.setCatalogueLoaded(0);
+            g.setConnected(false, 1_000);
+            g.setConnected(true, 2_000);
+            check(sends(g.request(17, 2_000), 17, true), "loaded before the first connection stays loaded");
+        }
+        // A query still waiting for products when the connection drops keeps
+        // its original clock: the disconnect gives no extra time to a query
+        // that was never sent.
+        {
+            PlayQueryGate g = new PlayQueryGate(T);
+            g.setConnected(true, 0);
+            g.request(18, 0);                 // held for products, not sent
+            g.setConnected(false, 5_000);
+            check(g.poll(29_999).isEmpty(), "still waiting at 29.999 s");
+            check(fails(g.poll(30_000), 18, "billing connection"), "fails 30 s after it was asked for, not after the disconnect");
+        }
+        // The lifetime bound closes a query with a failure, exactly at the
+        // bound, and the wake time never runs past it.
+        {
+            PlayQueryGate g = new PlayQueryGate(T);
+            g.setConnected(true, 0);
+            g.setCatalogueLoaded(0);
+            g.request(19, 0);                 // sent at 0, lifetime ends at 120 s
+            g.setConnected(false, 90_000);
+            g.setConnected(true, 100_000);
+            g.setCatalogueLoaded(100_000);    // sent again at 100 s: its own timeout would be 130 s
+            check(g.nextWake() == 120_000, "the wake time is the lifetime bound, not the later send timeout");
+            check(g.poll(119_999).isEmpty(), "open at 119.999 s");
+            check(fails(g.poll(120_000), 19, "timed out waiting for Play"), "closed with a failure at exactly the bound");
+            check(!g.isOpen(19), "and gone");
+        }
         // failUnsent (billing setup failed) fails what is not sent and leaves
         // what Play already has in flight to answer or time out.
         {
@@ -201,15 +239,16 @@ public final class PlayQueryGateTest {
             g.setCatalogueLoaded(0);
             g.request(16, 0);
             long t = 0;
+            boolean failed = false;
             for (int i = 0; i < 20 && g.isOpen(16); i++) {
                 t += 20_000;
-                g.setConnected(false, t);
+                failed |= fails(g.setConnected(false, t), 16, "timed out waiting for Play");
                 t += 5_000;
-                g.setConnected(true, t);
-                g.setCatalogueLoaded(t);   // each reconnect gets its details and sends again
+                failed |= fails(g.setConnected(true, t), 16, "timed out waiting for Play");
+                failed |= fails(g.setCatalogueLoaded(t), 16, "timed out waiting for Play");   // each reconnect gets its details and sends again
             }
-            check(!g.isOpen(16) && t <= PlayQueryGate.MAX_LIFETIME_TIMEOUTS * T + 25_000,
-                  "a flapping connection cannot keep a query open past " + PlayQueryGate.MAX_LIFETIME_TIMEOUTS + " timeouts");
+            check(!g.isOpen(16) && failed && t <= PlayQueryGate.MAX_LIFETIME_TIMEOUTS * T + 25_000,
+                  "a flapping connection cannot keep a query open past " + PlayQueryGate.MAX_LIFETIME_TIMEOUTS + " timeouts, and the waiter is told");
         }
         System.out.println("PlayQueryGateTest: " + checks + " checks passed");
     }

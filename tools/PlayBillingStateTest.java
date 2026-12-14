@@ -123,6 +123,12 @@ public final class PlayBillingStateTest {
             s.setReservedCatalogue(false);
             s.onDisconnected();
             check(!s.catalogueLoaded(), "a real catalogue replacing it is not");
+            // Declaring the catalogue not reserved does not undo what a real
+            // fetch on this connection established.
+            PlayBillingState t = new PlayBillingState("A");
+            t.markCatalogueLoaded();
+            t.setReservedCatalogue(false);
+            check(t.catalogueLoaded(), "a later setCatalogue of real products leaves a loaded app loaded");
         }
         // A connection attempt that never answers (Play hung) must not block
         // every later attempt for the life of the process.
@@ -135,8 +141,55 @@ public final class PlayBillingStateTest {
             check(s.beginConnect(31_000) == PlayBillingState.CONNECT_NOT_NEEDED, "the restart is in progress");
             s.endConnect();
             check(s.beginConnect(32_000) == PlayBillingState.CONNECT_START, "an answered attempt frees the next");
-            s.onDisconnected();
-            check(s.beginConnect(33_000) == PlayBillingState.CONNECT_START, "a disconnect frees the next too");
+        }
+        // Review blocker 3: every attempt has a generation, and a listener
+        // callback from an older one, or from a connection since dropped, is
+        // stale. A restart needs a new client, so the old client's listener
+        // must not clear the new attempt's "connecting" or mark the gate down.
+        {
+            PlayBillingState s = new PlayBillingState("A");
+            check(s.beginConnect(0) == PlayBillingState.CONNECT_START, "attempt 1");
+            int g1 = s.connectGeneration();
+            check(s.isCurrentConnect(g1), "its own callbacks are current");
+            check(s.beginConnect(1_000) == PlayBillingState.CONNECT_NOT_NEEDED && s.isCurrentConnect(g1),
+                  "no new attempt, no new generation");
+            check(s.beginConnect(30_000) == PlayBillingState.CONNECT_RESTART, "attempt 1 hangs: restart");
+            int g2 = s.connectGeneration();
+            check(g2 != g1 && s.isCurrentConnect(g2) && !s.isCurrentConnect(g1),
+                  "the restart's generation is current and the hung attempt's callbacks are stale");
+            s.endConnect();    // attempt 2 connected
+            s.onDisconnected(); // and later dropped
+            check(!s.isCurrentConnect(g2), "a duplicate disconnect or late setup of the dropped connection is stale");
+            int before = s.connectGeneration();
+            check(s.beginConnect(60_000) == PlayBillingState.CONNECT_START && s.connectGeneration() != before,
+                  "the reconnect opens a new generation");
+        }
+        // Review blocker 2: after a reconnect whose fetch failed or came back
+        // empty, the retry must ask for every product again, because the app
+        // is not known to be loaded, even though every SKU is already in the map.
+        {
+            PlayBillingState s = new PlayBillingState("A");
+            String[] skus = {"pro", "extra"};
+            java.util.Set<String> have = new java.util.HashSet<>();
+            check(s.productsToFetch(skus, have, false).length == 2, "first fetch: everything is missing");
+            have.add("pro");
+            have.add("extra");
+            check(s.markCatalogueLoaded(), "details arrive: loaded");
+            check(s.productsToFetch(skus, have, false).length == 0, "loaded and all fetched: nothing to ask");
+            have.remove("extra");
+            int[] missing = s.productsToFetch(skus, have, false);
+            check(missing.length == 1 && missing[0] == 1, "loaded: only the missing product is asked for");
+            have.add("extra");
+            check(s.productsToFetch(skus, have, true).length == 2, "a new connection asks for all of them");
+            s.onDisconnected();   // Play restarted: the products are no longer known to be loaded
+            check(s.productsToFetch(skus, have, false).length == 2,
+                  "not loaded: a retry asks for all of them, though every SKU is in the map");
+            check(s.markCatalogueLoaded() && s.productsToFetch(skus, have, false).length == 0,
+                  "loaded again: back to fetching only what is missing");
+            PlayBillingState r = new PlayBillingState("A");
+            r.setReservedCatalogue(true);
+            check(r.productsToFetch(new String[] {"android.test.purchased"}, have, false).length == 1,
+                  "a reserved catalogue has no details to fetch from the map but counts as loaded");
         }
         // Play refunds a purchase not acknowledged in three days. An
         // acknowledgement whose answer is lost with the connection must be
@@ -154,6 +207,15 @@ public final class PlayBillingStateTest {
             check(g2 != g1, "the retry belongs to the new connection");
             check(!s.finishAck("tokA", g1) && s.finishAck("tokA", g2), "only the retry's answer counts");
             check(s.onDisconnected().isEmpty(), "nothing in flight, nothing lost");
+            // A second disconnect while the retry is waiting out its backoff:
+            // the lost acknowledgement was handed back once and forgotten.
+            s.beginAck("tokC", "[pro]");
+            check(s.onDisconnected().size() == 1, "lost once");
+            check(s.onDisconnected().isEmpty(), "and not handed back again by the next disconnect");
+            // An answer arriving twice in one generation completes it once.
+            int g3 = s.beginAck("tokD", "[pro]");
+            check(s.finishAck("tokD", g3), "answered");
+            check(!s.finishAck("tokD", g3), "a duplicate answer in the same generation is ignored");
         }
         System.out.println("PlayBillingStateTest: " + checks + " checks passed");
     }

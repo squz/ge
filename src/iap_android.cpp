@@ -426,8 +426,13 @@ void AndroidStore::launchPurchase(Operation op, const std::string& id) {
         return;
     }
     jstring sku = env.env->NewStringUTF(platformId.c_str());
-    const bool delivered = callBridge("launchPurchase", "(JLjava/lang/String;)V", static_cast<jlong>(op), sku);
-    env.env->DeleteLocalRef(sku);
+    // NewStringUTF can fail (out of memory) with an exception pending, and
+    // JNI calls made with one pending are undefined: clear it, and settle.
+    const bool made = sku && !env.env->ExceptionCheck();
+    if (!made && env.env->ExceptionCheck()) env.env->ExceptionClear();
+    const bool delivered = made &&
+        callBridge("launchPurchase", "(JLjava/lang/String;)V", static_cast<jlong>(op), sku);
+    if (sku) env.env->DeleteLocalRef(sku);
     if (delivered) return;
     // The launch never reached Java, so no callback is coming: answer the buy
     // and free the next one instead of leaving it "in progress" until restart.
