@@ -147,6 +147,8 @@ std::vector<LocalisedProduct> products();
 // onEntitlementsChanged still report it if it went through).
 // Play and StoreKit check non-consumables before checkout. "ownershipUnconfirmed"
 // means the check could not establish absence and no sheet was opened.
+// "product not yet fetched from store" means the store has not listed the
+// product (yet); no sheet was opened and ge fetches the listing again.
 // Result::alreadyOwned distinguishes recovery from a new purchase.
 // May fire synchronously (StubStore) or asynchronously (platform stores).
 // Callback runs on the game thread. Returns the call's Operation id.

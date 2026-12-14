@@ -13,10 +13,16 @@ struct Product {
     struct Price { let currencyCode = "USD" }
     let priceFormatStyle = Price()
 
+    // "never" always fails; the first request for "pack" fails once.
     @MainActor static func products(for skus: [String]) async throws -> [Product] {
         requests.append(skus)
-        if requests.count == 1 { throw URLError(.notConnectedToInternet) }
+        if skus.contains("never") { throw URLError(.notConnectedToInternet) }
+        if requests(for: "pack") == 1 { throw URLError(.notConnectedToInternet) }
         return skus.map { Product(id: $0) }
+    }
+
+    @MainActor static func requests(for sku: String) -> Int {
+        requests.filter { $0.contains(sku) }.count
     }
 
     func purchase() async throws -> StoreKit.Product.PurchaseResult {
@@ -47,20 +53,37 @@ struct Product {
         let listener = MetadataTest()
         let bridge = GEStoreKit2BridgeImpl()
         bridge.listener = listener
+        let start = Date()
+        // A listing that keeps failing: four attempts (1 s, 2 s, 4 s backoff), then stop.
+        bridge.fetchProducts(["never"])
+        // Dedup: a second fetch while the first is in flight issues no request.
         bridge.fetchProducts(["pack"])
         bridge.fetchProducts(["pack"])
-        let deadline = Date().addingTimeInterval(10)
+        try await Task.sleep(nanoseconds: 300 * NSEC_PER_MSEC)
+        precondition(Product.requests(for: "pack") == 1, "a duplicate fetch issued its own request")
+        let deadline = start.addingTimeInterval(15)
         while listener.prices["pack"] == nil && Date() < deadline {
             try await Task.sleep(nanoseconds: 10 * NSEC_PER_MSEC)
         }
         precondition(listener.prices["pack"] == "$1.99")
-        precondition(Product.requests == [["pack"], ["pack"]])
+        precondition(Product.requests(for: "pack") == 2)
         bridge.purchase("another", op: 1)
         while listener.prices["another"] == nil && Date() < deadline {
             try await Task.sleep(nanoseconds: 10 * NSEC_PER_MSEC)
         }
         precondition(listener.failures == ["product not yet fetched from store"])
         precondition(listener.prices["another"] == "$1.99")
-        print("PASS StoreKit metadata retries and missing listing without checkout")
+        // Retry bound: wait past the last backoff (7 s) plus margin; a fifth
+        // attempt would be due 8 s after the fourth if the loop were unbounded.
+        while Date() < start.addingTimeInterval(9) {
+            try await Task.sleep(nanoseconds: 50 * NSEC_PER_MSEC)
+        }
+        precondition(Product.requests(for: "never") == 4, "retry bound: \(Product.requests(for: "never")) attempts")
+        precondition(listener.prices["never"] == nil)
+        // The finished fetch released its in-flight mark: a later fetch asks again.
+        bridge.fetchProducts(["never"])
+        try await Task.sleep(nanoseconds: 300 * NSEC_PER_MSEC)
+        precondition(Product.requests(for: "never") == 5, "in-flight mark not released")
+        print("PASS StoreKit metadata retries (bounded at 4, deduplicated) and missing listing without checkout")
     }
 }
