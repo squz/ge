@@ -32,6 +32,10 @@ namespace {
 
 constexpr LedgerOptions kApple{.restoreNeedsSync = true, .settleBuysOnForeground = false};
 constexpr LedgerOptions kAndroid{.restoreNeedsSync = false, .settleBuysOnForeground = true};
+// A Play query sent on connection 3 with that connection's product details,
+// and one sent before any (🎯T245, playbilling::QueryBasis).
+constexpr playbilling::QueryBasis kConfirmed{.sentEpoch = 3, .catalogueEpoch = 3, .currentEpoch = 3};
+constexpr playbilling::QueryBasis kUnconfirmed{.sentEpoch = 3, .catalogueEpoch = 0, .currentEpoch = 3};
 
 // Plays the store's part: carries out Effects the way runEffects does and
 // records what it saw.
@@ -364,7 +368,7 @@ TEST_CASE("T243: persistent PRODUCT_NOT_FOUND bounds refunded access without cla
     Rig r(kAndroid, {"pro"});
     r.catalogue();
     for (long long t : {first, first + 3600, first + kUnverifiedGraceS - 1}) {
-        r.finishQuery({}, true, {}, trustForAnswer(false, t, since));
+        r.finishQuery({}, true, {}, trustForAnswer(kUnconfirmed, false, t, since));
         CHECK(since == first);
         CHECK(r.L.owned("pro"));
         r.apply(r.L.foreground());
@@ -372,20 +376,52 @@ TEST_CASE("T243: persistent PRODUCT_NOT_FOUND bounds refunded access without cla
     r.finishQuery({}, false, "disconnected"); // failed queries cannot expire access
     CHECK(r.L.owned("pro"));
     r.restore(82);
-    r.finishQuery({}, true, {}, trustForAnswer(false, first + kUnverifiedGraceS, since));
+    r.finishQuery({}, true, {}, trustForAnswer(kUnconfirmed, false, first + kUnverifiedGraceS, since));
     CHECK_FALSE(r.L.owned("pro"));
     CHECK(r.disk.empty());
     CHECK_FALSE(r.only(82).ok);
     CHECK(r.only(82).error == kStoreNotReadyError);
     r.restore(83);
-    r.finishQuery({"pro"}, true, {}, trustForAnswer(false, first + kUnverifiedGraceS + 1, since));
+    r.finishQuery({"pro"}, true, {}, trustForAnswer(kUnconfirmed, false, first + kUnverifiedGraceS + 1, since));
     CHECK(r.only(83).ok);
     CHECK(r.L.owned("pro"));
-    CHECK(trustForAnswer(true, first + kUnverifiedGraceS + 2, since) == QueryTrust::Full);
+    CHECK(trustForAnswer(kConfirmed, false, first + kUnverifiedGraceS + 2, since) == QueryTrust::Full);
     CHECK(since == 0);
     since = first;
-    CHECK(trustForAnswer(false, first - 1, since) == QueryTrust::AddOnly);
+    CHECK(trustForAnswer(kUnconfirmed, false, first - 1, since) == QueryTrust::AddOnly);
     CHECK(since == first - 1);
+}
+
+TEST_CASE("T245: a query prunes only with product details from the connection it was sent on") {
+    using playbilling::QueryBasis;
+    using playbilling::trustForAnswer;
+    long long since = 0;
+    CHECK(trustForAnswer(kConfirmed, false, 100, since) == QueryTrust::Full);
+    // Details from an earlier connection: Play may have restarted since and
+    // not reloaded the app, so an empty answer proves nothing.
+    since = 0;
+    CHECK(trustForAnswer(QueryBasis{.sentEpoch = 4, .catalogueEpoch = 3, .currentEpoch = 4}, false, 100, since) ==
+          QueryTrust::AddOnly);
+    // No details at all.
+    CHECK(trustForAnswer(kUnconfirmed, false, 100, since) == QueryTrust::AddOnly);
+    // Sent and confirmed on a connection Java has since replaced (a late
+    // answer the bridge should have dropped).
+    CHECK(trustForAnswer(QueryBasis{.sentEpoch = 3, .catalogueEpoch = 3, .currentEpoch = 4}, false, 100, since) ==
+          QueryTrust::AddOnly);
+    // Epoch 0 is "no connection", never a match.
+    CHECK(trustForAnswer(QueryBasis{}, false, 100, since) == QueryTrust::AddOnly);
+    // A purchase in an unknown state makes even a confirmed answer incomplete.
+    CHECK(trustForAnswer(kConfirmed, true, 100, since) == QueryTrust::AddOnly);
+    // End to end through the ledger: an unconfirmed empty answer keeps "pro".
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    r.finishQuery({"pro"});
+    REQUIRE(r.L.owned("pro"));
+    r.apply(r.L.foreground());
+    since = 0;
+    r.finishQuery({}, true, {},
+                  trustForAnswer(QueryBasis{.sentEpoch = 5, .catalogueEpoch = 4, .currentEpoch = 5}, false, 100, since));
+    CHECK(r.L.owned("pro"));
 }
 
 TEST_CASE("T243: the unconfirmed start time round-trips, and a missing or foreign file reads as none") {
@@ -1137,14 +1173,14 @@ TEST_CASE("Play unknown state cannot reset the incomplete-query grace window") {
     long long since = 10;
     r.L.queryUnverified(r.query);
     REQUIRE(r.L.queryIncomplete());
-    auto trust = playbilling::trustForAnswer(!r.L.queryIncomplete(), since + 1, since);
+    auto trust = playbilling::trustForAnswer(kConfirmed, r.L.queryIncomplete(), since + 1, since);
     CHECK(since == 10);
     r.finishQuery({}, true, {}, trust);
     CHECK(r.L.owned("pro"));
     CHECK_FALSE(r.L.queryIncomplete());
     r.apply(r.L.foreground());
     r.L.queryUnverified(r.query);
-    trust = playbilling::trustForAnswer(!r.L.queryIncomplete(), since + playbilling::kUnverifiedGraceS, since);
+    trust = playbilling::trustForAnswer(kConfirmed, r.L.queryIncomplete(), since + playbilling::kUnverifiedGraceS, since);
     r.finishQuery({}, true, {}, trust);
     CHECK(r.L.ownership("pro") == Ownership::Unavailable);
     CHECK_FALSE(r.L.owned("pro"));

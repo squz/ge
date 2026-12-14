@@ -147,6 +147,7 @@ struct AndroidStore : Store {
     std::string                                         cachePath;
     std::string                                         unverifiedPath;
     long long                                           unverifiedSince = 0;   // 🎯T243 trust bound
+    long long                                           billingEpoch = 0;      // 🎯T245 newest connection Java reported
 
     AndroidStore();
     ~AndroidStore() override;
@@ -534,12 +535,14 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeInstall(JNIEnv* env, jclass, jobj
     ge::iap::detail::g_activity = env->NewGlobalRef(activity);
 }
 
-// Play Billing connected (first time or after a disconnect): reconcile.
-JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnBillingReady(JNIEnv*, jclass) {
+// Play Billing connected (first time or after a disconnect), or loaded the
+// app's products on connection `epoch`: reconcile.
+JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnBillingReady(JNIEnv*, jclass, jlong epoch) {
     if (!g_instance) return;
     ge::iap::detail::Effects e;
     {
         std::lock_guard lock(g_instance->mu);
+        if (epoch > g_instance->billingEpoch) g_instance->billingEpoch = epoch;
         e = g_instance->ledger.storeReady();
     }
     g_instance->run(std::move(e));
@@ -648,10 +651,12 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryPurchase(JNIEnv* env, jcla
     else g_instance->ledger.queryUnverified(qid);
 }
 
-// Query `qid` ended: ok, failed, or timed out.
+// Query `qid` ended: ok, failed, or timed out. `sentEpoch` is the connection
+// it was sent on, `catalogueEpoch` the one whose product details make it
+// authoritative (0: none); see playbilling::QueryBasis.
 JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryFinished(JNIEnv* env, jclass, jlong qid,
                                                                jboolean ok, jstring error,
-                                                               jboolean authoritative) {
+                                                               jlong sentEpoch, jlong catalogueEpoch) {
     using namespace ge::iap::detail;
     if (!g_instance) return;
     const std::string err = jstr(env, error);
@@ -665,9 +670,12 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryFinished(JNIEnv* env, jcla
         std::lock_guard lock(g_instance->mu);
         if (!qid || static_cast<QueryId>(qid) != g_instance->ledger.outstandingQuery()) return;
         since = g_instance->unverifiedSince;
-        if (ok == JNI_TRUE)
-            trust = playbilling::trustForAnswer(authoritative == JNI_TRUE && !g_instance->ledger.queryIncomplete(),
-                                                now, since);
+        if (ok == JNI_TRUE) {
+            const playbilling::QueryBasis basis{.sentEpoch      = sentEpoch,
+                                                .catalogueEpoch = catalogueEpoch,
+                                                .currentEpoch   = g_instance->billingEpoch};
+            trust = playbilling::trustForAnswer(basis, g_instance->ledger.queryIncomplete(), now, since);
+        }
         saveWindow = since != g_instance->unverifiedSince;
         g_instance->unverifiedSince = since;
         e = g_instance->ledger.queryFinished(static_cast<QueryId>(qid), ok == JNI_TRUE, err, trust);

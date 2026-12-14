@@ -3,7 +3,7 @@
 //
 // When a Play purchases query may be sent, and when it has waited too long
 // (🎯T243). Plain Java with an explicit clock, so tools/PlayQueryGateTest.java
-// pins the timing on a desktop JVM; IapBridge owns one and does what it says.
+// pins the timing on a desktop JVM; PlayBillingCore owns one and does what it says.
 //
 // A query native asks for is parked until it can be sent:
 //
@@ -21,16 +21,17 @@
 // The query timeout runs from the moment a query is sent, not from when it
 // was parked: a query released at 29 s still gets its full time.
 //
-// A query's state belongs to the connection it was sent on (🎯T245). When Play
-// disconnects, every query already sent is parked again, because its callback
-// may never come; the reconnect sends it afresh with a full timeout. Whether
-// Play has loaded the app is also a fact about one connection, so a disconnect
-// forgets it and the reconnect needs fresh product details before its answers
-// are authoritative. Each send carries an attempt number and a callback is
-// accepted only for the attempt that is current, so the dropped callback of an
-// earlier connection can neither finish a resent query nor fail it. However
-// often the connection flaps, a query is closed within MAX_LIFETIME_TIMEOUTS
-// timeouts of being requested.
+// A query's state belongs to the connection epoch it was sent on (🎯T245).
+// The gate keeps no copy of the connection: it reads PlayConnection (View) on
+// every call, so it cannot disagree with it. A query sent on an epoch that has
+// ended is parked again, because its callback may never come, and the next
+// epoch sends it afresh with a full timeout. A callback is accepted only for
+// the attempt that is current and only while its epoch is, so a dropped
+// connection's late callback can neither finish a resent query nor fail it.
+// A send is authoritative only with the CatalogueProof of the epoch it is
+// sent on: there is no other way to make one. However often the connection
+// flaps, a query is closed within MAX_LIFETIME_TIMEOUTS timeouts of being
+// requested.
 
 package ge;
 
@@ -46,81 +47,68 @@ final class PlayQueryGate {
     // connection does in between.
     static final int MAX_LIFETIME_TIMEOUTS = 4;
 
+    // The connection, as the gate sees it. PlayConnection is the only real one.
+    interface View {
+        long upEpoch();                          // the epoch that is up, 0 when not connected
+        long upSince();                          // when that epoch began
+        PlayConnection.CatalogueProof proof();   // this epoch's, or null
+    }
+
     static final class Action {
         final long qid;
         final boolean send;           // true: send now; false: fail with `error`
-        final boolean authoritative;  // for a send
+        final long epoch;             // for a send: the epoch it is sent on
+        final PlayConnection.CatalogueProof proof;   // for a send: non-null makes it authoritative
         final int attempt;            // for a send: pass it back to accepts()
         final String error;           // for a failure
 
-        private Action(long qid, boolean send, boolean authoritative, int attempt, String error) {
+        private Action(long qid, boolean send, long epoch, PlayConnection.CatalogueProof proof, int attempt, String error) {
             this.qid = qid;
             this.send = send;
-            this.authoritative = authoritative;
+            this.epoch = epoch;
+            this.proof = proof;
             this.attempt = attempt;
             this.error = error;
         }
-        static Action send(long qid, boolean authoritative, int attempt) {
-            return new Action(qid, true, authoritative, attempt, null);
-        }
-        static Action fail(long qid, String error) { return new Action(qid, false, false, 0, error); }
+        boolean authoritative() { return proof != null; }
+        static Action fail(long qid, String error) { return new Action(qid, false, 0, null, 0, error); }
     }
 
     private static final class Query {
         final long requestedAt;
         long parkedAt;        // when it last began waiting for the connection
         long holdFrom = -1;   // when it began waiting for products while connected
+        long holdEpoch;       // the epoch that hold belongs to
         long sentAt = -1;
+        long sentEpoch;       // the epoch of the send in flight
+        boolean sentWithProof;
         int attempt;          // the number of times it has been sent
         Query(long now) { requestedAt = now; parkedAt = now; }
         long lifetimeEnd(long timeoutMs) { return requestedAt + MAX_LIFETIME_TIMEOUTS * timeoutMs; }
     }
 
     private final long timeoutMs;
+    private final View view;
     private final Map<Long, Query> open = new LinkedHashMap<>();
-    private boolean connected;
-    private boolean catalogueLoaded;
 
-    PlayQueryGate(long timeoutMs) { this.timeoutMs = timeoutMs; }
+    PlayQueryGate(long timeoutMs, View view) { this.timeoutMs = timeoutMs; this.view = view; }
 
-    // A callback belongs to the attempt that was sent. If the query was sent
-    // again since (details arrived while a provisional request was in flight,
-    // or the connection dropped), the replacement owns this id. Ignore the old
-    // callback, including errors.
+    // A callback belongs to the attempt that was sent, on an epoch that is
+    // still up. If the query was sent again since (details arrived while a
+    // provisional request was in flight, or the epoch ended), the replacement
+    // owns this id. Ignore the old callback, including errors.
     boolean accepts(long qid, int attempt) {
         Query q = open.get(qid);
-        return q != null && q.sentAt >= 0 && q.attempt == attempt;
+        return q != null && q.sentAt >= 0 && q.attempt == attempt
+                && q.sentEpoch != 0 && q.sentEpoch == view.upEpoch();
     }
     boolean isOpen(long qid) { return open.containsKey(qid); }
     boolean isSent(long qid) { Query q = open.get(qid); return q != null && q.sentAt >= 0; }
 
-    // Events. Each returns what to do now; call poll(now) again at nextWake().
+    // Events. Each returns what to do now; call poll(now) again at nextWake(),
+    // and after every change to the connection.
     List<Action> request(long qid, long now) {
         open.put(qid, new Query(now));
-        return poll(now);
-    }
-    List<Action> setConnected(boolean c, long now) {
-        if (!c && connected) {
-            // What the old connection promised dies with it: a sent query's
-            // callback may never come, and the app's products are no longer
-            // known to be loaded.
-            for (Query q : open.values()) {
-                if (q.sentAt >= 0) q.parkedAt = now;
-                q.sentAt = -1;
-                q.holdFrom = -1;
-            }
-            catalogueLoaded = false;
-        }
-        connected = c;
-        return poll(now);
-    }
-    List<Action> setCatalogueLoaded(long now) {
-        if (!catalogueLoaded) {
-            // Native coalesces storeReady with the outstanding query. Reissue
-            // that query here, keeping the Restore waiter and a fresh deadline.
-            for (Query q : open.values()) q.sentAt = -1;
-            catalogueLoaded = true;
-        }
         return poll(now);
     }
     // The query answered (or the bridge abandoned it). True if it was open.
@@ -128,7 +116,8 @@ final class PlayQueryGate {
 
     // Billing setup failed: queries not yet sent fail now rather than at their
     // timeout, so a restore tapped while Play is unavailable answers promptly.
-    List<Action> failUnsent(String error) {
+    List<Action> failUnsent(String error, long now) {
+        reconcile(now);
         List<Action> out = new ArrayList<>();
         for (Iterator<Map.Entry<Long, Query>> it = open.entrySet().iterator(); it.hasNext();) {
             Map.Entry<Long, Query> en = it.next();
@@ -139,7 +128,27 @@ final class PlayQueryGate {
         return out;
     }
 
+    // What the connection's present state means for each query: a send on an
+    // epoch that has ended is parked again, a provisional send is replaced
+    // once this epoch has its proof, and a hold belongs to one epoch.
+    private void reconcile(long now) {
+        long epoch = view.upEpoch();
+        PlayConnection.CatalogueProof proof = view.proof();
+        for (Query q : open.values()) {
+            if (q.sentAt >= 0 && q.sentEpoch != epoch) {
+                q.sentAt = -1;
+                q.parkedAt = now;
+            }
+            if (q.sentAt >= 0 && !q.sentWithProof && proof != null) q.sentAt = -1;
+            if (q.holdFrom >= 0 && q.holdEpoch != epoch) q.holdFrom = -1;
+        }
+    }
+
     List<Action> poll(long now) {
+        reconcile(now);
+        long epoch = view.upEpoch();
+        PlayConnection.CatalogueProof proof = view.proof();
+        if (proof != null && proof.epoch != epoch) proof = null;   // a proof is good for its own epoch only
         List<Action> out = new ArrayList<>();
         for (Iterator<Map.Entry<Long, Query>> it = open.entrySet().iterator(); it.hasNext();) {
             Map.Entry<Long, Query> en = it.next();
@@ -157,37 +166,50 @@ final class PlayQueryGate {
                 }
                 continue;
             }
-            if (!connected) {
-                q.holdFrom = -1;
+            if (epoch == 0) {
                 if (now - q.parkedAt >= timeoutMs) {
                     it.remove();
                     out.add(Action.fail(qid, "timed out waiting for the billing connection"));
                 }
                 continue;
             }
-            if (catalogueLoaded) {
-                q.sentAt = now;
-                out.add(Action.send(qid, true, ++q.attempt));
+            if (proof != null) {
+                out.add(send(qid, q, now, epoch, proof));
                 continue;
             }
-            if (q.holdFrom < 0) q.holdFrom = now;
-            if (now - q.holdFrom >= HOLD_MS) {
-                q.sentAt = now;
-                out.add(Action.send(qid, false, ++q.attempt));
+            if (q.holdFrom < 0) {
+                // The hold runs from the request or from the epoch's start,
+                // whichever is later, however late the gate is polled.
+                q.holdFrom = Math.max(q.requestedAt, Math.min(now, view.upSince()));
+                q.holdEpoch = epoch;
             }
+            if (now - q.holdFrom >= HOLD_MS) out.add(send(qid, q, now, epoch, null));
         }
         return out;
     }
 
+    private static Action send(long qid, Query q, long now, long epoch, PlayConnection.CatalogueProof proof) {
+        q.sentAt = now;
+        q.sentEpoch = epoch;
+        q.sentWithProof = proof != null;
+        return new Action(qid, true, epoch, proof, ++q.attempt, null);
+    }
+
     // The next time poll() may have something to do, or -1 for none.
     long nextWake() {
+        long epoch = view.upEpoch();
+        PlayConnection.CatalogueProof proof = view.proof();
+        if (proof != null && proof.epoch != epoch) proof = null;
         long next = -1;
         for (Query q : open.values()) {
             long t;
-            if (q.sentAt >= 0) t = q.sentAt + timeoutMs;
-            else if (!connected) t = q.parkedAt + timeoutMs;
-            else if (catalogueLoaded) t = 0;   // due now
-            else t = (q.holdFrom < 0 ? 0 : q.holdFrom + HOLD_MS);
+            boolean sentLive = q.sentAt >= 0 && q.sentEpoch == epoch
+                    && (q.sentWithProof || proof == null);
+            if (sentLive) t = q.sentAt + timeoutMs;
+            else if (q.sentAt >= 0) t = 0;            // due now: its epoch ended, or its proof arrived
+            else if (epoch == 0) t = q.parkedAt + timeoutMs;
+            else if (proof != null) t = 0;            // due now
+            else t = (q.holdFrom < 0 || q.holdEpoch != epoch ? 0 : q.holdFrom + HOLD_MS);
             t = Math.min(t, q.lifetimeEnd(timeoutMs));
             if (next < 0 || t < next) next = t;
         }

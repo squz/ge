@@ -115,13 +115,20 @@ private:
     std::unordered_map<std::string, int> attempts_;   // token -> failed attempts
 };
 
-// ── How far to believe a purchases query (🎯T243) ──────────────────────────
+// ── How far to believe a purchases query (🎯T243, 🎯T245) ───────────────────
 //
-// IapBridge reports whether Play had loaded the app's products when the query
-// was sent. If it had, the answer is authoritative. If not, a purchase it
-// lists is real but one it leaves out may only be missing (right after an
-// install Play answers OK with an empty list), so the answer may add
-// entitlements and not remove them.
+// A purchases query is authoritative only if Play had loaded the app's
+// products on the very connection the query was sent on: right after an
+// install, or after Play restarts, it answers OK with an empty list though the
+// account owns the product. IapBridge numbers its connections (epochs, see
+// PlayConnection.java) and reports, with every answer, the epoch the query was
+// sent on and the epoch whose product details made it authoritative (0 when
+// none). The answer is believed in full only when the two match each other
+// and the newest epoch Java has reported ready. There is no boolean to pass
+// instead: a caller cannot claim authority without naming the connection.
+//
+// Otherwise a purchase the answer lists is real but one it leaves out may only
+// be missing, so the answer may add entitlements and not remove them.
 //
 // Bound the grace period to three days of repeated connected, successful
 // but unconfirmed answers. Time offline before the first miss does not count.
@@ -129,8 +136,21 @@ private:
 // says it could not check. Only a confirmed catalogue resets this window.
 inline constexpr long long kUnverifiedGraceS = 72LL * 60 * 60;
 
-inline QueryTrust trustForAnswer(bool authoritative, long long nowS, long long& unverifiedSince) {
-    if (authoritative) {
+struct QueryBasis {
+    long long sentEpoch      = 0;   // the connection the query was sent on
+    long long catalogueEpoch = 0;   // the connection that returned the app's product details; 0: none
+    long long currentEpoch   = 0;   // the newest connection Java reported ready
+
+    bool catalogueConfirmed() const {
+        return sentEpoch != 0 && catalogueEpoch == sentEpoch && sentEpoch == currentEpoch;
+    }
+};
+
+// `incomplete`: the answer held a purchase in an unknown state (the ledger's
+// queryIncomplete), which also stops it from pruning.
+inline QueryTrust trustForAnswer(const QueryBasis& basis, bool incomplete, long long nowS,
+                                 long long& unverifiedSince) {
+    if (basis.catalogueConfirmed() && !incomplete) {
         unverifiedSince = 0;
         return QueryTrust::Full;
     }

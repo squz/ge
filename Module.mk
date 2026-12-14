@@ -799,16 +799,25 @@ ge/iap-apple-test:
 	$(BUILD_DIR)/ge-iap-apple-test
 endif
 
-# PlayQueryGate (🎯T243) and PlayBillingState (🎯T245) are plain Java: when a
-# Play purchases query may be sent and when it times out, and the bridge's
-# in-flight state (the billing flow, product fetch, current activity). Their
-# tests need only a JDK, no Android.
+# The Play Billing bridge's logic is plain Java (🎯T243, 🎯T245): the
+# connection state machine (PlayConnection), when a purchases query may be
+# sent (PlayQueryGate), the billing flow and activity (PlayBillingState), and
+# the bridge itself (PlayBillingCore), behind PlayPort. Their tests need only a
+# JDK, no Android: unit tests per class, then seeded property tests of the
+# whole bridge against a fake Play Billing 8 (tools/PlayBillingSim.java).
+ge/IAP_JAVA_SRC := $(addprefix $(ge)/android-shared/src/main/java/ge/,PlayPort.java PlayConnection.java \
+	PlayQueryGate.java PlayBillingState.java PlayBillingCore.java)
+ge/IAP_JAVA_TESTS := $(addprefix $(ge)/tools/,PlayConnectionTest.java PlayQueryGateTest.java \
+	PlayBillingStateTest.java PlayBillingSim.java PlayBillingPropertyTest.java)
 .PHONY: ge/iap-java-test
 ge/iap-java-test:
+	@rm -rf $(BUILD_DIR)/ge-iap-java-test
 	@mkdir -p $(BUILD_DIR)/ge-iap-java-test
-	javac -d $(BUILD_DIR)/ge-iap-java-test $(ge)/android-shared/src/main/java/ge/PlayQueryGate.java $(ge)/android-shared/src/main/java/ge/PlayBillingState.java $(ge)/tools/PlayQueryGateTest.java $(ge)/tools/PlayBillingStateTest.java
+	javac -Xlint:all -Werror -d $(BUILD_DIR)/ge-iap-java-test $(ge/IAP_JAVA_SRC) $(ge/IAP_JAVA_TESTS)
+	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayConnectionTest
 	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayQueryGateTest
 	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayBillingStateTest
+	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayBillingPropertyTest
 
 .PHONY: ge/astc-pitch-test
 ge/astc-pitch-test: $(BUILD_DIR)/ge-astc-pitch-test
