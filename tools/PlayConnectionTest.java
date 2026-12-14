@@ -30,24 +30,56 @@ public final class PlayConnectionTest {
 
     public static void main(String[] args) {
         // What connect() does, by phase and by the client's own state. A
-        // listener is only ever handed to a DISCONNECTED client: on CONNECTED
-        // Billing 8 answers the new listener OK but leaves the old one bound,
-        // and on CONNECTING it answers the new one an error.
+        // client is started once, when new: whatever state a started client
+        // is in, the answer is never to start it again.
         {
             PlayConnection c = new PlayConnection();
-            check(c.plan(0, DISC) == PlayConnection.START, "fresh client: start");
-            check(c.plan(0, CLOSED) == PlayConnection.REPLACE, "fresh but closed client: replace");
-            check(c.plan(0, CONNECTED) == PlayConnection.REPLACE, "a client connected to no listener of ours: replace");
+            check(c.plan(0, DISC) == PlayConnection.START, "no client yet: start one");
+            check(c.plan(0, CLOSED) == PlayConnection.START && c.plan(0, CONNECTED) == PlayConnection.START,
+                  "before the first client there is no state to look at");
             PlayConnection.Link l = c.attach("c1", 0);
             check(c.phase() == PlayConnection.Phase.CONNECTING && c.live() == l, "attached: connecting, live");
             check(c.plan(1_000, CONNECTING) == PlayConnection.NOTHING, "an attempt in progress: not another");
             check(c.plan(1_000, CONNECTED) == PlayConnection.NOTHING, "connected, its OK on the way: wait");
             check(c.plan(29_999, CONNECTING) == PlayConnection.NOTHING, "still waiting at 29.999 s");
             check(c.plan(30_000, CONNECTING) == PlayConnection.REPLACE, "never answered in 30 s: a new client");
-            check(c.plan(1_000, DISC) == PlayConnection.START, "the attempt failed at once (its error on the way): start again");
+            check(c.plan(1_000, DISC) == PlayConnection.REPLACE,
+                  "the attempt failed at once (its error on the way): a new client, never a second start");
             check(c.plan(1_000, CLOSED) == PlayConnection.REPLACE, "an ended client is never reused");
             c.onSetupFinished(l, true, 2_000);
             check(c.isUp() && c.plan(2_000, CONNECTED) == PlayConnection.NOTHING, "up: nothing to do");
+        }
+        // Single use (review 5). After the first attach, no phase and no
+        // client state makes plan() ask for a start, and attach() refuses a
+        // client it has made a link for: connecting, down, or ended.
+        {
+            PlayConnection c = new PlayConnection();
+            Object c1 = new Object();
+            PlayConnection.Link l = c.attach(c1, 0);
+            int[] states = {DISC, CONNECTING, CONNECTED, CLOSED};
+            for (int st : states) check(c.plan(10, st) != PlayConnection.START, "connecting, state " + st + ": no second start");
+            boolean threw = false;
+            try { c.attach(c1, 20); } catch (IllegalStateException e) { threw = true; }
+            check(threw && c.live() == l, "a client that is connecting is not attached again");
+            c.onSetupFinished(l, false, 30);
+            for (int st : states) check(c.plan(40, st) != PlayConnection.START, "down after a failed setup, state " + st + ": no second start");
+            check(c.plan(40, DISC) == PlayConnection.REPLACE, "down and disconnected: replace");
+            threw = false;
+            try { c.attach(c1, 50); } catch (IllegalStateException e) { threw = true; }
+            check(threw, "a client that is down is not attached again");
+            c.onSetupFinished(l, true, 60);
+            c.onServiceDisconnected(l, 70);
+            for (int st : states) check(c.plan(80, st) != PlayConnection.START, "down after a disconnect, state " + st + ": no second start");
+            check(c.plan(80, DISC) == PlayConnection.REPLACE, "disconnected and no rebind yet: replace, not restart");
+            c.detach(90);
+            threw = false;
+            try { c.attach(c1, 100); } catch (IllegalStateException e) { threw = true; }
+            check(threw, "an ended client is not attached again");
+            threw = false;
+            try { c.attach(null, 100); } catch (IllegalStateException e) { threw = true; }
+            check(threw, "no client, no link");
+            PlayConnection.Link m = c.attach(new Object(), 110);
+            check(m != l && c.live() == m && c.onSetupFinished(l, true, 120).stale, "a new client attaches; the old link is stale");
         }
         // The live link is the only one whose callbacks count, in any order.
         // Attaching a new link (a new client, or a DISCONNECTED one) makes the
@@ -85,7 +117,7 @@ public final class PlayConnectionTest {
             check(c.upEpoch() != e1 && c.upEpoch() > e1, "as a new epoch");
             PlayConnection.Transition d2 = c.onServiceDisconnected(l, 5_000);
             check(!d2.stale && d2.ended && !c.isUp(), "and the next disconnect is heard");
-            check(c.plan(6_000, DISC) == PlayConnection.START, "no rebind came: start a new listener");
+            check(c.plan(6_000, DISC) == PlayConnection.REPLACE, "no rebind came: a new client");
         }
         // Review 4 unit gaps: a failed first setup leaves the connection down
         // (and stale-checked), and clientNotReady does nothing unless up.
@@ -114,6 +146,30 @@ public final class PlayConnectionTest {
             check(c.plan(1_100 + PlayConnection.OK_GRACE_MS, CONNECTED) == PlayConnection.REPLACE, "no OK came: replace");
             check(c.plan(5_000, CONNECTING) == PlayConnection.NOTHING && c.staleAt() == 1_000 + PlayConnection.CONNECT_STALE_MS,
                   "a client no longer CONNECTED starts the grace afresh");
+        }
+        // Review 5 nits: the grace belongs to one sighting of CONNECTED. A
+        // setup answer on the live link (OK or an error) and a disconnect
+        // both end it, so a later wait for an OK is not cut short by it.
+        {
+            PlayConnection c = new PlayConnection();
+            PlayConnection.Link l = c.attach("c1", 0);
+            check(c.plan(1_000, CONNECTED) == PlayConnection.NOTHING && c.staleAt() == 1_000 + PlayConnection.OK_GRACE_MS,
+                  "connecting and seen CONNECTED: the grace runs");
+            c.onSetupFinished(l, false, 1_500);
+            check(c.staleAt() == 1_500 + PlayConnection.CONNECT_STALE_MS, "a setup error ends the grace");
+            check(c.plan(1_000 + PlayConnection.OK_GRACE_MS, CONNECTING) == PlayConnection.NOTHING, "and the old sighting replaces nothing");
+            check(c.plan(5_000, CONNECTED) == PlayConnection.NOTHING && c.staleAt() == 5_000 + PlayConnection.OK_GRACE_MS,
+                  "seen CONNECTED again: a new grace");
+            c.onSetupFinished(l, true, 5_100);
+            c.onServiceDisconnected(l, 9_000);
+            check(c.staleAt() == 9_000 + PlayConnection.CONNECT_STALE_MS, "an OK ended that grace: down later, only the 30 s applies");
+            check(c.plan(9_500, CONNECTED) == PlayConnection.NOTHING && c.staleAt() == 9_500 + PlayConnection.OK_GRACE_MS,
+                  "the rebind is seen CONNECTED: the grace runs");
+            c.onServiceDisconnected(l, 9_505);
+            check(c.staleAt() == 9_505 + PlayConnection.CONNECT_STALE_MS, "a disconnect ends the grace");
+            check(c.plan(9_500 + PlayConnection.OK_GRACE_MS + 5, CONNECTED) == PlayConnection.NOTHING,
+                  "the next rebind's OK gets its own grace, not what was left of the last one");
+            check(c.staleAt() == 9_500 + PlayConnection.OK_GRACE_MS + 5 + PlayConnection.OK_GRACE_MS, "counted from when it was seen");
         }
         // A setup error on a rebind, and an OK while already up (a disconnect
         // never heard), both end the epoch.

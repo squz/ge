@@ -102,6 +102,7 @@ final class PlayPort {
         // asks isReady(), which is what every request checks.
         int connectionState();
         boolean isReady();
+        // Called once per client, when it is new (PlayConnection: single use).
         void startConnection(PlayConnection.Link link);
         void endConnection();
         void queryProductDetails(String[] skus, boolean[] subscription, ProductsAnswer answer);

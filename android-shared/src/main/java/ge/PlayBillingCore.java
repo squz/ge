@@ -22,7 +22,8 @@
 //   * PlayConnection: the live (client, listener) link, connection epochs,
 //     product fetches, acknowledgements in flight, and the CatalogueProof
 //     that Play has loaded the app's products on this epoch. See its header
-//     for Play Billing 8's connection lifecycle.
+//     for Play Billing 8's connection lifecycle and the rule this class keeps:
+//     a BillingClient is started once, when new, and replaced to reconnect.
 //   * PlayQueryGate: when a purchases query may be sent. It reads
 //     PlayConnection and keeps no copy of it. A query is authoritative only
 //     when sent with this epoch's proof, and native is told the epoch it was
@@ -56,11 +57,10 @@ final class PlayBillingCore {
     static final long RECONNECT_FIRST_MS = 1_000;
     static final long RECONNECT_MAX_MS   = 60_000;
     // While up and in the foreground, how often to check that the client is
-    // still ready. Billing 8 can drop a client to DISCONNECTED with no
-    // callback to the live listener (a late setup of an old, unbound binding
-    // failing: zzal(0) sets the client's state whichever binding ran it), so
-    // without a look the bridge would believe it up until the next request.
-    // isReady() reads two fields: no IPC.
+    // still ready, in case a disconnect callback never arrives: without a
+    // look the bridge would believe it up until the next request. (Before
+    // clients were single-use, Billing 8 could drop one to DISCONNECTED with
+    // no callback at all; see PlayConnection.) isReady() reads fields: no IPC.
     static final long HEALTH_CHECK_MS = 2_000;
     // Product details retry: quickly at first, since a buyer is looking at
     // padlocks until Play loads the app, then slowly in case a product is
@@ -76,7 +76,7 @@ final class PlayBillingCore {
     private final PlayPort.Log log;
     private final BooleanSupplier simulateUnloaded;   // debuggable builds' fault injection
 
-    private PlayPort.Client client;
+    private PlayPort.Client client;   // null until the first connect()
     private final PlayConnection conn = new PlayConnection();
     private final PlayBillingState state;
     // Purchases queries in flight or waiting to be sent (each answers native
@@ -113,7 +113,6 @@ final class PlayBillingCore {
         this.log = log;
         this.simulateUnloaded = simulateUnloaded;
         this.state = new PlayBillingState(activity);
-        this.client = clients.newClient();
     }
 
     // For tests and logs.
@@ -142,13 +141,21 @@ final class PlayBillingCore {
     }
 
     private boolean clientReady() {
-        return client.connectionState() == PlayPort.STATE_CONNECTED && client.isReady();
+        return client != null && client.connectionState() == PlayPort.STATE_CONNECTED && client.isReady();
+    }
+
+    // The only startConnection in the bridge, on a client made on the line
+    // before: each BillingClient is started once and never again
+    // (PlayConnection's invariant; attach() refuses a client it has seen).
+    private void startNewClient(long now) {
+        client = clients.newClient();
+        client.startConnection(conn.attach(client, now));
     }
 
     void connect() {
         if (shutDown) return;
         long now = sched.now();
-        int st = clientState();
+        int st = client == null ? PlayPort.STATE_DISCONNECTED : clientState();
         List<PlayConnection.Transition> done = new ArrayList<>();
         if (conn.isUp() && st != PlayPort.STATE_CONNECTED) {
             log.w("billing client reports state " + st + " before its disconnect arrived; the connection has ended");
@@ -158,15 +165,17 @@ final class PlayBillingCore {
             case PlayConnection.NOTHING:
                 break;
             case PlayConnection.REPLACE:
-                log.w("billing connection " + (st == PlayPort.STATE_CLOSED ? "closed" : "attempt never answered")
+                log.w("billing connection " + (st == PlayPort.STATE_CLOSED ? "closed"
+                        : st == PlayPort.STATE_DISCONNECTED ? "dropped" : "attempt never answered")
                         + "; starting again on a new client");
                 done.add(conn.detach(now));
+                // Ended for good: nothing of this client, its binding or its
+                // setup tasks can reach the next one.
                 client.endConnection();
-                client = clients.newClient();   // an ended client answers SERVICE_DISCONNECTED for ever
-                client.startConnection(conn.attach(client, now));
+                startNewClient(now);
                 break;
-            default:   // START
-                client.startConnection(conn.attach(client, now));
+            default:   // START: the first connection
+                startNewClient(now);
                 break;
         }
         // Side effects last: they may call native, which may call back in.
@@ -283,19 +292,26 @@ final class PlayBillingCore {
         nat.foreground();
     }
 
+    // Foreground only: in the background nothing wakes the app to look.
     private void armHealthCheck() {
-        sched.remove(healthTask);
+        cancelHealthCheck();
         if (shutDown || !conn.isUp() || !state.isResumed()) return;
         sched.postDelayed(healthTask, HEALTH_CHECK_MS);
     }
 
+    private void cancelHealthCheck() { sched.remove(healthTask); }
+
+    // The pause already took the timer away; the resumed check says so here too.
     private void healthCheck() {
-        if (shutDown || !conn.isUp()) return;
+        if (shutDown || !conn.isUp() || !state.isResumed()) return;
         if (!clientReady()) connect();   // ends the epoch and reconnects
         armHealthCheck();
     }
 
-    void onActivityPaused(Object a) { state.onPaused(a); }
+    void onActivityPaused(Object a) {
+        state.onPaused(a);
+        if (!state.isResumed()) cancelHealthCheck();
+    }
 
     // ── Products ───────────────────────────────────────────────────────
 
@@ -618,10 +634,10 @@ final class PlayBillingCore {
         sched.remove(reconnectTask);
         reconnectAt = -1;
         sched.remove(productRetryTask);
-        sched.remove(healthTask);
+        cancelHealthCheck();
         for (Runnable r : ackRetries.values()) sched.remove(r);
         ackRetries.clear();
         conn.detach(sched.now());
-        client.endConnection();
+        if (client != null) client.endConnection();
     }
 }

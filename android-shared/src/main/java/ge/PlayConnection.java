@@ -5,50 +5,84 @@
 // Plain Java, so tools/PlayConnectionTest.java and the property tests in
 // tools/PlayBillingPropertyTest.java run it on a desktop JVM.
 //
-// How Play Billing 8 behaves (billing-8.0.0 and 8.3.0, read from the AAR's
-// bytecode; BillingClientImpl.startConnection and its ServiceConnection, zzbw
-// in 8.3.0):
+// THE INVARIANT: a BillingClient's connection lifecycle is single-use. Each
+// client gets exactly one startConnection, with one listener (its Link), when
+// it is new; it is never started again. To connect again the client is ended
+// (endConnection) and a new one is made. PlayBillingCore has one
+// startConnection call, on the line after it makes the client, and attach()
+// below refuses a client it has already made a link for.
 //
-//   * startConnection(listener) answers by the client's state. CONNECTED: the
-//     new listener gets OK at once, but the old listener stays bound and keeps
-//     receiving the connection's later callbacks. CONNECTING: the new listener
-//     gets an error and the attempt in progress carries on. CLOSED (after
-//     endConnection): SERVICE_DISCONNECTED, for ever. DISCONNECTED: the old
-//     binding is unbound, so the old listener hears nothing new, and the new
-//     listener is bound.
-//   * onServiceDisconnected (Play's process died or restarted) sets the client
-//     DISCONNECTED and calls the bound listener's onBillingServiceDisconnected,
-//     but does not unbind. When Play comes back Android reconnects that same
-//     binding: setup runs again and the SAME listener gets
-//     onBillingSetupFinished (OK, or an error).
+// Why that rule, and not a narrower one. Play Billing 8 (billing-8.0.0 and
+// 8.3.0, read from the AAR's bytecode: BillingClientImpl.startConnection is
+// zzbi in 8.3.0, its ServiceConnection is zzbw) keeps a client's state in
+// three fields: the state (zzb), the service binder (zzi) and the bound
+// ServiceConnection with its listener (zzj). They are written by three
+// parties: the caller's thread, Android's ServiceConnection callbacks, and a
+// setup task that every onServiceConnected submits to Billing's executor. A
+// second startConnection on a used client reads those fields while the first
+// connection's callbacks and setup tasks can still write them, so what it
+// does depends on where they are:
+//
+//   * offset 8, under the lock: the client is ready (CONNECTED with a binder
+//     and a ServiceConnection). The NEW listener is called with OK at once,
+//     synchronously, and the OLD ServiceConnection, with the old listener,
+//     stays bound. Every later disconnect and reconnect goes to the old
+//     listener. A rebind's setup task makes a DISCONNECTED client ready
+//     without the caller's thread doing anything, so reading the state first
+//     cannot rule this out (review round 5: the bridge went up on the new
+//     listener, kept a catalogue proof through a Play restart it never
+//     heard of, and an unloaded Play's empty answer pruned a paid product).
+//   * CONNECTING: the new listener gets an error; the attempt in progress
+//     answers the old one.
+//   * otherwise it unbinds the old ServiceConnection, drops the lock around
+//     queryIntentServices, and binds the new one unless the state has become
+//     CONNECTED meanwhile (offset 342). A setup task of the old, now unbound
+//     connection can do that (zzam checks only for CLOSED): the new listener
+//     gets OK and nothing is bound at all, so no callback ever comes (review
+//     round 4). The same late task can fail instead and set DISCONNECTED
+//     (zzal) under a connection that is up, with no callback to anyone.
+//
+// Rounds 3, 4 and 5 were that one race entered at three points. Each is a
+// first connection's leftovers meeting a second startConnection, and no check
+// made before the call can close them, because Billing's own threads run
+// between the check and the call. With one startConnection per client there
+// are no leftovers:
+//
+//   * A new client has no binder, no ServiceConnection and no task on any
+//     thread, so its startConnection takes the plain path: bind the one
+//     ServiceConnection the client will ever have, carrying the one listener.
+//     Client, ServiceConnection and Link are then one-to-one for good.
+//   * So "the client is ready" means ready on that ServiceConnection, and a
+//     callback from the live link comes from the connection the current
+//     client is bound with. Every death of that connection is reported to
+//     the live link, so an epoch (and its CatalogueProof) cannot outlive it.
+//   * endConnection sets CLOSED for good. A CLOSED client's
+//     ServiceConnection callbacks and setup tasks return without touching
+//     state or calling the listener (zzbw.onServiceConnected,
+//     onServiceDisconnected, zza and zzg all check for CLOSED first), and a
+//     callback already on its way arrives on a link that is no longer live.
+//     Nothing of a replaced client can reach its successor.
+//
+// What a single-use client still does by itself, and what it means here:
+//
+//   * onServiceDisconnected (Play's process died or restarted) sets the
+//     client DISCONNECTED and calls the listener's
+//     onBillingServiceDisconnected, but does not unbind. When Play comes back
+//     Android reconnects that same ServiceConnection: setup runs again and
+//     the SAME listener gets onBillingSetupFinished (OK, or an error). The
+//     link stays live across this, and nothing here calls startConnection
+//     for it: the live link's own OK starts the next epoch.
 //   * onBindingDied unbinds, sets DISCONNECTED and calls the listener's
 //     onBillingServiceDisconnected; no reconnect follows.
-//   * An ended client never connects again.
-//   * A setup that finishes on a binding already unbound still sets the
-//     client CONNECTED (zzam checks only for CLOSED) and answers its old
-//     listener. If that lands while startConnection is between unbinding
-//     and binding (it drops the lock around queryIntentServices),
-//     startConnection then sees CONNECTED, skips bindService and answers
-//     the new listener OK: the client says CONNECTED, isReady() is false,
-//     and nothing is bound, so no callback will ever come (review round 4).
-//     A CONNECTED client that is not ready is therefore treated as broken
-//     and replaced, and an OK is believed only if the client is ready when
-//     it is handled (which also covers an OK posted from Billing's
-//     executor after the disconnect that followed it).
-//   * The same late setup can leave a client CONNECTED and ready after the
-//     live listener's own setup failed: nothing will answer the live
-//     listener OK. Billing posts a listener's OK the moment it sets
-//     CONNECTED, so a client seen CONNECTED for OK_GRACE_MS without the
-//     live listener's OK is replaced too.
+//   * The setup task calls the listener from Billing's executor, so a
+//     setup's OK can arrive after the disconnect that followed it. An OK is
+//     believed only if the client is ready when it is handled.
 //
-// So the identity that matters is the listener registered with the current
-// client: the live link. The rules:
+// The rules:
 //
 //   * A listener callback counts only if it comes from the live link,
-//     whatever order it arrives in. Replacing the link (startConnection on a
-//     DISCONNECTED client, or a new client) is the only thing that makes an
-//     older link's callbacks stale. A disconnect does not: the live link may
-//     be reconnected by Android.
+//     whatever order it arrives in. Only replacing the client makes a link
+//     stale. A disconnect does not: Android may reconnect the live link.
 //   * The live link answering OK starts a connection epoch, whether it was
 //     connecting, or down after a disconnect (Android's rebind), or already
 //     up (a disconnect we never heard: the old epoch ends first). Each epoch
@@ -58,9 +92,16 @@
 //     has loaded the app's products (a CatalogueProof). When the epoch ends,
 //     acknowledgements in flight are handed back to be retried, and a fetch
 //     in flight stops blocking the next.
-//   * startConnection is called only on a DISCONNECTED client, so the link it
-//     registers is the one that is bound. A CLOSED client, or an attempt that
-//     has not answered in CONNECT_STALE_MS, is replaced with a new client.
+//   * When the caller wants a connection and the client is not connected or
+//     connecting (DISCONNECTED or CLOSED), or its attempt has not answered in
+//     CONNECT_STALE_MS, the client is replaced. Replacing is always safe; it
+//     costs a bind. A rebind in progress is abandoned with its client.
+//
+// Kept although a single-use client cannot get there by the bytecode read
+// above: a CONNECTED client that is not ready is replaced; a client seen
+// CONNECTED for OK_GRACE_MS with no OK to the live link is replaced; and
+// PlayBillingCore looks at the client every HEALTH_CHECK_MS while up in the
+// foreground. They cover a lost callback and Billing versions not read.
 //
 // Callbacks must arrive in the order Play posted them (see PlayPort).
 
@@ -96,8 +137,8 @@ final class PlayConnection implements PlayQueryGate.View {
 
     // What connect() must do.
     static final int NOTHING = 0;
-    static final int START   = 1;   // startConnection(attach(...)) on the current client
-    static final int REPLACE = 2;   // endConnection, a new client, then START on it
+    static final int START   = 1;   // no client has been started yet: make one and start it
+    static final int REPLACE = 2;   // endConnection on this client, then make one and start it
 
     // What a listener callback or an observation did. `ended` means an epoch
     // ended: `lostAcks` must be retried. `began` means a new epoch is up.
@@ -140,17 +181,20 @@ final class PlayConnection implements PlayQueryGate.View {
     // ── Connecting ─────────────────────────────────────────────────────
 
     // The caller wants a connection; `clientState` is the current client's
-    // getConnectionState(). Call clientNotReady first if up and the client is
-    // not CONNECTED.
+    // getConnectionState() (ignored before the first client exists). Call
+    // clientNotReady first if up and the client is not CONNECTED.
     int plan(long now, int clientState) {
         switch (phase) {
             case UP:
                 return NOTHING;
             case NONE:
-                return clientState == PlayPort.STATE_DISCONNECTED ? START : REPLACE;
+                return START;
             default:   // CONNECTING, DOWN
-                if (clientState == PlayPort.STATE_CLOSED) return REPLACE;
-                if (clientState == PlayPort.STATE_DISCONNECTED) { connectedSince = -1; return START; }
+                // A started client is never started again (single use). One
+                // that is not connected or connecting is replaced, whatever
+                // may be on its way: the attempt failed, or the connection
+                // dropped and no rebind has brought it back yet.
+                if (clientState == PlayPort.STATE_CLOSED || clientState == PlayPort.STATE_DISCONNECTED) return REPLACE;
                 if (clientState == PlayPort.STATE_CONNECTED) {
                     // The live link's OK should be right behind; if it has
                     // not come in OK_GRACE_MS, none is coming.
@@ -165,10 +209,13 @@ final class PlayConnection implements PlayQueryGate.View {
         }
     }
 
-    // A new listener for `client`, which the caller passes to its
+    // The listener for a new `client`, which the caller passes to its one
     // startConnection. It becomes the live link; every older link is stale.
     Link attach(Object client, long now) {
         if (phase == Phase.UP) throw new IllegalStateException("attach while up: end the epoch first");
+        if (client == null || client == this.client) {
+            throw new IllegalStateException("single use: this client has had its startConnection");
+        }
         this.client = client;
         live = new Link(nextLinkId++, client);
         phase = Phase.CONNECTING;
@@ -216,6 +263,7 @@ final class PlayConnection implements PlayQueryGate.View {
         endEpoch(t);
         phase = Phase.DOWN;
         since = now;
+        connectedSince = -1;   // CONNECTED was seen on the connection that just dropped
         return t;
     }
 
