@@ -26,6 +26,11 @@ public final class PlayQueryGateTest {
         return false;
     }
 
+    private static int attemptOf(List<PlayQueryGate.Action> a, long qid) {
+        for (PlayQueryGate.Action x : a) if (x.qid == qid && x.send) return x.attempt;
+        return -1;
+    }
+
     private static boolean fails(List<PlayQueryGate.Action> a, long qid, String contains) {
         for (PlayQueryGate.Action x : a) if (x.qid == qid && !x.send && x.error.contains(contains)) return true;
         return false;
@@ -62,13 +67,16 @@ public final class PlayQueryGateTest {
             PlayQueryGate g = new PlayQueryGate(T);
             g.setConnected(true, 0);
             g.request(7, 0);
-            check(sends(g.poll(10_000), 7, false), "sent without details");
-            check(g.accepts(7, false), "provisional answer accepted before details");
-            check(sends(g.setCatalogueLoaded(29_000), 7, true), "details at 29 s: reissued");
-            check(!g.accepts(7, false), "late provisional callback cannot finish the replacement");
+            List<PlayQueryGate.Action> first = g.poll(10_000);
+            check(sends(first, 7, false), "sent without details");
+            int provisional = attemptOf(first, 7);
+            check(g.accepts(7, provisional), "provisional answer accepted before details");
+            List<PlayQueryGate.Action> second = g.setCatalogueLoaded(29_000);
+            check(sends(second, 7, true), "details at 29 s: reissued");
+            check(!g.accepts(7, provisional), "late provisional callback cannot finish the replacement");
             check(g.poll(40_000).isEmpty(), "provisional timeout cannot finish the replacement");
             check(g.nextWake() == 59_000, "details reset the deadline");
-            check(g.accepts(7, true) && g.finished(7), "authoritative answer delivered");
+            check(g.accepts(7, attemptOf(second, 7)) && g.finished(7), "authoritative answer delivered");
             check(g.poll(59_000).isEmpty(), "no second finish");
         }
         // Review finding 1: products that never load do not keep the query
@@ -110,6 +118,98 @@ public final class PlayQueryGateTest {
             g.request(6, 0);
             g.poll(30_000);
             check(!g.finished(6), "a late answer is not an answer");
+        }
+        // 🎯T245: a disconnect re-arms a query that was already sent. Play drops
+        // the callback of a query in flight when the service dies, so waiting
+        // out its timeout (and leaving the reconnect reconcile merged into it)
+        // would leave the restore and every buy waiting on it for 30 s.
+        {
+            PlayQueryGate g = new PlayQueryGate(T);
+            g.setConnected(true, 0);
+            g.setCatalogueLoaded(0);
+            check(sends(g.request(8, 1_000), 8, true), "sent at 1 s");
+            check(g.isSent(8), "marked sent");
+            check(g.setConnected(false, 5_000).isEmpty(), "disconnect: nothing to do while down");
+            check(!g.isSent(8) && g.isOpen(8), "disconnect: the sent query is parked again, not lost");
+            check(g.poll(34_999).isEmpty(), "it gets a full timeout to reconnect, from the disconnect");
+            check(fails(g.poll(35_000), 8, "billing connection"), "and fails naming the connection if none comes");
+        }
+        {
+            PlayQueryGate g = new PlayQueryGate(T);
+            g.setConnected(true, 0);
+            g.setCatalogueLoaded(0);
+            List<PlayQueryGate.Action> first = g.request(9, 0);
+            g.setConnected(false, 5_000);
+            check(g.setConnected(true, 8_000).isEmpty(), "reconnect: held until this connection returns details");
+            List<PlayQueryGate.Action> again = g.setCatalogueLoaded(8_500);
+            check(g.isSent(9), "details: the query is sent again");
+            check(!g.accepts(9, attemptOf(first, 9)),
+                  "a callback from before the disconnect cannot answer or fail the resent query");
+            check(g.accepts(9, attemptOf(again, 9)), "the resent attempt answers it");
+            check(g.nextWake() == 38_500, "the resent query has its own full timeout (from 8.5 s)");
+            check(g.finished(9) && g.poll(38_500).isEmpty(), "answered once");
+        }
+        // 🎯T245: whether Play has loaded the app is a fact about one
+        // connection. After a reconnect the old "loaded" must not make the
+        // answer authoritative: Play may have restarted and not reloaded the
+        // app, and an empty authoritative answer would prune a paid entitlement.
+        {
+            PlayQueryGate g = new PlayQueryGate(T);
+            g.setConnected(true, 0);
+            g.setCatalogueLoaded(0);
+            check(sends(g.request(10, 0), 10, true), "first connection: loaded, authoritative");
+            g.finished(10);
+            g.setConnected(false, 60_000);
+            g.setConnected(true, 61_000);
+            check(g.request(11, 62_000).isEmpty(), "reconnect: held until this connection returns product details");
+            check(g.poll(71_999).isEmpty(), "still held at 9.999 s");
+            check(sends(g.poll(72_000), 11, false), "no details in 10 s: sent, not authoritative");
+        }
+        {
+            PlayQueryGate g = new PlayQueryGate(T);
+            g.setConnected(true, 0);
+            g.setCatalogueLoaded(0);
+            g.setConnected(false, 10);
+            g.setConnected(true, 20);
+            g.request(12, 30);
+            check(sends(g.setCatalogueLoaded(1_000), 12, true), "details on the new connection: authoritative");
+        }
+        // failUnsent (billing setup failed) fails what is not sent and leaves
+        // what Play already has in flight to answer or time out.
+        {
+            PlayQueryGate g = new PlayQueryGate(T);
+            g.setConnected(true, 0);
+            g.setCatalogueLoaded(0);
+            g.request(13, 0);                       // sent
+            g.setConnected(false, 1_000);           // parked again
+            g.request(14, 1_500);                   // never sent
+            List<PlayQueryGate.Action> failed = g.failUnsent("billing unavailable");
+            check(fails(failed, 13, "billing unavailable") && fails(failed, 14, "billing unavailable"),
+                  "setup failure fails every query that is not in flight, including a re-armed one");
+            check(!g.isOpen(13) && !g.isOpen(14), "and closes them");
+            PlayQueryGate h = new PlayQueryGate(T);
+            h.setConnected(true, 0);
+            h.setCatalogueLoaded(0);
+            h.request(15, 0);                       // sent, connection still up
+            check(h.failUnsent("billing unavailable").isEmpty() && h.isSent(15),
+                  "a query Play has in flight is left to answer");
+        }
+        // However the connection flaps, a query closes within a bounded time.
+        {
+            PlayQueryGate g = new PlayQueryGate(T);
+            g.setConnected(true, 0);
+            g.setCatalogueLoaded(0);
+            g.request(16, 0);
+            long t = 0;
+            for (int i = 0; i < 20 && g.isOpen(16); i++) {
+                t += 20_000;
+                g.setConnected(false, t);
+                t += 5_000;
+                g.setConnected(true, t);
+                g.setCatalogueLoaded(t);   // each reconnect gets its details and sends again
+            }
+            check(!g.isOpen(16) && t <= PlayQueryGate.MAX_LIFETIME_TIMEOUTS * T + 25_000,
+                  "a flapping connection cannot keep a query open past " + PlayQueryGate.MAX_LIFETIME_TIMEOUTS + " timeouts");
         }
         System.out.println("PlayQueryGateTest: " + checks + " checks passed");
     }

@@ -33,6 +33,15 @@
 // reports resume (nativeOnForeground) so native reconciles. Acknowledgements
 // retry with backoff until Play confirms (native AckTracker decides).
 //
+// In-flight state (🎯T245). What this class remembers about work in flight (the
+// billing flow on screen, a product fetch, a purchases query, the activity) is
+// a hint for routing Play's callbacks to native, never a gate on new work: it
+// lives in PlayBillingState and PlayQueryGate, which replace stale state
+// instead of refusing because of it, close it when the Play connection drops
+// (Play drops callbacks then) and ignore a late callback from the old
+// connection. A recreated activity (rotation, fold, dark mode, font size)
+// stands in for the old one.
+//
 // Gradle dependency required in the consuming app:
 //   implementation 'com.android.billingclient:billing:8.x.x'
 
@@ -77,7 +86,7 @@ public class IapBridge implements PurchasesUpdatedListener {
     private static final long PRODUCTS_RETRY_FAST_WINDOW_MS = 120_000;
     private static final long PRODUCTS_RETRY_SLOW_MS = 60_000;
 
-    private final Activity activity;
+    private final Application application;
     private final BillingClient client;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -87,24 +96,17 @@ public class IapBridge implements PurchasesUpdatedListener {
     // The catalogue's SKUs, re-queried on connect/resume until all are fetched.
     private String[] catalogueSkus;
     private boolean[] catalogueSubs;
-    // The billing flow now on screen. Play reports a cancelled or failed flow
-    // without naming the product, so this is how the answer finds its op.
-    private long inFlightOp;
-    private String inFlightSku;
+    // The current activity, the billing flow on screen, whether Play has
+    // loaded the app on this connection, the product fetch in flight.
+    private final PlayBillingState state;
     // Purchases queries in flight or waiting to be sent (each answers native
     // exactly once). Created by the first query, which brings the timeout.
     private PlayQueryGate gate;
     private final Runnable gatePoll = this::pollGate;
-    private boolean connecting;
     private long reconnectDelayMs = RECONNECT_FIRST_MS;
-    // Play has returned details for at least one catalogue product, so it has
-    // this app's data loaded and a purchases query answers for real.
-    private boolean catalogueLoaded;
-    private boolean productFetchInFlight;
     private boolean productRetryScheduled;
     private long productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
     private long productRetriesSinceMs;   // uptime of the first retry in this run of misses
-    private boolean resumed = true;
     private boolean shutDown;
     // Debuggable builds only: until this uptime, act as if Play has not loaded
     // the app (see simulateUnloadedPlay).
@@ -113,9 +115,11 @@ public class IapBridge implements PurchasesUpdatedListener {
     private final Application.ActivityLifecycleCallbacks lifecycle;
 
     public IapBridge(Activity activity) {
-        this.activity = activity;
+        this.application = activity.getApplication();
+        this.state = new PlayBillingState(activity);
         this.simulateUnloadedUntilMs = simulateUnloadedPlay(activity);
-        this.client = BillingClient.newBuilder(activity)
+        // The application context: the client outlives any one activity.
+        this.client = BillingClient.newBuilder(activity.getApplicationContext())
                 .setListener(this)
                 .enablePendingPurchases(
                         PendingPurchasesParams.newBuilder()
@@ -124,20 +128,29 @@ public class IapBridge implements PurchasesUpdatedListener {
                 .build();
         lifecycle = new Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityResumed(Activity a) {
-                if (a != IapBridge.this.activity || shutDown) return;
+                if (shutDown) return;
+                Activity current = (Activity) state.activity();
+                // The same Activity class resuming is our activity coming
+                // back, or its recreation after a config change; so is any
+                // activity once ours is gone. Play's own proxy activity, which
+                // runs in this process during a purchase, is neither.
+                boolean sameKind = a.getClass() == current.getClass()
+                        || current.isDestroyed() || current.isFinishing();
+                if (!state.onResumed(a, sameKind)) return;
+                if (a != current) Log.i(TAG, "activity recreated; billing flows now use " + a);
                 onResumed();
             }
             @Override public void onActivityCreated(Activity a, Bundle b) {}
             @Override public void onActivityStarted(Activity a) {}
             @Override public void onActivityPaused(Activity a) {
-                if (a == IapBridge.this.activity) resumed = false;
+                state.onPaused(a);
             }
             @Override public void onActivityStopped(Activity a) {}
             @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
             @Override public void onActivityDestroyed(Activity a) {}
         };
         onUi(() -> {
-            activity.getApplication().registerActivityLifecycleCallbacks(lifecycle);
+            application.registerActivityLifecycleCallbacks(lifecycle);
             connect();
         });
     }
@@ -145,17 +158,31 @@ public class IapBridge implements PurchasesUpdatedListener {
     // ── Connection ─────────────────────────────────────────────────────
 
     private void connect() {
-        if (shutDown || connecting || client.isReady()) return;
-        connecting = true;
+        if (shutDown || client.isReady()) return;
+        int what = state.beginConnect(now());
+        if (what == PlayBillingState.CONNECT_NOT_NEEDED) return;
+        if (what == PlayBillingState.CONNECT_RESTART) {
+            Log.w(TAG, "billing connection attempt never answered; starting again");
+            client.endConnection();
+        }
         client.startConnection(new BillingClientStateListener() {
             @Override public void onBillingSetupFinished(BillingResult br) {
                 onUi(() -> onSetupFinished(br));
             }
             @Override public void onBillingServiceDisconnected() {
                 onUi(() -> {
-                    connecting = false;
                     Log.w(TAG, "billing service disconnected; reconnecting");
+                    // Play drops what was in flight. Nothing waits on a
+                    // callback of this connection: product details are asked
+                    // for again, queries sent again, and the app's products
+                    // count as loaded only once this connection says so.
+                    Map<String, String> lostAcks = state.onDisconnected();
                     if (gate != null) applyGate(gate.setConnected(false, now()));
+                    for (Map.Entry<String, String> ack : lostAcks.entrySet()) {
+                        Log.w(TAG, "acknowledgement of " + ack.getValue() + " lost with the connection; retrying");
+                        onAckResult(ack.getKey(), ack.getValue(),
+                                BillingClient.BillingResponseCode.SERVICE_DISCONNECTED);
+                    }
                     scheduleReconnect();
                 });
             }
@@ -163,7 +190,7 @@ public class IapBridge implements PurchasesUpdatedListener {
     }
 
     private void onSetupFinished(BillingResult br) {
-        connecting = false;
+        state.endConnect();
         if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
             Log.e(TAG, "billing setup failed: " + describe(br));
             if (gate != null) applyGate(gate.failUnsent("billing unavailable: " + describe(br)));
@@ -172,8 +199,13 @@ public class IapBridge implements PurchasesUpdatedListener {
         }
         Log.i(TAG, "billing connected: " + describe(br));
         reconnectDelayMs = RECONNECT_FIRST_MS;
-        refetchMissingProducts();
-        if (gate != null) applyGate(gate.setConnected(true, now()));
+        // A new connection: fetch every product again, not just the missing
+        // ones, because loaded-ness is learned per connection.
+        refetchProducts(true);
+        if (gate != null) {
+            applyGate(gate.setConnected(true, now()));
+            if (state.catalogueLoaded()) applyGate(gate.setCatalogueLoaded(now()));
+        }
         nativeOnBillingReady();   // reconciles (coalesces with a query already waiting)
     }
 
@@ -185,13 +217,12 @@ public class IapBridge implements PurchasesUpdatedListener {
     }
 
     private void onResumed() {
-        resumed = true;
         productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
         if (!client.isReady()) {
             reconnectDelayMs = RECONNECT_FIRST_MS;
             connect();
         } else {
-            refetchMissingProducts();
+            refetchProducts(false);
         }
         nativeOnForeground();
     }
@@ -206,21 +237,22 @@ public class IapBridge implements PurchasesUpdatedListener {
             // (GE_IAP_MODE=local), so their absence says nothing about Play.
             boolean allReserved = skus.length > 0;
             for (String s : skus) allReserved &= s.startsWith("android.test.");
-            if (allReserved) {
-                catalogueLoaded = true;
-                if (gate != null) applyGate(gate.setCatalogueLoaded(now()));
-            }
+            state.setReservedCatalogue(allReserved);
+            if (allReserved && gate != null) applyGate(gate.setCatalogueLoaded(now()));
             if (client.isReady()) fetchProducts(skus, subscriptionFlags);
             else Log.i(TAG, "product details query waits for the billing connection (" + skus.length + " products)");
         });
     }
 
-    private void refetchMissingProducts() {
-        if (catalogueSkus == null || productFetchInFlight) return;
+    // Ask Play for the catalogue's products: those not fetched yet, or, on a
+    // new connection, all of them.
+    private void refetchProducts(boolean all) {
+        if (catalogueSkus == null || !client.isReady()) return;
+        if (state.fetchInFlight()) return;
         List<String> missing = new ArrayList<>();
         List<Boolean> subs = new ArrayList<>();
         for (int i = 0; i < catalogueSkus.length; i++) {
-            if (!productsBySku.containsKey(catalogueSkus[i])) {
+            if (all || !productsBySku.containsKey(catalogueSkus[i])) {
                 missing.add(catalogueSkus[i]);
                 subs.add(catalogueSubs[i]);
             }
@@ -245,9 +277,11 @@ public class IapBridge implements PurchasesUpdatedListener {
         QueryProductDetailsParams params = QueryProductDetailsParams.newBuilder()
                 .setProductList(products)
                 .build();
-        productFetchInFlight = true;
+        final int generation = state.beginFetch();
         client.queryProductDetailsAsync(params, (br, result) -> onUi(() -> {
-            productFetchInFlight = false;
+            // An answer from a connection that has since dropped says nothing
+            // about this one; a newer fetch owns the state.
+            if (!state.finishFetch(generation)) return;
             if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                 Log.w(TAG, "product details query failed: " + describe(br) + "; retrying");
                 scheduleProductRetry();
@@ -286,8 +320,9 @@ public class IapBridge implements PurchasesUpdatedListener {
             }
             if (fetched.size() < skus.length) scheduleProductRetry();
             else productRetryDelayMs = PRODUCTS_RETRY_FIRST_MS;
-            if (!catalogueLoaded && !productsBySku.isEmpty()) {
-                catalogueLoaded = true;
+            // Loaded means this connection returned details, not that some
+            // earlier one did.
+            if (!fetched.isEmpty() && state.markCatalogueLoaded()) {
                 Log.i(TAG, "Play has loaded this app's products; purchases queries are authoritative");
                 if (gate != null) applyGate(gate.setCatalogueLoaded(now()));
                 // Reconcile now with an authoritative query (coalesces with one
@@ -311,11 +346,11 @@ public class IapBridge implements PurchasesUpdatedListener {
         ui.postDelayed(() -> {
             productRetryScheduled = false;
             if (shutDown) return;
-            if (!resumed) {
+            if (!state.isResumed()) {
                 Log.i(TAG, "product details retry deferred until resume");
                 return;
             }
-            if (client.isReady()) refetchMissingProducts(); else connect();
+            if (client.isReady()) refetchProducts(false); else connect();
         }, delay);
     }
 
@@ -332,14 +367,14 @@ public class IapBridge implements PurchasesUpdatedListener {
             if (gate == null) {
                 gate = new PlayQueryGate(timeoutMs);
                 if (client.isReady()) gate.setConnected(true, now());
-                if (catalogueLoaded) gate.setCatalogueLoaded(now());
+                if (state.catalogueLoaded()) gate.setCatalogueLoaded(now());
             }
             List<PlayQueryGate.Action> actions = gate.request(qid, now());
             if (!gate.isSent(qid) && gate.isOpen(qid)) {
                 if (client.isReady()) {
                     Log.i(TAG, "purchases query " + qid + " waits up to " + PlayQueryGate.HOLD_MS
                             + " ms for Play to load the app's products");
-                    refetchMissingProducts();
+                    refetchProducts(false);
                 } else {
                     Log.i(TAG, "purchases query " + qid + " waits for the billing connection");
                     connect();
@@ -359,7 +394,7 @@ public class IapBridge implements PurchasesUpdatedListener {
                     Log.w(TAG, "purchases query " + a.qid + " sent before Play loaded the app's "
                             + "products: checking purchases without catalogue confirmation");
                 }
-                runQuery(a.qid, a.authoritative);
+                runQuery(a.qid, a.attempt, a.authoritative);
             } else {
                 Log.w(TAG, "purchases query " + a.qid + " failed: " + a.error);
                 nativeOnQueryFinished(a.qid, false, a.error, false);
@@ -375,13 +410,15 @@ public class IapBridge implements PurchasesUpdatedListener {
         if (gate != null) applyGate(gate.poll(now()));
     }
 
-    private void runQuery(long qid, boolean authoritative) {
+    private void runQuery(long qid, int attempt, boolean authoritative) {
         QueryPurchasesParams params = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.INAPP)
                 .build();
         client.queryPurchasesAsync(params, (br, reported) -> onUi(() -> {
             List<Purchase> purchases = reported;
-            if (gate == null || !gate.accepts(qid, authoritative)) return;
+            // Only the attempt that is current may answer: a callback from
+            // before a disconnect or a reissue is ignored, errors included.
+            if (gate == null || !gate.accepts(qid, attempt)) return;
             if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                 finishQuery(qid, false, "queryPurchases failed: " + describe(br), authoritative);
                 return;
@@ -418,7 +455,7 @@ public class IapBridge implements PurchasesUpdatedListener {
 
     public void launchPurchase(long op, String sku) {
         onUi(() -> {
-            if (!resumed || shutDown) {
+            if (!state.isResumed() || shutDown) {
                 nativeOnPurchaseFailed(op, sku, "ownershipUnconfirmed");
                 return;
             }
@@ -427,12 +464,17 @@ public class IapBridge implements PurchasesUpdatedListener {
                 nativeOnPurchaseFailed(op, sku, client.isReady()
                         ? "product not yet fetched from store"
                         : "store not connected");
-                if (client.isReady()) refetchMissingProducts(); else connect();
+                if (client.isReady()) refetchProducts(false); else connect();
                 return;
             }
-            if (inFlightSku != null) {
-                nativeOnPurchaseFailed(op, sku, "purchaseInProgress");
-                return;
+            // Native admits one buy at a time (EntitlementLedger::beginBuy), so
+            // a launch that reaches here means any flow still recorded has been
+            // settled there: its callback was lost, or it ended unheard. It
+            // must not turn away this buy, so it is replaced.
+            PlayBillingState.Flow replaced = state.beginFlow(op, sku);
+            if (replaced != null) {
+                Log.w(TAG, "launch for " + sku + " replaces flow " + replaced.op + " for "
+                        + replaced.sku + ", which never ended");
             }
             BillingFlowParams.ProductDetailsParams pdp =
                     BillingFlowParams.ProductDetailsParams.newBuilder()
@@ -441,13 +483,10 @@ public class IapBridge implements PurchasesUpdatedListener {
             BillingFlowParams flow = BillingFlowParams.newBuilder()
                     .setProductDetailsParamsList(Collections.singletonList(pdp))
                     .build();
-            inFlightOp = op;
-            inFlightSku = sku;
-            BillingResult br = client.launchBillingFlow(activity, flow);
+            BillingResult br = client.launchBillingFlow((Activity) state.activity(), flow);
             Log.i(TAG, "launch purchase for " + sku + ": " + describe(br));
             if (br.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                inFlightOp = 0;
-                inFlightSku = null;
+                state.abandonFlow(op);
                 nativeOnPurchaseResult(op, sku, br.getResponseCode(),
                         Purchase.PurchaseState.UNSPECIFIED_STATE, br.getDebugMessage());
             }
@@ -463,14 +502,13 @@ public class IapBridge implements PurchasesUpdatedListener {
                     || purchases == null || purchases.isEmpty()) {
                 // USER_CANCELED, ITEM_ALREADY_OWNED and every other non-success
                 // end the open flow; native decides what the buy hears.
-                if (inFlightSku == null) {
+                PlayBillingState.Flow open = state.takeFlow();
+                if (open == null) {
                     Log.w(TAG, "purchase update with no flow open: " + describe(br));
                     return;
                 }
-                long op = inFlightOp;
-                String sku = inFlightSku;
-                inFlightOp = 0;
-                inFlightSku = null;
+                long op = open.op;
+                String sku = open.sku;
                 Log.i(TAG, "purchase flow for " + sku + " ended: " + describe(br));
                 nativeOnPurchaseResult(op, sku, code,
                         Purchase.PurchaseState.UNSPECIFIED_STATE, br.getDebugMessage());
@@ -479,12 +517,7 @@ public class IapBridge implements PurchasesUpdatedListener {
             for (Purchase p : purchases) {
                 // Play enforces the signature before delivering a Purchase.
                 for (String sku : p.getProducts()) {
-                    long op = 0;
-                    if (sku.equals(inFlightSku)) {
-                        op = inFlightOp;
-                        inFlightOp = 0;
-                        inFlightSku = null;
-                    }
+                    long op = state.takeOpFor(sku);
                     nativeOnPurchaseResult(op, sku, BillingClient.BillingResponseCode.OK,
                             p.getPurchaseState(), "");
                 }
@@ -514,7 +547,12 @@ public class IapBridge implements PurchasesUpdatedListener {
         AcknowledgePurchaseParams ack = AcknowledgePurchaseParams.newBuilder()
                 .setPurchaseToken(token)
                 .build();
-        client.acknowledgePurchase(ack, br -> onUi(() -> onAckResult(token, what, br.getResponseCode())));
+        final int generation = state.beginAck(token, what);
+        client.acknowledgePurchase(ack, br -> onUi(() -> {
+            // An answer from a connection that has since dropped was already
+            // retried when it dropped.
+            if (state.finishAck(token, generation)) onAckResult(token, what, br.getResponseCode());
+        }));
     }
 
     private void onAckResult(String token, String what, int code) {
@@ -532,7 +570,7 @@ public class IapBridge implements PurchasesUpdatedListener {
         onUi(() -> {
             shutDown = true;
             ui.removeCallbacksAndMessages(null);
-            activity.getApplication().unregisterActivityLifecycleCallbacks(lifecycle);
+            application.unregisterActivityLifecycleCallbacks(lifecycle);
             if (client.isReady()) client.endConnection();
         });
     }

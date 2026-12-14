@@ -184,7 +184,10 @@ struct AndroidStore : Store {
         return it == localBySkuPlatform.end() ? std::string{} : it->second;
     }
 
-    void callBridge(const char* name, const char* sig, ...);
+    // False if the call never reached Java (no JVM, no bridge, no such method,
+    // or it threw). A caller that asked for an answer must then settle its own
+    // request: no callback is coming (🎯T245).
+    bool callBridge(const char* name, const char* sig, ...);
 };
 
 namespace {
@@ -275,7 +278,7 @@ AndroidStore::~AndroidStore() {
     }
 }
 
-void AndroidStore::callBridge(const char* name, const char* sig, ...) {
+bool AndroidStore::callBridge(const char* name, const char* sig, ...) {
     jobject b;
     {
         std::lock_guard lock(mu);
@@ -284,20 +287,29 @@ void AndroidStore::callBridge(const char* name, const char* sig, ...) {
     ScopedEnv env;
     if (!env.env || !b) {
         SPDLOG_ERROR("ge::iap: IapBridge.{} not called — no JVM or no bridge", name);
-        return;
+        return false;
     }
     jclass cls = env.env->GetObjectClass(b);
     jmethodID m = env.env->GetMethodID(cls, name, sig);
-    va_list args;
-    va_start(args, sig);
-    env.env->CallVoidMethodV(b, m, args);
-    va_end(args);
-    if (env.env->ExceptionCheck()) {
-        env.env->ExceptionDescribe();
-        env.env->ExceptionClear();
-        SPDLOG_ERROR("ge::iap: IapBridge.{} threw", name);
+    bool delivered = false;
+    if (!m) {
+        env.env->ExceptionClear();   // NoSuchMethodError stays pending otherwise
+        SPDLOG_ERROR("ge::iap: IapBridge.{}{} not found", name, sig);
+    } else {
+        va_list args;
+        va_start(args, sig);
+        env.env->CallVoidMethodV(b, m, args);
+        va_end(args);
+        delivered = true;
+        if (env.env->ExceptionCheck()) {
+            env.env->ExceptionDescribe();
+            env.env->ExceptionClear();
+            SPDLOG_ERROR("ge::iap: IapBridge.{} threw", name);
+            delivered = false;
+        }
     }
     env.env->DeleteLocalRef(cls);
+    return delivered;
 }
 
 void AndroidStore::persist(const EntitlementSet& set) {
@@ -310,7 +322,18 @@ void AndroidStore::persist(const EntitlementSet& set) {
 
 void AndroidStore::startQuery(QueryId id) {
     SPDLOG_INFO("ge::iap: entitlement query {} starts", id);
-    callBridge("queryPurchases", "(JI)V", static_cast<jlong>(id), static_cast<jint>(kQueryTimeoutMs));
+    if (callBridge("queryPurchases", "(JI)V", static_cast<jlong>(id), static_cast<jint>(kQueryTimeoutMs)))
+        return;
+    // Java will never answer. Close the query now, as a failed one (the set is
+    // kept), so restores and buys waiting on it are answered and the next
+    // reconcile can start another, instead of "checking" until restart.
+    Effects e;
+    {
+        std::lock_guard lock(mu);
+        if (ledger.outstandingQuery() != id) return;
+        e = ledger.queryFinished(id, false, "the store bridge is unavailable");
+    }
+    run(std::move(e));
 }
 
 void AndroidStore::setCatalogue(std::vector<Product> next) {
@@ -403,8 +426,17 @@ void AndroidStore::launchPurchase(Operation op, const std::string& id) {
         return;
     }
     jstring sku = env.env->NewStringUTF(platformId.c_str());
-    callBridge("launchPurchase", "(JLjava/lang/String;)V", static_cast<jlong>(op), sku);
+    const bool delivered = callBridge("launchPurchase", "(JLjava/lang/String;)V", static_cast<jlong>(op), sku);
     env.env->DeleteLocalRef(sku);
+    if (delivered) return;
+    // The launch never reached Java, so no callback is coming: answer the buy
+    // and free the next one instead of leaving it "in progress" until restart.
+    Effects e;
+    {
+        std::lock_guard lock(mu);
+        e = ledger.purchaseResult(op, id, {PurchaseOutcome::Failed, "the store bridge is unavailable"});
+    }
+    run(std::move(e));
 }
 
 void AndroidStore::restore(Operation op, RestoreCallback cb) {

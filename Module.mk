@@ -799,13 +799,16 @@ ge/iap-apple-test:
 	$(BUILD_DIR)/ge-iap-apple-test
 endif
 
-# PlayQueryGate (🎯T243) is plain Java: when a Play purchases query may be sent
-# and when it times out. Its test needs only a JDK, no Android.
+# PlayQueryGate (🎯T243) and PlayBillingState (🎯T245) are plain Java: when a
+# Play purchases query may be sent and when it times out, and the bridge's
+# in-flight state (the billing flow, product fetch, current activity). Their
+# tests need only a JDK, no Android.
 .PHONY: ge/iap-java-test
 ge/iap-java-test:
 	@mkdir -p $(BUILD_DIR)/ge-iap-java-test
-	javac -d $(BUILD_DIR)/ge-iap-java-test $(ge)/android-shared/src/main/java/ge/PlayQueryGate.java $(ge)/tools/PlayQueryGateTest.java
+	javac -d $(BUILD_DIR)/ge-iap-java-test $(ge)/android-shared/src/main/java/ge/PlayQueryGate.java $(ge)/android-shared/src/main/java/ge/PlayBillingState.java $(ge)/tools/PlayQueryGateTest.java $(ge)/tools/PlayBillingStateTest.java
 	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayQueryGateTest
+	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayBillingStateTest
 
 .PHONY: ge/astc-pitch-test
 ge/astc-pitch-test: $(BUILD_DIR)/ge-astc-pitch-test

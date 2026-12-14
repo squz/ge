@@ -507,6 +507,52 @@ TEST_CASE("finding 5: a buy whose flow ended unheard settles by ownership after 
     CHECK(r.buy(72, "gold"));                    // not wedged
 }
 
+// 🎯T245: Android's native side closes a request itself when the call to Java
+// never arrives (no bridge, no JVM, a JNI exception), because no callback is
+// coming. These pin the ledger paths that fallback relies on, and the order in
+// which a resume reconcile and a late "cancelled" meet.
+
+TEST_CASE("T245: a late USER_CANCELED after the resume reconcile starts still reports userCancelled") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(120, "pro"));
+    r.apply(r.L.foreground());                   // the Play sheet closed; the reconcile is running
+    CHECK(r.answers[120].empty());               // not settled as "interrupted" yet
+    r.apply(r.L.purchaseResult(120, "pro", {PurchaseOutcome::Cancelled, "userCancelled"}));
+    CHECK(r.only(120).error == "userCancelled");
+    r.finishQuery({});
+    CHECK(r.answers[120].size() == 1);           // the reconcile does not answer it again
+    CHECK(r.buy(121, "pro"));                    // and nothing is left wedged
+}
+
+TEST_CASE("T245: a buy whose launch never reached Java is answered and frees the next buy") {
+    Rig r(kAndroid);
+    r.catalogue();
+    r.finishQuery({});
+    REQUIRE(r.buy(130, "pro"));
+    r.apply(r.L.purchaseResult(130, "pro", {PurchaseOutcome::Failed, "the store bridge is unavailable"}));
+    CHECK(r.only(130).error == "the store bridge is unavailable");
+    CHECK(r.L.openBuys() == 0);
+    CHECK(r.buy(131, "pro"));
+}
+
+TEST_CASE("T245: a query Java never received is closed as failed, keeps the set and answers its waiters") {
+    Rig r(kAndroid, {"pro"});
+    r.catalogue();
+    r.finishQuery({"pro"});
+    r.restore(140);
+    CHECK(r.queriesStarted.size() == 2);
+    const QueryId lost = r.query;
+    r.finishQuery({}, false, "the store bridge is unavailable");
+    CHECK(r.only(140).error == "the store bridge is unavailable");
+    CHECK(r.L.owned("pro"));                      // a failed query never prunes
+    CHECK(r.L.outstandingQuery() == 0);           // not "checking" until restart
+    r.apply(r.L.foreground());                    // the next reconcile starts a fresh one
+    CHECK(r.query != 0);
+    CHECK(r.query != lost);
+}
+
 TEST_CASE("Apple buys do not settle on foreground: purchase() always returns") {
     Rig r(kApple);
     r.catalogue();
