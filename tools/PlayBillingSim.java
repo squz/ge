@@ -143,6 +143,7 @@ final class PlayBillingSim {
     final Map<String, ServerPurchase> server = new LinkedHashMap<>();
     int nextToken = 1;
     final List<FakeClient> clients = new ArrayList<>();
+    final List<List<String>> fetches = new ArrayList<>();   // every product-details request, in order
 
     // ── The app's activities ───────────────────────────────────────────
     Object activity = "A1";
@@ -166,6 +167,29 @@ final class PlayBillingSim {
         nat.core = core;
         sched.post(core::start);
         sched.post(() -> core.querySkus(SKUS.clone(), new boolean[SKUS.length]));
+    }
+
+    // Every callback Play issues goes through here, in the order Play issues
+    // it. A setup OK may lag its client's state change by a moment (Billing
+    // 8 sets CONNECTED, then calls the listener on its own thread, so the
+    // main looper can run something in between); anything Play issues later
+    // still lands after it.
+    private final List<Runnable> gap = new ArrayList<>();
+    private final Runnable flushGap = this::flushGap;
+    private void flushGap() {
+        List<Runnable> rs = new ArrayList<>(gap);
+        gap.clear();
+        sched.remove(flushGap);
+        for (Runnable r : rs) sched.post(r);
+    }
+    void playPost(Runnable r) {
+        flushGap();
+        sched.post(r);
+    }
+    private void playPostAfterGap(Runnable r) {
+        gap.add(r);
+        sched.remove(flushGap);
+        sched.postDelayed(flushGap, rnd.nextInt(20));
     }
 
     void note(String s) {
@@ -215,7 +239,7 @@ final class PlayBillingSim {
 
         private void setup(PlayConnection.Link link, int code) {
             note("client " + id + " posts setup " + code + " to " + link);
-            sched.post(() -> core.onSetupFinished(link, code, ""));
+            playPost(() -> core.onSetupFinished(link, code, ""));
         }
 
         @Override public void startConnection(PlayConnection.Link link) {
@@ -258,8 +282,8 @@ final class PlayBillingSim {
             boolean answered;
             final java.util.function.IntConsumer error;
             Req(java.util.function.IntConsumer error) { this.error = error; }
-            void answer(Runnable r) { if (answered) return; answered = true; sched.post(r); }
-            void fail(int code) { if (answered) return; answered = true; sched.post(() -> error.accept(code)); }
+            void answer(Runnable r) { if (answered) return; answered = true; playPost(r); }
+            void fail(int code) { if (answered) return; answered = true; playPost(() -> error.accept(code)); }
         }
 
         private Req request(java.util.function.IntConsumer error) {
@@ -284,6 +308,7 @@ final class PlayBillingSim {
         }
 
         @Override public void queryProductDetails(String[] skus, boolean[] sub, PlayPort.ProductsAnswer a) {
+            fetches.add(java.util.Arrays.asList(skus.clone()));
             Req r = request(code -> a.answer(code, "", Collections.emptyList(), Collections.emptyList()));
             if (r == null) return;
             serve(r, () -> {
@@ -361,7 +386,8 @@ final class PlayBillingSim {
                 b.client.setup(b.link, PlayPort.SERVICE_UNAVAILABLE);
             } else {
                 b.client.state = PlayPort.STATE_CONNECTED;
-                b.client.setup(b.link, PlayPort.OK);
+                note("client " + b.client.id + " CONNECTED; OK to " + b.link + " follows");
+                playPostAfterGap(() -> core.onSetupFinished(b.link, PlayPort.OK, ""));
             }
         }, latency());
     }
@@ -388,7 +414,7 @@ final class PlayBillingSim {
     private void disconnect(FakeClient c, Binding b) {
         if (loseDisconnects) { note("client " + c.id + " disconnect to " + b.link + " LOST"); return; }
         note("client " + c.id + " posts disconnect to " + b.link);
-        sched.post(() -> core.onServiceDisconnected(b.link));
+        playPost(() -> core.onServiceDisconnected(b.link));
     }
 
     // [AND] Play comes back: Android reconnects every binding still bound.
@@ -485,7 +511,7 @@ final class PlayBillingSim {
         final int fc = code;
         final List<PlayPort.Purchase> fps = ps;
         // [ASSUMED] delivered to the client that launched it, unless ended.
-        Runnable update = () -> { if (s.client.state != PlayPort.STATE_CLOSED) sched.post(() -> core.onPurchasesUpdated(fc, "", fps)); };
+        Runnable update = () -> { if (s.client.state != PlayPort.STATE_CLOSED) playPost(() -> core.onPurchasesUpdated(fc, "", fps)); };
         if (rnd.nextBoolean()) { update.run(); resume(); } else { resume(); update.run(); }
     }
 
@@ -498,7 +524,7 @@ final class PlayBillingSim {
             FakeClient c = current();
             if (rnd.nextBoolean() && c.state != PlayPort.STATE_CLOSED) {
                 PlayPort.Purchase snap = snapshot(p);
-                sched.post(() -> core.onPurchasesUpdated(PlayPort.OK, "", Collections.singletonList(snap)));
+                playPost(() -> core.onPurchasesUpdated(PlayPort.OK, "", Collections.singletonList(snap)));
             }
             return;
         }
@@ -524,8 +550,7 @@ final class PlayBillingSim {
         // correct bridge lags by nothing; a bridge that drops a live callback
         // lags until some later timeout (30 s) rescues it, or for good.
         FakeClient c = current();
-        boolean clientUpOnLive = c.state == PlayPort.STATE_CONNECTED && c.binding != null
-                && c.binding.bound && c.binding.link == conn.live();
+        boolean clientUpOnLive = c.state == PlayPort.STATE_CONNECTED && c.binding != null && c.binding.bound;
         boolean upUnbound = conn.isUp() && (c.binding == null || c.binding.link != conn.live());
         if (clientUpOnLive != conn.isUp() || upUnbound) {
             if (lagSince < 0) lagSince = sched.now;

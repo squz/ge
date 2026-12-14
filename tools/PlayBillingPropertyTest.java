@@ -330,6 +330,22 @@ public final class PlayBillingPropertyTest {
                 s.calmAndCheck();
             });
         }
+        // A catalogue change while a product fetch is in flight is fetched
+        // when that fetch answers, not dropped.
+        {
+            PlayBillingSim sim = scripted();
+            scenario("catalogue change during a fetch", sim, s -> {
+                s.run(5_000);
+                s.core.querySkus(new String[] {"pro"}, new boolean[1]);   // fetches "pro" afresh
+                check(s, s.core.connection().fetchInFlight(), "catalogue: a fetch is in flight");
+                int before = s.fetches.size();
+                s.core.querySkus(PlayBillingSim.SKUS.clone(), new boolean[PlayBillingSim.SKUS.length]);
+                check(s, s.fetches.size() == before, "catalogue: one fetch at a time");
+                s.run(2_000);
+                check(s, s.fetches.size() > before && s.fetches.get(s.fetches.size() - 1).contains("extra"),
+                      "catalogue: once it answers, the catalogue change is fetched");
+            });
+        }
         // A setup error on a rebind fails waiting queries at once and the
         // bridge reconnects on its own.
         {
