@@ -1208,6 +1208,7 @@ ge/android-release: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_
 ge/android-bundle: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES)
 	$(call ge/ensure-prebuilt,android-arm64)
 	@$(ge)/tools/android-with-upload-key.sh --require ./gradlew :app:bundleRelease
+	@python3 $(ge)/tools/check_android_config.py android/app/build/outputs/bundle/release/app-release.aab
 	@echo "AAB: android/app/build/outputs/bundle/release/app-release.aab"
 
 # ────────────────────────────────────────────────

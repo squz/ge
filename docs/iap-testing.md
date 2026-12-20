@@ -111,9 +111,17 @@ operation ID, sheet, return screen and authoritative ownership result.
 Existing games keep their own manifest after `make ge/android-init`.
 Copy the full `android:configChanges` value for `ge.GeActivity` from
 `tools/android-template/app/src/main/AndroidManifest.xml.in` when upgrading.
-Check the merged release manifest too. SDK 36's individual flags combine
-to `0xd000ffff`. SDL's destruction path quits the native game, so a missing
-flag can also end an ordinary game with billing disabled.
+The 19 SDK 36 flags are `mcc`, `mnc`, `locale`, `touchscreen`, `keyboard`,
+`keyboardHidden`, `navigation`, `orientation`, `screenLayout`, `uiMode`,
+`screenSize`, `smallestScreenSize`, `density`, `layoutDirection`, `colorMode`,
+`grammaticalGender`, `fontScale`, `fontWeightAdjustment` and `assetsPaths`.
+For older pins, add `density` too and upgrade to GE 57e1b4e (🎯T227) or
+later so layout changes are handled in process.
+
+`make ge/android-bundle` checks the compiled mask (`0xd000ffff`) with
+`bundletool`. For a custom pipeline run `python3 ge/tools/check_android_config.py
+path/to/app-release.aab` before upload. SDL quits the native game on
+destruction, so a missing flag can also end a game with billing disabled.
 
 On Your World 4.0.0 (11), GE 9893371, Play internal (cv 6588), S21
 Ultra, Android 15, 2026-12-21, ordinary cancellation passed. Both

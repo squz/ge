@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Hermetic checks on what `make ge/ios-init` / `make ge/android-init`
+"""Checks on what `make ge/ios-init` / `make ge/android-init`
 generate (🎯T225, 🎯T228). Runs the production init scripts into a temp
-directory; no Xcode, Gradle, network or keys.
+directory. Requires the compile SDK data files, no Xcode, Gradle, network or keys.
 
 These guard the store-acceptance properties of the templates. The real
 acceptance — a fresh project archived and validated by App Store Connect, a
@@ -15,6 +15,8 @@ import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+
+from check_android_config import ANDROID, REQUIRED_CONFIG_CHANGES, check_config_changes
 
 GE = Path(__file__).resolve().parents[1]
 
@@ -74,23 +76,40 @@ class AndroidTemplate(unittest.TestCase):
         return root, (root / 'app/build.gradle').read_text()
 
     def test_sdl_handles_configuration_changes_in_place(self):
-        # SDK 36 configChanges flags, excluding the resourcesUnused override.
         # SDL quits the native game on destruction, even behind a Play sheet.
-        required = set("""
-            mcc mnc locale touchscreen keyboard keyboardHidden navigation
-            orientation screenLayout uiMode screenSize smallestScreenSize
-            density layoutDirection colorMode grammaticalGender fontScale
-            fontWeightAdjustment assetsPaths
-        """.split())
-        android = '{http://schemas.android.com/apk/res/android}'
+        sdk = Path(os.environ.get('ANDROID_HOME') or Path.home() / 'Library/Android/sdk')
         for iap in (False, True):
             with self.subTest(iap=iap):
-                root, _ = self.generate(iap)
+                root, gradle = self.generate(iap)
+                match = re.search(r'^\s*compileSdk\s*=\s*(\d+)\s*$', gradle, re.MULTILINE)
+                self.assertIsNotNone(match, 'cannot determine generated compileSdk')
+                platform = sdk / 'platforms' / f'android-{match[1]}'
+                attrs = ET.parse(platform / 'data/res/values/attrs_manifest.xml')
+                # resourcesUnused overrides individual flags and is not a change.
+                required = {f.attrib['name']: int(f.attrib['value'], 0)
+                            for f in attrs.findall(".//attr[@name='configChanges']/flag")
+                            if f.attrib['name'] != 'resourcesUnused'}
+                self.assertTrue(required, 'SDK has no configChanges flags')
                 manifest = ET.parse(root / 'app/src/main/AndroidManifest.xml')
-                activity = manifest.find(f"./application/activity[@{android}name='ge.GeActivity']")
+                activity = manifest.find(f"./application/activity[@{ANDROID}name='ge.GeActivity']")
                 self.assertIsNotNone(activity)
-                handled = set(activity.get(android + 'configChanges', '').split('|'))
-                self.assertFalse(required - handled, f'missing configChanges: {sorted(required - handled)}')
+                handled = set(activity.get(ANDROID + 'configChanges', '').split('|'))
+                self.assertEqual(handled, set(required))
+                mask = 0
+                for bit in required.values():
+                    mask |= bit
+                self.assertEqual(hex(REQUIRED_CONFIG_CHANGES), hex(mask))
+
+    def test_compiled_activity_requires_every_bit(self):
+        manifest = ET.fromstring(f'<manifest xmlns:android="{ANDROID[1:-1]}"><application>'
+                                 '<activity android:name="ge.GeActivity"/></application></manifest>')
+        activity = manifest.find('./application/activity')
+        activity.set(ANDROID + 'configChanges', '0xd000ffff')
+        self.assertEqual(check_config_changes(manifest), 0xd000ffff)
+        # Drop fontScale only, as in the Play checkout regression.
+        activity.set(ANDROID + 'configChanges', '0x9000ffff')
+        with self.assertRaisesRegex(SystemExit, 'missing configChanges bits 0x40000000'):
+            check_config_changes(manifest)
 
     def test_window_source_set_dependencies_declared_without_iap(self):
         # ge.GeWindowLayout compiles into every app; its imports must resolve
