@@ -81,6 +81,37 @@ install via Play Store opt-in URL → log in with a license tester Google
 account → buy product → receipt is signature-verified, entitlement persists
 in EncryptedSharedPreferences (🎯T65.5).
 
+### Play checkout on a physical device (🎯T65.8, 🎯T250)
+
+Use a Play-installed release and an unowned non-consumable. Confirm the
+product, test card and explicit no-charge notice on the sheet. Keep
+logcat from both the app and Android's events buffer. Record the PID,
+operation ID, sheet, return screen and authoritative ownership result.
+
+1. Dismiss the sheet with Back. Require one `USER_CANCELED`, one game
+   callback with `ok=false` and `userCancelled`, zero owned and a usable
+   retry in the same process. Restart and check that it stays locked.
+2. On separate attempts, kill the game with the sheet up and relaunch,
+   then interrupt connectivity with the sheet up and reconnect. Check for
+   a leftover Play task after the kill. Verify that the device lost its
+   default network during the interruption. Dismiss and retry.
+3. Recreate the activity during checkout, once before cancellation and
+   once before approval. Rotation can leave Play locked in portrait. On
+   the lab S21, changing system font scale from 1.0 to 1.1 and restoring
+   it on the second attempt triggered recreation. Save and restore the
+   original setting. Confirm `wm_relaunch_activity` for the game itself.
+   Require exactly one terminal result per buy and correct ownership on
+   resume. Check acknowledgement after approval, then relaunch and
+   reinstall from Play. Run the download last and only once.
+
+On Your World 4.0.0 (11), GE 9893371, Play internal (cv 6588), S21
+Ultra, Android 15, 2026-12-21, ordinary cancellation passed. Both
+recreation attempts returned to the Play Store. SDL logged
+`SDL main() finished` on the new activity's startup, the VM exited
+with status 0 and Android discarded the billing proxy. Neither game
+callback ran. Manual launch recovered the correct ownership in both
+cases. Count that as recovery only. The live flow failed 🎯T250.
+
 ## Local-only dev iteration
 
 For inner-loop work, neither sandbox nor license testers are needed. Use
