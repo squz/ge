@@ -14,6 +14,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 GE = Path(__file__).resolve().parents[1]
 
@@ -71,6 +72,25 @@ class AndroidTemplate(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name) / 'android'
         return root, (root / 'app/build.gradle').read_text()
+
+    def test_sdl_handles_configuration_changes_in_place(self):
+        # SDK 36 configChanges flags, excluding the resourcesUnused override.
+        # SDL quits the native game on destruction, even behind a Play sheet.
+        required = set("""
+            mcc mnc locale touchscreen keyboard keyboardHidden navigation
+            orientation screenLayout uiMode screenSize smallestScreenSize
+            density layoutDirection colorMode grammaticalGender fontScale
+            fontWeightAdjustment assetsPaths
+        """.split())
+        android = '{http://schemas.android.com/apk/res/android}'
+        for iap in (False, True):
+            with self.subTest(iap=iap):
+                root, _ = self.generate(iap)
+                manifest = ET.parse(root / 'app/src/main/AndroidManifest.xml')
+                activity = manifest.find(f"./application/activity[@{android}name='ge.GeActivity']")
+                self.assertIsNotNone(activity)
+                handled = set(activity.get(android + 'configChanges', '').split('|'))
+                self.assertFalse(required - handled, f'missing configChanges: {sorted(required - handled)}')
 
     def test_window_source_set_dependencies_declared_without_iap(self):
         # ge.GeWindowLayout compiles into every app; its imports must resolve

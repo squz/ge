@@ -18,9 +18,9 @@
     <!-- 🎯T227 appCategory="game": Android 16+ (target SDK 36+) ignores
          orientation locks and aspect limits on screens at least 600dp wide
          (tablets, unfolded foldables) for every app except games.
-         configChanges includes density so a fold that moves the app to a
-         screen of another density resizes it in place instead of
-         recreating the activity. -->
+         🎯T250 Handle SDK 36 configuration changes in place, including
+         density on fold and font scale behind a Play sheet. Destroying
+         SDLActivity quits the native game and loses pending callbacks. -->
     <application
         android:label="@string/app_name"
         android:appCategory="game"
@@ -33,7 +33,7 @@
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
             android:alwaysRetainTaskState="true"
             android:launchMode="singleInstance"
-            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation|touchscreen|fontScale|fontWeightAdjustment|colorMode|grammaticalGender|mcc|mnc|assetsPaths"
             android:preferMinimalPostProcessing="true"
             android:exported="true">
             <intent-filter>
