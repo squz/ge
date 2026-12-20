@@ -368,6 +368,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/AccelScreen_test.cpp \
 	$(ge)/src/LayoutState_test.cpp \
 	$(ge)/src/PresentRotation_test.cpp \
+	$(ge)/src/SystemEdgeGuard_test.cpp \
 	$(ge)/src/AccelSynth_test.cpp \
 	$(ge)/src/SeatPolicy_test.cpp \
 	$(ge)/src/PlayerCaps_test.cpp \

@@ -19,8 +19,9 @@ inline bool hidesStatusBar(const SessionHostConfig& config) {
 
 // Hide system chrome so direct and stream glass share a deterministic
 // pixel surface (status bar clock/battery are non-deterministic).
-// Android: WindowInsetsController, from `immersive` (status + navigation
-// bars; `hideStatusBar` is not used). iOS: swizzle prefersStatusBarHidden,
+// Android: WindowInsetsController, from `immersive` (the status bar, and
+// the navigation bar only under 3-button navigation: a hidden gesture bar
+// costs the player the one-swipe home gesture; `hideStatusBar` is not used). iOS: swizzle prefersStatusBarHidden,
 // from `hideStatusBar` (see hidesStatusBar). Desktop: no-op. See
 // SessionHostConfig.immersive / showStatusBar.
 void applyImmersive(bool immersive, bool hideStatusBar);
