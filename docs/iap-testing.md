@@ -95,14 +95,25 @@ operation ID, sheet, return screen and authoritative ownership result.
    then interrupt connectivity with the sheet up and reconnect. Check for
    a leftover Play task after the kill. Verify that the device lost its
    default network during the interruption. Dismiss and retry.
-3. Recreate the activity during checkout, once before cancellation and
-   once before approval. Rotation can leave Play locked in portrait. On
-   the lab S21, changing system font scale from 1.0 to 1.1 and restoring
-   it on the second attempt triggered recreation. Save and restore the
-   original setting. Confirm `wm_relaunch_activity` for the game itself.
-   Require exactly one terminal result per buy and correct ownership on
-   resume. Check acknowledgement after approval, then relaunch and
-   reinstall from Play. Run the download last and only once.
+3. Change font scale behind the sheet before cancelling, then restore it
+   behind a fresh sheet before approving. Record the original value first.
+   On the S21 use 1.0 and 1.1 since Play locks rotation. Require SDL
+   `onConfigurationChanged()` in the same PID. A `wm_relaunch_activity`
+   for the billing proxy is possible. One for `ge.GeActivity` is a failure.
+   Require one matching game callback per operation, correct ownership on
+   resume and acknowledgement after approval. Check that the unlocked
+   level opens without a restart or Restore. For a clean-install check,
+   reinstall from Play last and only once to avoid a second full download.
+4. During play change font scale, night mode and app locale one at a time.
+   Verify the activity's effective configuration, the same PID and game
+   state, and working input. Restore all original settings.
+
+Existing games keep their own manifest after `make ge/android-init`.
+Copy the full `android:configChanges` value for `ge.GeActivity` from
+`tools/android-template/app/src/main/AndroidManifest.xml.in` when upgrading.
+Check the merged release manifest too. SDK 36's individual flags combine
+to `0xd000ffff`. SDL's destruction path quits the native game, so a missing
+flag can also end an ordinary game with billing disabled.
 
 On Your World 4.0.0 (11), GE 9893371, Play internal (cv 6588), S21
 Ultra, Android 15, 2026-12-21, ordinary cancellation passed. Both
@@ -111,6 +122,17 @@ recreation attempts returned to the Play Store. SDL logged
 with status 0 and Android discarded the billing proxy. Neither game
 callback ran. Manual launch recovered the correct ownership in both
 cases. Count that as recovery only. The live flow failed 🎯T250.
+
+On the same S21 with Play internal 4.0.0 (12), Your World 51a8c63,
+GE 3daa638 (cv 6597), both changes relaunched the billing proxy only.
+SDL delivered both configuration callbacks in PID 11045. Back returned
+one `userCancelled` (op 1) and zero owned. The no-charge retry returned
+one success (op 2), one owned and one acknowledgement. Alaska opened
+immediately. Font scale, night mode and French app locale each preserved
+the running level and input. Your World's `make play-checkout-check`
+(e652e08) rejects the two build 11 logs and passes both build 12 logs.
+This verifies prevention of configuration-driven game recreation. It
+does not exercise forced destruction or process death.
 
 ## Local-only dev iteration
 
