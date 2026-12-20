@@ -17,6 +17,7 @@
 #include <TargetConditionals.h>
 #endif
 
+#include <atomic>
 #include <cassert>
 #include <cstdlib>
 
@@ -32,16 +33,25 @@ struct StubStore : Store {
     std::unordered_set<std::string>                 entitled;
 
     void setCatalogue(std::vector<Product> next) override {
-        std::lock_guard lock(mu);
-        for (const auto& p : next) {
-            auto [it, inserted] = catalogue.try_emplace(p.id, p);
-            assert(inserted || it->second.type == p.type);
+        bool added = false;
+        {
+            std::lock_guard lock(mu);
+            for (const auto& p : next) {
+                auto [it, inserted] = catalogue.try_emplace(p.id, p);
+                assert(inserted || it->second.type == p.type);
+                added |= inserted;
+            }
         }
+        if (added) notifyStoreChanged();
+    }
+
+    Ownership ownership(const std::string& id) const override {
+        std::lock_guard lock(mu);
+        return simulatedOwnership(catalogue, entitled, id);
     }
 
     bool owned(const std::string& id) const override {
-        std::lock_guard lock(mu);
-        return entitled.contains(id);
+        return ownership(id) == Ownership::Owned;
     }
 
     std::vector<LocalisedProduct> products() const override {
@@ -62,38 +72,79 @@ struct StubStore : Store {
         return out;
     }
 
-    void buy(const std::string& id, BuyCallback cb) override {
+    void buy(Operation, const std::string& id, BuyCallback cb) override {
         Result r;
+        bool changed = false;
         {
             std::lock_guard lock(mu);
             if (catalogue.find(id) == catalogue.end()) {
                 r = {.ok = false, .id = id, .error = "unknown product"};
             } else {
                 const Product& p = catalogue.at(id);
-                if (p.type != Type::Consumable) {
-                    entitled.insert(id);
+                const auto status = simulatedOwnership(catalogue, entitled, id);
+                if (status == Ownership::Unavailable) {
+                    r.error = "ownershipUnconfirmed";
+                } else if (p.type == Type::NonConsumable && status == Ownership::Owned) {
+                    r.alreadyOwned = true;
+                } else if (p.type != Type::Consumable) {
+                    changed = entitled.insert(id).second;
                 }
-                r = {.ok = true, .id = id, .error = {}};
+                r.ok = r.error.empty();
+                r.id = id;
             }
         }
         if (cb) cb(std::move(r));
+        if (changed) notifyEntitlementsChanged();
     }
 
-    void restore(RestoreCallback cb) override {
+    void restore(Operation, RestoreCallback cb) override {
         if (cb) cb({.ok = true, .id = {}, .error = {}});
     }
 
     void testingSetOwned(const std::string& id, bool yes) override {
-        std::lock_guard lock(mu);
-        if (yes) entitled.insert(id);
-        else     entitled.erase(id);
+        bool changed;
+        {
+            std::lock_guard lock(mu);
+            changed = yes ? entitled.insert(id).second : entitled.erase(id) > 0;
+        }
+        if (changed) notifyEntitlementsChanged();
     }
 
     void testingClearAll() override {
-        std::lock_guard lock(mu);
-        entitled.clear();
+        bool changed;
+        {
+            std::lock_guard lock(mu);
+            changed = !entitled.empty();
+            entitled.clear();
+        }
+        if (changed) notifyEntitlementsChanged();
     }
 };
+
+namespace {
+std::mutex            g_listenerMu;
+std::function<void()> g_listener;
+std::function<void()> g_storeListener;
+} // namespace
+
+void notifyEntitlementsChanged() {
+    std::function<void()> cb;
+    {
+        std::lock_guard lock(g_listenerMu);
+        cb = g_listener;
+    }
+    if (cb) cb();
+    notifyStoreChanged();
+}
+
+void notifyStoreChanged() {
+    std::function<void()> cb;
+    {
+        std::lock_guard lock(g_listenerMu);
+        cb = g_storeListener;
+    }
+    if (cb) cb();
+}
 
 #if !defined(__APPLE__) && !defined(__ANDROID__)
 // Desktop / fallback default: no platform store. iap_apple.mm and
@@ -131,6 +182,15 @@ Store& store() {
         instance = detail::makeGlassStore();
         return;
 #endif
+#if defined(GE_IAP_STORE_BUILD)
+        // Store build (iap_internal.h): the real store, no switch to read.
+        instance = detail::makePlatformStore();
+        if (!instance) {
+            SPDLOG_ERROR("ge::iap: store build has no platform store; purchases are unavailable");
+            instance = std::make_unique<StubStore>();
+        }
+        return;
+#else
         const char* envMode = std::getenv("GE_IAP_MODE");
         std::string mode    = envMode ? envMode : "";
         // Default mode: platform on mobile, stub on desktop. macOS is
@@ -195,6 +255,7 @@ Store& store() {
             SPDLOG_WARN("GE_IAP_MODE={} not recognised; falling back to stub", mode);
             instance = std::make_unique<StubStore>();
         }
+#endif
     });
     return *instance;
 }
@@ -203,9 +264,44 @@ Store& store() {
 
 void setCatalogue(std::vector<Product> c)                     { store().setCatalogue(std::move(c)); }
 bool owned(const std::string& id)                             { return store().owned(id); }
+Ownership ownership(const std::string& id)                    { return store().ownership(id); }
 std::vector<LocalisedProduct> products()                      { return store().products(); }
-void buy(const std::string& id, BuyCallback cb)               { store().buy(id, std::move(cb)); }
-void restore(RestoreCallback cb)                              { store().restore(std::move(cb)); }
+namespace {
+
+std::atomic<Operation> g_nextOperation{1};
+
+// Stamp every answer with the call it answers, whichever store produced it.
+std::function<void(Result)> stamped(Operation op, std::function<void(Result)> cb) {
+    if (!cb) return {};
+    return [op, cb = std::move(cb)](Result r) {
+        r.op = op;
+        cb(std::move(r));
+    };
+}
+
+} // namespace
+
+Operation buy(const std::string& id, BuyCallback cb) {
+    const Operation op = g_nextOperation++;
+    store().buy(op, id, stamped(op, std::move(cb)));
+    return op;
+}
+
+Operation restore(RestoreCallback cb) {
+    const Operation op = g_nextOperation++;
+    store().restore(op, stamped(op, std::move(cb)));
+    return op;
+}
+
+void onEntitlementsChanged(std::function<void()> cb) {
+    std::lock_guard lock(detail::g_listenerMu);
+    detail::g_listener = std::move(cb);
+}
+
+void onStoreChanged(std::function<void()> cb) {
+    std::lock_guard lock(detail::g_listenerMu);
+    detail::g_storeListener = std::move(cb);
+}
 
 namespace testing {
 

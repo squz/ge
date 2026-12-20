@@ -199,6 +199,11 @@ key (by design).
 
 ## Verify an AAB locally
 
+Install `bundletool` on the build host (`brew install bundletool` on macOS).
+`make ge/android-bundle` checks the compiled GeActivity configuration in
+the signed bundle before reporting success. See [the configuration change
+check](iap-testing.md) for upgrades to existing games.
+
 ```sh
 jarsigner -verify -verbose -certs \
   android/app/build/outputs/bundle/release/app-release.aab | head -40

@@ -21,6 +21,7 @@
 #include "../CutoutInsets.h"
 #include "LayoutState.h"
 #include "PresentRotation.h"
+#include "SystemEdgeGuard.h"
 #include "PresentRotator.h"
 
 #include <ge/AccelScreen.h>
@@ -581,6 +582,59 @@ struct DirectRenderHost::Impl {
     // When non-zero the platform is asked to maintain max display refresh.
     RefreshRateBoost refreshRateBoost;
 
+    // A touch that starts in a system-gesture zone never reaches the app as
+    // a drag (SystemEdgeGuard.h). Zones are re-read at each finger down, so
+    // a rotation, fold or navigation-mode change is picked up.
+    detail::SystemEdgeGuard edgeGuard;
+    bool edgeZonesLogged = false;
+    void refreshEdgeZones() {
+        detail::EdgeZones z;
+        SDL_Window* win = sokolCtx ? sokolCtx->window() : nullptr;
+        // A streamed glass's input is in its own surface, with its own OS.
+        const bool streamed = (serverActive && serverActive->load()) ||
+                              (streamSurfacePts.x > 0.f && streamSurfacePts.y > 0.f);
+        int pw = 0, ph = 0, ww = 0, wh = 0;
+        if (win && !streamed) {
+            SDL_GetWindowSizeInPixels(win, &pw, &ph);
+            SDL_GetWindowSize(win, &ww, &wh);
+        }
+        if (pw > 0 && ph > 0 && ww > 0 && wh > 0) {
+#if defined(__ANDROID__)
+            SafeAreaInsets px{};
+            if (querySystemGestureInsets(px)) {
+                z = {px.x0 / float(pw), px.x1 / float(pw),
+                     px.y0 / float(ph), px.y1 / float(ph)};
+            }
+#elif defined(__APPLE__) && TARGET_OS_IOS
+            // The home indicator strip: the safe area's bottom inset, on the
+            // devices that have one. iOS defers no edge gesture for us
+            // (SDL leaves preferredScreenEdgesDeferringSystemGestures at
+            // none), so a swipe there is always the system's.
+            SDL_Rect safe{};
+            if (SDL_GetWindowSafeArea(win, &safe)) {
+                const int bottom = wh - safe.y - safe.h;
+                if (bottom > 0) z.bottom = float(bottom) / float(wh);
+            }
+#endif
+        }
+        // Slop in points: Android's SDL window is in pixels, so convert.
+        float dpW = float(ww), dpH = float(wh);
+#if defined(__ANDROID__)
+        if (win && SDL_GetWindowDisplayScale(win) > 0.0f) {
+            dpW = float(pw) / SDL_GetWindowDisplayScale(win);
+            dpH = float(ph) / SDL_GetWindowDisplayScale(win);
+        }
+#endif
+        if (!edgeZonesLogged || z.left != edgeGuard.zones().left || z.right != edgeGuard.zones().right ||
+            z.top != edgeGuard.zones().top || z.bottom != edgeGuard.zones().bottom) {
+            SPDLOG_INFO("DirectRenderHost: system-gesture zones (fraction of window) "
+                        "left {:.3f} right {:.3f} top {:.3f} bottom {:.3f}",
+                        z.left, z.right, z.top, z.bottom);
+            edgeZonesLogged = true;
+        }
+        edgeGuard.setZones(z, dpW, dpH);
+    }
+
 #if defined(__APPLE__) && TARGET_OS_IOS
     id memoryWarningObserver = nil;
     // 🎯T227 iOS 27.1+: the view carrying the UIHingeInteraction; also the
@@ -610,7 +664,6 @@ struct DirectRenderHost::Impl {
             h = int(std::lround(b.size.height * ppt));
         }
 #else
-        (void)ppt;
 #endif
     }
 
@@ -1581,8 +1634,18 @@ void DirectRenderHost::pumpEvents() {
             }
         }
         if (i_->eventHandler) {
-            ge::guardCallback("onEvent", [&] { i_->eventHandler(e); });  // 🎯T136
+            if (e.type == SDL_EVENT_FINGER_DOWN) i_->refreshEdgeZones();
+            i_->edgeGuard.filter(e, [&](const SDL_Event& d) {
+                ge::guardCallback("onEvent", [&] { i_->eventHandler(d); });  // 🎯T136
+            });
         }
+    }
+    // SDL queues a synthetic mouse event with the finger event it mirrors;
+    // anything still unpaired after the drain goes out now.
+    if (i_->eventHandler) {
+        i_->edgeGuard.flushMouse([&](const SDL_Event& d) {
+            ge::guardCallback("onEvent", [&] { i_->eventHandler(d); });
+        });
     }
 
     // Fine-grained accel authority: while override/mute, re-assert one sample

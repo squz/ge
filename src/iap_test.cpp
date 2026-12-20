@@ -252,3 +252,43 @@ TEST_CASE("iap::DebugPanel: onForceRestore fires the callback") {
     });
     CHECK(fired);
 }
+
+TEST_CASE("iap stub: undeclared coverage blocks sales and bundle ownership is reversible") {
+    Reset r;
+    iap::setCatalogue({{.id = "covered", .coveredBy = {"bundle"}}});
+    CHECK(iap::ownership("bundle") == iap::Ownership::Unavailable);
+    CHECK(iap::ownership("covered") == iap::Ownership::Unavailable);
+    iap::Result result;
+    iap::buy("covered", [&](auto answer) { result = answer; });
+    CHECK(result.error == "ownershipUnconfirmed");
+    CHECK_FALSE(iap::owned("covered"));
+    iap::setCatalogue({{.id = "bundle"}});
+    iap::testing::setOwned("bundle", true);
+    CHECK(iap::ownership("covered") == iap::Ownership::Owned);
+    iap::buy("covered", [&](auto answer) { result = answer; });
+    CHECK(result.ok);
+    CHECK(result.alreadyOwned);
+    iap::testing::setOwned("bundle", false);
+    CHECK(iap::ownership("covered") == iap::Ownership::Unowned);
+}
+
+TEST_CASE("store listener reads late prices and grants independently of receipt listener") {
+    Reset r;
+    int receipts = 0;
+    std::vector<iap::Ownership> seen;
+    iap::onEntitlementsChanged([&] { ++receipts; });
+    iap::onStoreChanged([&] {
+        CHECK(listed(iap::products(), "late_price"));
+        seen.push_back(iap::ownership("late_price"));
+    });
+    iap::setCatalogue({{.id = "late_price", .price = "$1.99"}});
+    CHECK(receipts == 0);
+    iap::testing::setOwned("late_price", true);
+    iap::testing::setOwned("late_price", false);
+    iap::onStoreChanged({});
+    iap::testing::setOwned("late_price", true);
+    iap::onEntitlementsChanged({});
+    CHECK(receipts == 3);
+    CHECK(seen == std::vector<iap::Ownership>{iap::Ownership::Unowned,
+                                              iap::Ownership::Owned, iap::Ownership::Unowned});
+}

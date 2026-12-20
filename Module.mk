@@ -345,8 +345,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/long_press_test.cpp \
 	$(ge)/src/sdl_input_test.cpp \
 	$(ge)/src/iap_test.cpp \
-	$(ge)/src/iap_entitlement_cache_test.cpp \
-	$(ge)/src/iap_entitlement_sync_test.cpp \
+	$(ge)/src/iap_ledger_test.cpp \
 	$(ge)/src/iap_play_billing_test.cpp \
 	$(ge)/src/iap_local_test.cpp \
 	$(ge)/src/iap_glass_test.cpp \
@@ -369,6 +368,7 @@ $(ge)/src/metrics_test.cpp \
 	$(ge)/src/AccelScreen_test.cpp \
 	$(ge)/src/LayoutState_test.cpp \
 	$(ge)/src/PresentRotation_test.cpp \
+	$(ge)/src/SystemEdgeGuard_test.cpp \
 	$(ge)/src/AccelSynth_test.cpp \
 	$(ge)/src/SeatPolicy_test.cpp \
 	$(ge)/src/PlayerCaps_test.cpp \
@@ -788,8 +788,37 @@ ge/app-icons: $(ge/ICON_GEN) $(ge/APP_ICON_SVG)
 ge/TEST_BIN = bin/ge-test
 
 .PHONY: unit-test
-unit-test: $(ge/TEST_BIN) ge/astc-pitch-test
+unit-test: $(ge/TEST_BIN) ge/astc-pitch-test ge/iap-java-test
 	$(ge/TEST_BIN)
+
+ifeq ($(shell uname -s),Darwin)
+unit-test: ge/iap-apple-test
+.PHONY: ge/iap-apple-test
+ge/iap-apple-test:
+	@mkdir -p $(BUILD_DIR)
+	xcrun swiftc -Xcc -DGE_IAP_BRIDGE_TEST -import-objc-header $(ge)/src/iap_apple_bridge.h $(ge)/src/iap_apple.swift $(ge)/tools/IapMetadataTest.swift -o $(BUILD_DIR)/ge-iap-apple-test
+	$(BUILD_DIR)/ge-iap-apple-test
+endif
+
+# The Play Billing bridge's logic is plain Java (🎯T243, 🎯T245): the
+# connection state machine (PlayConnection), when a purchases query may be
+# sent (PlayQueryGate), the billing flow and activity (PlayBillingState), and
+# the bridge itself (PlayBillingCore), behind PlayPort. Their tests need only a
+# JDK, no Android: unit tests per class, then seeded property tests of the
+# whole bridge against a fake Play Billing 8 (tools/PlayBillingSim.java).
+ge/IAP_JAVA_SRC := $(addprefix $(ge)/android-shared/src/main/java/ge/,PlayPort.java PlayConnection.java \
+	PlayQueryGate.java PlayBillingState.java PlayBillingCore.java)
+ge/IAP_JAVA_TESTS := $(addprefix $(ge)/tools/,PlayConnectionTest.java PlayQueryGateTest.java \
+	PlayBillingStateTest.java PlayBillingSim.java PlayBillingPropertyTest.java)
+.PHONY: ge/iap-java-test
+ge/iap-java-test:
+	@rm -rf $(BUILD_DIR)/ge-iap-java-test
+	@mkdir -p $(BUILD_DIR)/ge-iap-java-test
+	javac -Xlint:all -Werror -d $(BUILD_DIR)/ge-iap-java-test $(ge/IAP_JAVA_SRC) $(ge/IAP_JAVA_TESTS)
+	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayConnectionTest
+	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayQueryGateTest
+	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayBillingStateTest
+	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayBillingPropertyTest
 
 .PHONY: ge/astc-pitch-test
 ge/astc-pitch-test: $(BUILD_DIR)/ge-astc-pitch-test
@@ -1179,6 +1208,7 @@ ge/android-release: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_
 ge/android-bundle: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES)
 	$(call ge/ensure-prebuilt,android-arm64)
 	@$(ge)/tools/android-with-upload-key.sh --require ./gradlew :app:bundleRelease
+	@python3 $(ge)/tools/check_android_config.py android/app/build/outputs/bundle/release/app-release.aab
 	@echo "AAB: android/app/build/outputs/bundle/release/app-release.aab"
 
 # ────────────────────────────────────────────────

@@ -277,8 +277,11 @@ sokol-record-test:
 	@build/sokol-record-test
 
 # 🎯T204.7: parity oracle self-test (clean pass + dropped draw / swapped texture / wrong viewport fail).
+# tools/oracle-python.sh picks an interpreter that has numpy and Pillow,
+# whatever the caller's PATH, or stops here naming what is missing. A bare
+# `python3` made the gate pass in one shell and fail in another (cv 3356).
 parity-oracle-test:
-	@python3 tools/parity-oracle.py --self-test
+	@py=$$(tools/oracle-python.sh numpy PIL) && "$$py" tools/parity-oracle.py --self-test
 
 # 🎯T221: the sample's server build resolves and its objects compile from an
 # empty BUILD_DIR, with the shader headers made as prerequisites of the objects
@@ -299,7 +302,7 @@ server-clean-tree-check:
 #   make stream-matrix GAMES=tiltbuggy CELLS="iphone android-phone"
 STREAM_MATRIX_ARGS = $(if $(GAMES),games="$(GAMES)") $(if $(CELLS),cells="$(CELLS)")
 stream-matrix:
-	@tools/stream-matrix.py run-workflow $(STREAM_MATRIX_ARGS)
+	@py=$$(tools/oracle-python.sh numpy PIL) && "$$py" tools/stream-matrix.py run-workflow $(STREAM_MATRIX_ARGS)
 
 # ── Prebuilt static libs (🎯T73) ───────────────────────────────────
 #

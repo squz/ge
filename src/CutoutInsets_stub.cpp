@@ -12,5 +12,6 @@ namespace ge {
 
 SafeAreaInsets queryDisplayCutoutInsets() { return {}; }
 bool queryUiSafeInsets(SafeAreaInsets&) { return false; }
+bool querySystemGestureInsets(SafeAreaInsets&) { return false; }
 
 } // namespace ge

@@ -54,13 +54,17 @@ SafeAreaInsets queryDisplayCutoutInsets() {
     return out;
 }
 
-bool queryUiSafeInsets(SafeAreaInsets& out) {
+namespace {
+
+// Calls an activity method returning int[4] {left, right, top, bottom} in
+// pixels. False when the method is missing, throws, or returns null.
+bool queryInsetsMethod(const char* name, SafeAreaInsets& out) {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
     if (!env) return false;
     jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
     if (!activity) return false;
     jclass cls = env->GetObjectClass(activity);
-    jmethodID m = env->GetMethodID(cls, "getUiSafeInsets", "()[I");
+    jmethodID m = env->GetMethodID(cls, name, "()[I");
     bool ok = false;
     if (!m) {
         env->ExceptionClear();
@@ -84,6 +88,16 @@ bool queryUiSafeInsets(SafeAreaInsets& out) {
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
     return ok;
+}
+
+} // namespace
+
+bool queryUiSafeInsets(SafeAreaInsets& out) {
+    return queryInsetsMethod("getUiSafeInsets", out);
+}
+
+bool querySystemGestureInsets(SafeAreaInsets& out) {
+    return queryInsetsMethod("getSystemGestureInsets", out);
 }
 
 } // namespace ge
