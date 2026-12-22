@@ -13,9 +13,10 @@ The id is read back from the built artifact, never from a variable the build
 set, so a game that forked its gradle file and dropped the apply line, or a
 builder that ignored the signing mode, is caught.
 
-  check_app_identity.py --lane dev   --app-id com.squz.x android-apk app-debug.apk   (or a directory: its newest .apk)
+  check_app_identity.py --lane dev   --app-id com.squz.x android-apk app-debug.apk   (or a directory holding exactly one .apk)
   check_app_identity.py --lane store --app-id com.squz.x android-aab app-release.aab
   check_app_identity.py --lane dev   --app-id com.squz.x ios-app ios/build-device-dev/Build/Products/Debug-iphoneos
+  check_app_identity.py --lane store --app-id com.squz.x ios-ipa build/Game.ipa            (fastlane build_ipa)
 
 Android artifacts are also checked for ContentProvider authorities: every
 authority must sit under the artifact's own application id, so installing both
@@ -30,6 +31,7 @@ import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+import zipfile
 
 DEV_SUFFIX = '.dev'
 ANDROID = '{http://schemas.android.com/apk/res/android}'
@@ -85,14 +87,19 @@ def find_aapt2() -> str:
 
 
 def find_apk(path: str) -> str:
-    """A directory means the newest .apk in it: assembleRelease writes
-    app-release.apk when a key is present and app-release-unsigned.apk when not."""
+    """A file is the artifact. A directory must hold exactly one .apk: with two
+    (a stale app-release.apk beside a fresh app-release-unsigned.apk) the build
+    that just ran cannot be told from an older one, and picking by time would
+    check the wrong file. Recipes pass the exact file; this is the fallback."""
     if not os.path.isdir(path):
         return path
-    apks = glob.glob(os.path.join(path, '*.apk'))
+    apks = sorted(glob.glob(os.path.join(path, '*.apk')))
     if not apks:
         raise IdentityError(f'{path}: no .apk found')
-    return max(apks, key=os.path.getmtime)
+    if len(apks) > 1:
+        raise IdentityError(f'{path}: {len(apks)} .apk files ({", ".join(os.path.basename(a) for a in apks)}); '
+                            f'pass the one that was just built')
+    return apks[0]
 
 
 def apk_package(apk: str) -> str:
@@ -136,6 +143,16 @@ def ios_app_id(app: str) -> str:
         return plistlib.load(f)['CFBundleIdentifier']
 
 
+def ipa_app_id(ipa: str) -> str:
+    """The CFBundleIdentifier of the one Payload/<name>.app in an .ipa."""
+    with zipfile.ZipFile(ipa) as z:
+        plists = [n for n in z.namelist()
+                  if re.fullmatch(r'Payload/[^/]+\.app/Info\.plist', n)]
+        if len(plists) != 1:
+            raise IdentityError(f'{ipa}: expected exactly one Payload/*.app, found {len(plists)}')
+        return plistlib.loads(z.read(plists[0]))['CFBundleIdentifier']
+
+
 def find_ios_app(path: str) -> str:
     if path.endswith('.app'):
         return path
@@ -150,7 +167,7 @@ def main(argv=None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--lane', required=True, choices=['dev', 'store'])
     parser.add_argument('--app-id', required=True)
-    parser.add_argument('kind', choices=['android-apk', 'android-aab', 'ios-app'])
+    parser.add_argument('kind', choices=['android-apk', 'android-aab', 'ios-app', 'ios-ipa'])
     parser.add_argument('artifact')
     args = parser.parse_args(argv)
     try:
@@ -165,6 +182,10 @@ def main(argv=None) -> int:
             actual = manifest.get('package', '')
             check_id(args.lane, args.app_id, actual, what)
             check_authorities(args.lane, args.app_id, manifest_authorities(manifest), what)
+        elif args.kind == 'ios-ipa':
+            what = args.artifact
+            actual = ipa_app_id(what)
+            check_id(args.lane, args.app_id, actual, what)
         else:
             app = find_ios_app(args.artifact)
             actual = ios_app_id(app)

@@ -4,6 +4,7 @@ store build is exactly APP_ID, and the check reads the built artifact."""
 import plistlib
 import tempfile
 import unittest
+import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
@@ -112,6 +113,91 @@ class AndroidApk(unittest.TestCase):
     def test_release_apk(self):
         self.assertEqual(self.run_main('store', APP_ID, [APP_ID + '.androidx-startup']), 0)
         self.assertEqual(self.run_main('store', APP_ID + '.dev', []), 1)
+
+
+class FindApk(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_a_file_is_the_artifact(self):
+        self.assertEqual(cai.find_apk('some/app-release.apk'), 'some/app-release.apk')
+
+    def test_a_directory_with_one_apk(self):
+        (self.root / 'app-release-unsigned.apk').write_text('x')
+        self.assertEqual(cai.find_apk(str(self.root)), str(self.root / 'app-release-unsigned.apk'))
+
+    def test_a_directory_with_two_apks_is_ambiguous_not_the_newest(self):
+        # A stale signed APK beside a fresh unsigned one: mtime picked either.
+        (self.root / 'app-release.apk').write_text('old')
+        (self.root / 'app-release-unsigned.apk').write_text('new')
+        with self.assertRaisesRegex(cai.IdentityError, 'pass the one that was just built'):
+            cai.find_apk(str(self.root))
+
+    def test_a_directory_with_no_apk_fails(self):
+        with self.assertRaisesRegex(cai.IdentityError, 'no .apk found'):
+            cai.find_apk(str(self.root))
+
+    def test_main_checks_the_file_it_is_given_not_a_sibling(self):
+        (self.root / 'app-release.apk').write_text('old')
+        fresh = self.root / 'app-release-unsigned.apk'
+        fresh.write_text('new')
+        seen = []
+        with mock.patch.object(cai, 'apk_package', side_effect=lambda a: seen.append(a) or APP_ID), \
+             mock.patch.object(cai, 'apk_authorities', return_value=[]):
+            self.assertEqual(cai.main(['--lane', 'store', '--app-id', APP_ID, 'android-apk', str(fresh)]), 0)
+        self.assertEqual(seen, [str(fresh)])
+
+
+class AndroidAab(unittest.TestCase):
+    def manifest(self, package, authorities=()):
+        providers = ''.join(f'<provider android:authorities="{a}"/>' for a in authorities)
+        return ET.fromstring(
+            f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">'
+            f'<application>{providers}</application></manifest>')
+
+    def run_main(self, lane, package, authorities=()):
+        with mock.patch.object(cai, 'aab_manifest', return_value=self.manifest(package, authorities)):
+            return cai.main(['--lane', lane, '--app-id', APP_ID, 'android-aab', 'app-release.aab'])
+
+    def test_store_bundle_with_the_bare_id(self):
+        self.assertEqual(self.run_main('store', APP_ID, [APP_ID + '.androidx-startup']), 0)
+
+    def test_store_bundle_with_the_dev_id_fails(self):
+        self.assertEqual(self.run_main('store', APP_ID + '.dev', [APP_ID + '.dev.androidx-startup']), 1)
+
+    def test_store_bundle_with_a_foreign_authority_fails(self):
+        self.assertEqual(self.run_main('store', APP_ID, ['com.other.fileprovider']), 1)
+
+    def test_unreadable_bundle_fails_not_passes(self):
+        with mock.patch.object(cai, 'aab_manifest', side_effect=OSError('no bundletool')):
+            self.assertEqual(cai.main(['--lane', 'store', '--app-id', APP_ID, 'android-aab', 'a.aab']), 1)
+
+
+class IosIpa(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def ipa(self, bundle_id, apps=('Game',)):
+        path = self.root / 'Game.ipa'
+        with zipfile.ZipFile(path, 'w') as z:
+            for name in apps:
+                z.writestr(f'Payload/{name}.app/Info.plist', plistlib.dumps({'CFBundleIdentifier': bundle_id}))
+        return str(path)
+
+    def test_store_ipa_with_the_bare_id(self):
+        self.assertEqual(cai.main(['--lane', 'store', '--app-id', APP_ID, 'ios-ipa', self.ipa(APP_ID)]), 0)
+
+    def test_store_ipa_with_the_dev_id_fails(self):
+        self.assertEqual(cai.main(['--lane', 'store', '--app-id', APP_ID, 'ios-ipa',
+                                   self.ipa(APP_ID + '.dev')]), 1)
+
+    def test_ipa_without_exactly_one_app_fails(self):
+        self.assertEqual(cai.main(['--lane', 'store', '--app-id', APP_ID, 'ios-ipa',
+                                   self.ipa(APP_ID, apps=('A', 'B'))]), 1)
 
 
 if __name__ == '__main__':

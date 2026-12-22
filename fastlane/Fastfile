@@ -124,9 +124,10 @@ platform :ios do
     # and codesign can use them without prompting for the OS login
     # keychain password (which CI runners can't answer). No-op locally.
     setup_ci if ENV['CI']
+    app_id = opts[:app_identifier] || ENV.fetch("APP_ID")
     sync_certs(
       type:           opts[:type] || "appstore",
-      app_identifier: opts[:app_identifier] || ENV.fetch("APP_ID"),
+      app_identifier: app_id,
     )
     # Xcode 16's IPA export invokes `/usr/bin/rsync` (Apple openrsync) as
     # the sender but spawns the receiver via PATH lookup of bare `rsync`.
@@ -153,6 +154,13 @@ platform :ios do
       export_method:    opts[:export_method] || "app-store",
       output_directory: opts[:output_dir]    || ENV.fetch("SHIP_OUTPUT_DIR"),
     )
+    # 🎯T252 A shipped IPA is exactly the store id. Read it back from the IPA
+    # gym wrote, so a project generated with development signing (APP_ID.dev)
+    # cannot reach TestFlight. Same check as the Makefile lanes.
+    ipa = lane_context[SharedValues::IPA_OUTPUT_PATH]
+    UI.user_error!("build_ipa: gym reported no IPA to check") if ipa.to_s.empty?
+    sh("python3", File.expand_path("../tools/check_app_identity.py", __FILE__),
+       "--lane", "store", "--app-id", app_id, "ios-ipa", ipa)
   end
 
   desc "Upload current IPA to TestFlight."
