@@ -1152,7 +1152,7 @@ ge/ios-project: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	fi
 	$(call ge/ensure-prebuilt,ios-arm64)
 	$(call ge/ensure-sdl,ios-arm64)
-	bundle exec ruby ios/project.rb
+	GE_IOS_PURPOSE=store bundle exec ruby ios/project.rb
 
 # ── iOS physical-device release build ─────────────────────────────────
 # `make ge/ios-device-release` builds the consuming app's iOS .app targeting
@@ -1168,7 +1168,7 @@ ge/ios-device-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	fi
 	$(call ge/ensure-prebuilt,ios-arm64)
 	$(call ge/ensure-sdl,ios-arm64)
-	bundle exec ruby ios/project.rb
+	GE_IOS_PURPOSE=store bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
 	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
 	    -configuration Release -destination "generic/platform=iOS" \
@@ -1177,10 +1177,41 @@ ge/ios-device-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	    build
 	@$(ge/check-identity) --lane store ios-app ios/build-device/Build/Products/Release-iphoneos
 
+# ── iOS store archive (🎯T252) ────────────────────────────────────────
+# `make ge/ios-archive` archives the Release app for export to TestFlight / the
+# App Store. The identity follows the PURPOSE: this is a store build, so it is
+# APP_ID, the store name and icon and the game's full entitlements, whatever it
+# is signed with. On a machine with no `match AppStore` profile, sign for
+# development and let the export re-sign it with Xcode's account:
+#   GE_IOS_SIGNING=development make ge/ios-archive
+# Before anything exports, the archive's Info.plist is read back; a `.dev` id
+# fails here, naming the cause, not in Xcode's export ("App record with bundle
+# identifier ....dev not found"). Build number: whatever ios/project.rb sets.
+ge/IOS_ARCHIVE ?= ios/archive/$(APP_BIN_NAME).xcarchive
+.PHONY: ge/ios-archive
+ge/ios-archive: $(APP_SHADERS) $(ge/RENDER_SHADERS)
+	@if [ ! -d ios ]; then \
+	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
+	    exit 1; \
+	fi
+	$(call ge/ensure-prebuilt,ios-arm64)
+	$(call ge/ensure-sdl,ios-arm64)
+	rm -rf "$(ge/IOS_ARCHIVE)"
+	GE_IOS_PURPOSE=store bundle exec ruby ios/project.rb
+	cd ios && xcodebuild \
+	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
+	    -configuration Release -destination "generic/platform=iOS" \
+	    -derivedDataPath build-archive \
+	    -allowProvisioningUpdates \
+	    -archivePath "$(abspath $(ge/IOS_ARCHIVE))" \
+	    archive
+	@$(ge/check-identity) --lane store ios-xcarchive "$(ge/IOS_ARCHIVE)"
+
 # ── iOS physical-device DEVELOPMENT build (deploy to your own devices) ─
 # `make ge/ios-device` builds a Debug, development-signed .app for installing
 # on a developer's own *already-registered* test devices.
 # GE_IOS_SIGNING=development → Automatic + Apple Development (no match);
+# GE_IOS_PURPOSE=dev → the .dev identity (signing never decides identity);
 # `-allowProvisioningUpdates` mints/renews the per-developer cert + Team
 # Provisioning Profile for devices the portal already knows. It does NOT
 # enroll a brand-new UDID — use `make ge/ios-register-devices` first (🎯T110).
@@ -1196,7 +1227,7 @@ ge/ios-device: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 	@if [ "$(REGISTER_DEVICES)" = "1" ]; then \
 	    $(MAKE) ge/ios-register-devices; \
 	fi
-	GE_IOS_SIGNING=development bundle exec ruby ios/project.rb
+	GE_IOS_SIGNING=development GE_IOS_PURPOSE=dev bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
 	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
 	    -configuration Debug -destination "generic/platform=iOS" \
@@ -1217,7 +1248,7 @@ ge/ios-device-release-dev: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 	fi
 	$(call ge/ensure-prebuilt,ios-arm64)
 	$(call ge/ensure-sdl,ios-arm64)
-	GE_IOS_SIGNING=development bundle exec ruby ios/project.rb
+	GE_IOS_SIGNING=development GE_IOS_PURPOSE=dev bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
 	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
 	    -configuration Release -destination "generic/platform=iOS" \

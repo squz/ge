@@ -75,7 +75,8 @@ class BuildProjectTest < Minitest::Test
       **extra,
     ).generate
 
-    Xcodeproj::Project.open(File.join(@ios_dir, 'TestApp.xcodeproj'))
+    name = ENV['GE_IOS_XCODEPROJ'].to_s.empty? ? 'TestApp.xcodeproj' : ENV['GE_IOS_XCODEPROJ']
+    Xcodeproj::Project.open(File.join(@ios_dir, extra[:xcodeproj] || name))
   end
 
   # Build settings for the app target's first build configuration (signing
@@ -390,7 +391,7 @@ class BuildProjectTest < Minitest::Test
   end
 
   def test_development_signing_mode
-    bs = app_build_settings(build(resources: [], signing: :development))
+    bs = app_build_settings(build(resources: [], signing: :development, purpose: :dev))
     assert_equal 'Automatic', bs['CODE_SIGN_STYLE']
     assert_equal 'Apple Development', bs['CODE_SIGN_IDENTITY']
     assert_equal '', bs['PROVISIONING_PROFILE_SPECIFIER']
@@ -414,7 +415,7 @@ class BuildProjectTest < Minitest::Test
   def test_development_signing_derives_the_dev_identity
     write_info_plist
     FileUtils.mkdir_p(File.join(@ios_dir, 'Assets.xcassets/AppIconDev.appiconset'))
-    bs = app_build_settings(build(resources: [], signing: :development))
+    bs = app_build_settings(build(resources: [], signing: :development, purpose: :dev))
     assert_equal 'com.example.testapp.dev', bs['PRODUCT_BUNDLE_IDENTIFIER']
     assert_equal 'AppIconDev', bs['ASSETCATALOG_COMPILER_APPICON_NAME']
     assert_equal '.ge-dev/Info.plist', bs['INFOPLIST_FILE']
@@ -432,7 +433,7 @@ class BuildProjectTest < Minitest::Test
 
   def test_development_signing_keeps_the_store_icon_when_no_dev_icon_exists
     write_info_plist
-    bs = app_build_settings(build(resources: [], signing: :development))
+    bs = app_build_settings(build(resources: [], signing: :development, purpose: :dev))
     plist = Xcodeproj::Plist.read_from_path(File.join(@ios_dir, '.ge-dev/Info.plist'))
     assert_equal 'AppIcon', plist['CFBundleIconName']
     assert_equal 'com.example.testapp.dev', bs['PRODUCT_BUNDLE_IDENTIFIER']
@@ -465,7 +466,7 @@ class BuildProjectTest < Minitest::Test
 
   def test_development_signing_drops_the_store_apps_identity_entitlements
     store = write_entitlements('Game.entitlements', STORE_ENTITLEMENTS)
-    bs = app_build_settings(build(resources: [], signing: :development, entitlements: 'Game.entitlements'))
+    bs = app_build_settings(build(resources: [], signing: :development, purpose: :dev, entitlements: 'Game.entitlements'))
     assert_equal '.ge-dev/Game.entitlements', bs['CODE_SIGN_ENTITLEMENTS']
     derived = Xcodeproj::Plist.read_from_path(File.join(@ios_dir, '.ge-dev/Game.entitlements'))
     assert_equal({ 'com.apple.developer.game-center' => true }, derived)
@@ -483,28 +484,96 @@ class BuildProjectTest < Minitest::Test
   def test_development_signing_uses_the_games_own_dev_entitlements_when_named
     write_entitlements('Game.entitlements', STORE_ENTITLEMENTS)
     write_entitlements('Game.dev.entitlements', { 'aps-environment' => 'development' })
-    bs = app_build_settings(build(resources: [], signing: :development,
+    bs = app_build_settings(build(resources: [], signing: :development, purpose: :dev,
                                   entitlements: 'Game.entitlements', dev_entitlements: 'Game.dev.entitlements'))
     assert_equal 'Game.dev.entitlements', bs['CODE_SIGN_ENTITLEMENTS']
   end
 
   def test_no_entitlements_leaves_the_setting_unset
-    bs = app_build_settings(build(resources: [], signing: :development))
+    bs = app_build_settings(build(resources: [], signing: :development, purpose: :dev))
     refute bs.key?('CODE_SIGN_ENTITLEMENTS')
   end
 
   def test_missing_entitlements_file_is_an_error_not_a_silent_skip
     assert_raises(ArgumentError) do
-      build(resources: [], signing: :development, entitlements: 'Missing.entitlements')
+      build(resources: [], signing: :development, purpose: :dev, entitlements: 'Missing.entitlements')
     end
   end
 
   def test_signing_mode_resolves_from_env_when_not_passed
     ENV['GE_IOS_SIGNING'] = 'development'
+    ENV['GE_IOS_PURPOSE'] = 'dev'
     bs = app_build_settings(build(resources: []))
+    assert_equal 'Automatic', bs['CODE_SIGN_STYLE']
+    assert_equal 'com.example.testapp.dev', bs['PRODUCT_BUNDLE_IDENTIFIER']
+  ensure
+    ENV.delete('GE_IOS_SIGNING')
+    ENV.delete('GE_IOS_PURPOSE')
+  end
+
+  # 🎯T252: identity follows what the build is for, not how it is signed. A
+  # store archive on a machine with no match profile is development-signed and
+  # re-signed by the export; it must still be the store app.
+  def test_development_signed_store_build_keeps_the_whole_store_identity
+    write_info_plist
+    FileUtils.mkdir_p(File.join(@ios_dir, 'Assets.xcassets/AppIconDev.appiconset'))
+    write_entitlements('Game.entitlements', STORE_ENTITLEMENTS)
+    bs = app_build_settings(build(resources: [], signing: :development, purpose: :store,
+                                  entitlements: 'Game.entitlements'))
+    assert_equal 'Automatic', bs['CODE_SIGN_STYLE']
+    assert_equal 'Apple Development', bs['CODE_SIGN_IDENTITY']
+    assert_equal 'com.example.testapp', bs['PRODUCT_BUNDLE_IDENTIFIER']
+    assert_equal 'AppIcon', bs['ASSETCATALOG_COMPILER_APPICON_NAME']
+    assert_equal 'Info.plist', bs['INFOPLIST_FILE']
+    assert_equal 'Game.entitlements', bs['CODE_SIGN_ENTITLEMENTS']
+    refute File.exist?(File.join(@ios_dir, '.ge-dev'))
+  end
+
+  def test_purpose_resolves_from_env_when_not_passed
+    ENV['GE_IOS_SIGNING'] = 'development'
+    ENV['GE_IOS_PURPOSE'] = 'store'
+    bs = app_build_settings(build(resources: []))
+    assert_equal 'com.example.testapp', bs['PRODUCT_BUNDLE_IDENTIFIER']
     assert_equal 'Automatic', bs['CODE_SIGN_STYLE']
   ensure
     ENV.delete('GE_IOS_SIGNING')
+    ENV.delete('GE_IOS_PURPOSE')
+  end
+
+  # Development signing says nothing about purpose. Guessing store ships a
+  # wrong-id app over the owner's; guessing dev ships a .dev id to the store.
+  def test_development_signing_without_a_stated_purpose_is_an_error_naming_both_answers
+    err = assert_raises(ArgumentError) { build(resources: [], signing: :development) }
+    assert_match(/GE_IOS_PURPOSE=dev/, err.message)
+    assert_match(/GE_IOS_PURPOSE=store/, err.message)
+    assert_match(/com\.example\.testapp\.dev/, err.message)
+  end
+
+  def test_appstore_signing_defaults_to_the_store_purpose
+    bs = app_build_settings(build(resources: []))
+    assert_equal 'com.example.testapp', bs['PRODUCT_BUNDLE_IDENTIFIER']
+  end
+
+  def test_dev_purpose_needs_development_signing
+    assert_raises(ArgumentError) { build(resources: [], signing: :appstore, purpose: :dev) }
+  end
+
+  def test_invalid_purpose_raises
+    assert_raises(ArgumentError) { build(resources: [], signing: :development, purpose: :bogus) }
+  end
+
+  def test_xcodeproj_name_can_be_chosen_so_dev_and_store_projects_coexist
+    ENV['GE_IOS_XCODEPROJ'] = 'TestApp-Store.xcodeproj'
+    project = build(resources: [], signing: :development, purpose: :store)
+    assert_equal 'com.example.testapp', app_build_settings(project)['PRODUCT_BUNDLE_IDENTIFIER']
+    assert File.directory?(File.join(@ios_dir, 'TestApp-Store.xcodeproj'))
+    refute File.directory?(File.join(@ios_dir, 'TestApp.xcodeproj'))
+  ensure
+    ENV.delete('GE_IOS_XCODEPROJ')
+  end
+
+  def test_xcodeproj_must_sit_in_the_ios_dir
+    assert_raises(ArgumentError) { build(resources: [], xcodeproj: 'sub/TestApp.xcodeproj') }
   end
 
   def test_invalid_signing_mode_raises
