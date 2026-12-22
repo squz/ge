@@ -327,7 +327,7 @@ void detail::installEngine(const Tenant& t, Platform platform, bool manual) {
 #endif
 }
 
-void detail::step(bool serve) {
+bool detail::step(bool serve) {
     Engine* e = engine;
     if (!e || !e->manual) throw std::logic_error("Dropship not in manual mode");
     std::unique_lock lock(e->m);
@@ -335,7 +335,8 @@ void detail::step(bool serve) {
     e->wake.notify_all();
     for (;;) {
         e->done.wait(lock, [&] { return e->steps == 0 || !e->calls.empty(); });
-        if (e->steps == 0 || !serve) return;
+        if (e->steps == 0) return false;
+        if (!serve) return true;
         e->serve(lock);
     }
 }

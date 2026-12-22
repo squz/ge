@@ -54,9 +54,10 @@ struct Platform {
     std::function<Ms()> clock;
 };
 void installEngine(const Tenant&, Platform, bool manual = false);
-void step(bool serve = true); // manual mode: one worker pass, then wait for it. serve=false
+bool step(bool serve = true); // manual mode: one worker pass, then wait for it. serve=false
                               // returns as soon as the worker blocks on a handler call the game
-                              // thread has not served (the pass is then still running)
+                              // thread has not served (the pass is then still running); the
+                              // result says whether it did, false once the pass is over
 void uninstall(); // tests only: stop the worker and forget the engine
 string sha256(const string&);
 bool verifyDer(const string& spki, const string& bytes, const string& signature);

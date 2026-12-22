@@ -689,6 +689,51 @@ TEST_CASE("a handler abandoned by shutdown leaves its command unconsumed, a time
 }
 
 #if GE_DS_GRANTS
+TEST_CASE("an abandoned handler stops the pass: a later entitlement.set is not applied or acked") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    bool stopping = true;
+    int ran = 0;
+    auto add = [&](Client& target) {
+        target.add(vectors().at("operations")[1], [&](const Json&) -> Json {
+            if (stopping) throw EngineStopping();
+            ++ran;
+            return Json::object();
+        });
+    };
+    add(client);
+    // The handler command is older (lower iat), so it runs first; the entitlement.set,
+    // which calls no handler, follows it in the same pass.
+    auto tune = f.command(a);
+    tune["operation"] = "tunable.set";
+    tune["args"] = {{"name", "gain"}, {"value", 2}};
+    tune["iat"] = f.now - 100;
+    auto grant = f.command(b);
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+    f.net->reads[f.root + "/commands.json"] = {{a, {{"jws", f.token(tune)}}},
+                                               {b, {{"jws", f.token(grant)}}}};
+    client.pump(true);
+    CHECK(ran == 0);
+    CHECK_FALSE(client.grantFor("base").has_value());
+    CHECK_FALSE(f.net->attempts.contains(f.root + "/acks/" + a + ".json"));
+    CHECK_FALSE(f.net->attempts.contains(f.root + "/acks/" + b + ".json"));
+    CHECK_FALSE(f.net->writes.contains(f.root + "/acks/" + b + ".json"));
+    CHECK(client.data.at("decisions").empty());
+    // The next start runs both, oldest first.
+    stopping = false;
+    auto reopened = f.open();
+    add(reopened);
+    f.net->changed = true;
+    reopened.pump(true);
+    CHECK(ran == 1);
+    CHECK((f.ack(a)["result"] == "applied"));
+    CHECK((f.ack(b)["result"] == "applied"));
+    CHECK((reopened.grantFor("base") == true));
+}
+#endif
+
+#if GE_DS_GRANTS
 TEST_CASE("ownership callback rechecks the signed grant and leaves store operations independent") {
     Fixture f;
     auto client = f.open();
@@ -1139,7 +1184,7 @@ TEST_CASE("uninstall does not wait out a pending handler call, and its command s
         f.net->events.insert(f.root + "/commands.json");
         // Returns once the worker is inside its handler call, which only the
         // game thread (this one, not pumping) can serve.
-        detail::step(false);
+        REQUIRE(detail::step(false)); // a call is queued, so uninstall() has one to abandon
         auto begin = std::chrono::steady_clock::now();
         detail::uninstall();
         // handlerWait is 10 s; a call nobody started must give up at once.

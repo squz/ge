@@ -262,9 +262,11 @@ void Client::commands(const Json& records) {
                     // The handler never ran. Sign and send nothing, and forget
                     // the replay id saved above, so the command runs on the
                     // next start instead of being consumed by a rejection.
+                    // Stop the pass: a later command (entitlement.set calls no
+                    // handler) must not be applied ahead of this one.
                     p.seen.erase(id);
                     save();
-                    continue;
+                    break;
                 } catch (...) {
                     state = nullptr;
                     v = {"rejected", "failed", {}};
