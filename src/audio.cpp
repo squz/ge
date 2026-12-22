@@ -27,28 +27,30 @@
 
 namespace ge::audio {
 
+namespace detail {
+bool mutedAtStart(const char* audioMuted, const char* appChannel) {
+    if (audioMuted) return std::strcmp(audioMuted, "1") == 0;
+#if defined(GE_SERVER_BUILD) || defined(NDEBUG)
+    // Store builds contain no Spyder surface; use GE_AUDIO_MUTED for
+    // their external tests. Stream servers feed a separate player.
+    (void)appChannel;
+    return false;
+#else
+    // A run spyder launched is muted. A dev build that dials in on its own
+    // (SPYDER_DIAL) is usually the owner playing it by hand, so it stays
+    // audible; spyder mutes it over the channel (audio_set_muted) if needed.
+    return appChannel && *appChannel;
+#endif
+}
+} // namespace detail
+
 namespace {
 
 struct State {
     std::mutex mu;
     std::vector<SDL_AudioDeviceID> devices;
-    bool outputMuted = [] {
-        const char* value = std::getenv("GE_AUDIO_MUTED");
-        if (value) return std::strcmp(value, "1") == 0;
-#if defined(GE_SERVER_BUILD) || defined(NDEBUG)
-        // Store builds contain no Spyder surface; use GE_AUDIO_MUTED for
-        // their external tests. Stream servers feed a separate player.
-        return false;
-#else
-        // Spyder-driven runs are muted: launched (SPYDER_APP_CHANNEL) or a
-        // dev build that dials in on its own (SPYDER_DIAL).
-        for (const char* name : {"SPYDER_APP_CHANNEL", "SPYDER_DIAL"}) {
-            const char* channel = std::getenv(name);
-            if (channel && *channel) return true;
-        }
-        return false;
-#endif
-    }();
+    bool outputMuted = detail::mutedAtStart(std::getenv("GE_AUDIO_MUTED"),
+                                            std::getenv("SPYDER_APP_CHANNEL"));
     std::unordered_map<SDL_AudioDeviceID, float> gainBeforeMute;
 
     bool syncOutputGain(SDL_AudioDeviceID device) {

@@ -10,6 +10,7 @@ require 'minitest/autorun'
 require 'tmpdir'
 require 'fileutils'
 require 'pathname'
+require 'open3'
 
 require_relative 'build_project'
 
@@ -359,6 +360,87 @@ class BuildProjectTest < Minitest::Test
     assert_match(/ENSURE="[^"]*ensure-prebuilt\.sh"/, script)
     assert_match(/Cook it with:\s+\$\{ENSURE\} \$\{COOK_ARGS\[\*\]\}/, script,
                  'a failed gate must name ensure-prebuilt.sh and the exact command')
+  end
+
+  # Debug links the -debug cook with no NDEBUG; every other configuration
+  # links the NDEBUG cook and compiles with NDEBUG, per SDK slice.
+  def test_link_paths_and_ndebug_follow_the_configuration
+    configs = build(resources: [], engine_mode: :prebuilt).targets.first.build_configurations
+    assert_equal %w[Debug Release], configs.map(&:name).sort
+    configs.each do |config|
+      debug = config.name == 'Debug'
+      { 'iphoneos' => 'ios-arm64', 'iphonesimulator' => 'ios-arm64-simulator' }.each do |sdk, slice|
+        paths = setting_str(config, "LIBRARY_SEARCH_PATHS[sdk=#{sdk}*]")
+        want = "prebuilt/#{slice}#{debug ? '-debug' : ''}\""
+        assert_includes paths, want, "#{config.name} #{sdk}"
+        refute_includes paths, "prebuilt/#{slice}-debug\"", "#{config.name} #{sdk} links the debug cook" unless debug
+        assert_includes paths, "vendor/sdl3/lib/#{slice}\"", "#{config.name} #{sdk}"
+      end
+      defs = setting_str(config, 'GCC_PREPROCESSOR_DEFINITIONS')
+      if debug
+        refute_match(/\bNDEBUG\b/, defs)
+      else
+        assert_match(/\bNDEBUG=1\b/, defs)
+      end
+    end
+  end
+
+  # The cook phase run as Xcode runs it, against a fake ge root: which cook
+  # each configuration asks for, the release-only refusal of the opt-out,
+  # and the release check on every development marker.
+  def run_cook_phase(configuration:, platform:, libge: '', skip: false)
+    root = File.join(@tmp, 'fake-ge')
+    FileUtils.mkdir_p(File.join(root, 'tools'))
+    log = File.join(root, 'ensure.log')
+    File.write(log, '')
+    File.write(File.join(root, 'tools/verify-cook.py'), "import sys\nsys.exit(0)\n")
+    %w[ensure-prebuilt.sh ensure-sdl.sh].each do |name|
+      File.write(File.join(root, "tools/#{name}"), "#!/bin/bash\necho \"#{name} $*\" >> '#{log}'\n")
+      File.chmod(0o755, File.join(root, "tools/#{name}"))
+    end
+    key = platform == 'iphoneos' ? 'ios-arm64' : 'ios-arm64-simulator'
+    dir = File.join(root, 'prebuilt', configuration == 'Debug' ? "#{key}-debug" : key)
+    FileUtils.mkdir_p(dir)
+    File.binwrite(File.join(dir, 'libge.a'), "!<arch>\n#{libge}")
+    script = build(resources: [], engine_mode: :prebuilt).targets.first.build_phases.first.shell_script
+    script = script.sub(/^GE_ROOT=.*$/, "GE_ROOT='#{root}'")
+    env = { 'CONFIGURATION' => configuration, 'PLATFORM_NAME' => platform,
+            'GE_SKIP_ENSURE_PREBUILT' => skip ? '1' : nil }
+    out, status = Open3.capture2e(env, '/bin/bash', '-c', script)
+    [status.success?, File.read(log), out]
+  end
+
+  def test_cook_phase_asks_each_configuration_for_its_cook
+    ok, log, out = run_cook_phase(configuration: 'Debug', platform: 'iphonesimulator')
+    assert ok, out
+    assert_includes log, 'ensure-prebuilt.sh --debug ios-arm64-simulator'
+    ok, log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos')
+    assert ok, out
+    assert_includes log, "ensure-prebuilt.sh ios-arm64\n"
+  end
+
+  def test_cook_phase_refuses_the_opt_out_for_a_release
+    ok, log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos', skip: true)
+    refute ok, 'a Release build skipped its own cook'
+    assert_match(/GE_SKIP_ENSURE_PREBUILT=1 is set for a Release build/, out)
+    assert_empty log
+    ok, log, out = run_cook_phase(configuration: 'Debug', platform: 'iphoneos', skip: true)
+    assert ok, out
+    assert_empty log
+  end
+
+  def test_cook_phase_fails_a_release_carrying_any_dev_marker
+    ok, _log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos', libge: 'release only')
+    assert ok, out
+    ['SPYDER_APP_CHANNEL', 'SPYDER_DIAL', 'appchannel: dialing spyder', 'GE_IAP_MODE',
+     'GE_BUNDLE_ID', 'build_chunk'].each do |marker|
+      ok, _log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos', libge: "x #{marker} x")
+      refute ok, "#{marker} passed the release check"
+      assert_match(/carries development code/, out)
+    end
+    # The same markers are expected in a Debug cook.
+    ok, _log, out = run_cook_phase(configuration: 'Debug', platform: 'iphoneos', libge: 'SPYDER_DIAL')
+    assert ok, out
   end
 
   def test_source_engine_mode_compiles_ge_sources_and_drops_libge_link

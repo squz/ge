@@ -20,16 +20,17 @@ things out. A release or Play build must not:
 
 Every section the check reads must be present (manifest, dex, resource
 table, arm64 native libraries); an artifact missing one fails rather than
-passing unread. The manifest is decoded (binary XML in an APK, protobuf XML
-in an AAB), not searched as bytes.
+passing unread. Every manifest is decoded (binary XML in an APK, protobuf
+XML in each module of an AAB), not searched as bytes, and native markers are
+searched in every ABI.
 """
 
 import argparse
 import os
-import re
 import struct
 import sys
 import zipfile
+import xml.etree.ElementTree as ET
 
 ATTR_DEBUGGABLE = 0x0101000F
 ATTR_NAME = 0x01010003
@@ -48,6 +49,10 @@ DEX_MARKERS = [
     ('dial-in resource lookup', 'ge_spyder_dial'),
     ('app channel launch extra', 'SPYDER_APP_CHANNEL'),
     ('dial-in environment', 'SPYDER_DIAL'),
+    # GeDevUpdate's own strings: R8 renames the class, never these.
+    ('self-updater log tag', 'ge.devupdate'),
+    ('self-updater staging directory', 'ge-update-stage'),
+    ('self-updater environment', 'GE_UPDATE_DIR'),
 ]
 NATIVE_MARKERS = [
     ('app channel dial log', 'appchannel: dialing spyder'),
@@ -55,6 +60,8 @@ NATIVE_MARKERS = [
     ('dial-in environment switch', 'SPYDER_DIAL'),
     ('dial-in identity environment', 'GE_BUNDLE_ID'),
     ('store test switch', 'GE_IAP_MODE'),
+    ('self-updater environment', 'GE_UPDATE_DIR'),
+    ('self-updater fetch', 'build_chunk'),
 ]
 
 
@@ -216,17 +223,31 @@ def pb_facts(data):
             if name == 'application' and (rid == ATTR_DEBUGGABLE or aname == 'debuggable'):
                 if boolean or (val or '').lower() == 'true':
                     debuggable = True
-            if name == 'uses-permission' and (rid == ATTR_NAME or aname == 'name') and val:
+            if name.startswith('uses-permission') and (rid == ATTR_NAME or aname == 'name') and val:
                 perms.add(val)
     return debuggable, perms
 
 
 # ── source manifests (text XML) ──────────────────────────────────────
 
+ANDROID_NS = '{http://schemas.android.com/apk/res/android}'
+TOOLS_NS = '{http://schemas.android.com/tools}'
+
+
 def declares(manifest_path, perm):
-    with open(manifest_path, encoding='utf-8') as f:
-        text = re.sub(r'<!--.*?-->', '', f.read(), flags=re.S)
-    return re.search(r'<uses-permission[^>]*android:name\s*=\s*"' + re.escape(perm) + '"', text) is not None
+    """Whether a source manifest asks for perm: a uses-permission (any
+    variant) naming it that the manifest merger keeps. An element marked
+    tools:node="remove" (or removeAll) takes the permission away."""
+    root = ET.parse(manifest_path).getroot()
+    for el in root.iter():
+        if not isinstance(el.tag, str) or not el.tag.startswith('uses-permission'):
+            continue
+        if el.get(ANDROID_NS + 'name') != perm:
+            continue
+        if el.get(TOOLS_NS + 'node', '') in ('remove', 'removeAll'):
+            continue
+        return True
+    return False
 
 
 # ── the check ─────────────────────────────────────────────────────────
@@ -240,24 +261,30 @@ def findings(path, source_manifests=()):
     with zipfile.ZipFile(path) as z:
         names = [n for n in z.namelist() if not n.startswith('BUNDLE-METADATA/')]
         if 'base/manifest/AndroidManifest.xml' in names:
-            kind, manifest = 'aab', 'base/manifest/AndroidManifest.xml'
+            # Every module ships: feature and asset modules have manifests too.
+            kind = 'aab'
+            manifests = sorted(n for n in names if n.endswith('/manifest/AndroidManifest.xml'))
             resources = [n for n in names if n.endswith('/resources.pb')]
         elif 'AndroidManifest.xml' in names:
-            kind, manifest = 'apk', 'AndroidManifest.xml'
+            kind, manifests = 'apk', ['AndroidManifest.xml']
             resources = [n for n in names if n == 'resources.arsc']
         else:
             return ['no AndroidManifest.xml; not an APK or AAB']
         dex = [n for n in names if n.endswith('.dex')]
-        native = [n for n in names if n.endswith('.so') and '/arm64-v8a/' in '/' + n]
-        for what, found in (('resource table', resources), ('dex', dex), ('arm64 native libraries', native)):
+        # Markers are searched in every ABI; arm64 is the one that must exist.
+        native = [n for n in names if n.endswith('.so')]
+        arm64 = [n for n in native if '/arm64-v8a/' in '/' + n]
+        for what, found in (('resource table', resources), ('dex', dex), ('arm64 native libraries', arm64)):
             if not found:
                 out.append(f'missing section: {what} (cannot check what is not there)')
 
-        try:
-            data = z.read(manifest)
-            debuggable, perms = (pb_facts if kind == 'aab' else axml_facts)(data)
-        except (Malformed, struct.error, IndexError, UnicodeError) as e:
-            return out + [f'{manifest}: cannot decode manifest ({e})']
+        debuggable, perms = False, set()
+        for manifest in manifests:
+            try:
+                d, p = (pb_facts if kind == 'aab' else axml_facts)(z.read(manifest))
+            except (Malformed, struct.error, IndexError, UnicodeError) as e:
+                return out + [f'{manifest}: cannot decode manifest ({e})']
+            debuggable, perms = debuggable or d, perms | p
         if debuggable:
             out.append('manifest: android:debuggable="true"')
         for perm in (INSTALL_PACKAGES, SILENT_UPDATES):

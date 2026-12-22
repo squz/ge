@@ -225,3 +225,16 @@ TEST_CASE("audio: registration observer sees each registered device once") {
     CHECK(g_seen[0] == 41);
     CHECK(g_seen[1] == 45);
 }
+
+TEST_CASE("audio: only a run spyder launched starts muted") {
+    CHECK(ge::audio::detail::mutedAtStart("1", nullptr));
+    CHECK_FALSE(ge::audio::detail::mutedAtStart("0", "127.0.0.1:3034"));
+#if defined(GE_SERVER_BUILD) || defined(NDEBUG)
+    CHECK_FALSE(ge::audio::detail::mutedAtStart(nullptr, "127.0.0.1:3034"));
+#else
+    CHECK(ge::audio::detail::mutedAtStart(nullptr, "127.0.0.1:3034"));
+#endif
+    // A dev build that dials in by itself is the owner's own run: audible.
+    CHECK_FALSE(ge::audio::detail::mutedAtStart(nullptr, nullptr));
+    CHECK_FALSE(ge::audio::detail::mutedAtStart(nullptr, ""));
+}

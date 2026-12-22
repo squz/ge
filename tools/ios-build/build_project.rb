@@ -785,6 +785,13 @@ module GE
           fi
 
           if [ "${GE_SKIP_ENSURE_PREBUILT:-}" = "1" ]; then
+            # As on Android: a release must come from the cook this build
+            # makes, never from whatever tree happens to be there.
+            if [ "${CONFIGURATION:-}" != "Debug" ]; then
+              echo "error: GE_SKIP_ENSURE_PREBUILT=1 is set for a ${CONFIGURATION} build." >&2
+              echo "  A release build cooks its own NDEBUG tree; unset it." >&2
+              exit 1
+            fi
             echo "ge: GE_SKIP_ENSURE_PREBUILT=1 — not cooking ${KEY}; verifying only"
           else
             # Xcode exports every build setting to this phase. These three
@@ -814,11 +821,11 @@ module GE
           fi
 
           # A non-Debug configuration must link the NDEBUG cook: no spyder app
-          # channel, dial-in or store test switch in libge.a. This is the iOS
-          # counterpart of the Android release-clean check, and it runs for
-          # every Release build and archive, GE_SKIP_ENSURE_PREBUILT or not.
+          # channel, dial-in, self-updater or store test switch in libge.a.
+          # This is the iOS counterpart of the Android release-clean check,
+          # and it runs for every Release build and archive.
           if [ "${CONFIGURATION:-}" != "Debug" ]; then
-            DEV_MARKERS='SPYDER_APP_CHANNEL|SPYDER_DIAL|appchannel: dialing spyder|GE_IAP_MODE'
+            DEV_MARKERS='SPYDER_APP_CHANNEL|SPYDER_DIAL|appchannel: dialing spyder|GE_IAP_MODE|GE_BUNDLE_ID|build_chunk'
             if LC_ALL=C grep -aqE "$DEV_MARKERS" "${PREBUILT}/libge.a"; then
               echo "error: ${PREBUILT}/libge.a carries development code (${DEV_MARKERS})." >&2
               echo "  A ${CONFIGURATION} build needs the NDEBUG cook: ${ENSURE} ${KEY}" >&2

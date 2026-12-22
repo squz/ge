@@ -86,7 +86,7 @@ def _fv(num, value):
     return _v(num << 3) + _v(value)
 
 
-def pbxml(debuggable=None, perms=()):
+def pbxml(debuggable=None, perms=(), perm_tag='uses-permission'):
     """aapt2 XmlNode: same tree as axml()."""
     def element(name, attrs=b'', children=()):
         e = _f(3, name.encode()) + attrs
@@ -101,7 +101,7 @@ def pbxml(debuggable=None, perms=()):
         app_attrs = _f(4, _f(2, b'debuggable') + _fv(5, clean.ATTR_DEBUGGABLE) + _f(6, item))
     children = [element('application', app_attrs)]
     for p in perms:
-        children.append(element('uses-permission',
+        children.append(element(perm_tag,
                                 _f(4, _f(2, b'name') + _fv(5, clean.ATTR_NAME) + _f(3, p.encode()))))
     return element('manifest', b'', children)
 
@@ -221,6 +221,12 @@ class ReleaseCleanTest(unittest.TestCase):
             'channel env, log line renamed': ('lib/arm64-v8a/libmain.so', b'SPYDER_APP_CHANNEL'),
             'store test switch': ('lib/arm64-v8a/libmain.so', b'GE_IAP_MODE'),
             'dial identity env': ('lib/arm64-v8a/libgame.so', b'GE_BUNDLE_ID'),
+            'updater log tag (R8-renamed class)': ('classes.dex', b'Lb/c; ge.devupdate'),
+            'updater staging dir': ('classes.dex', b'ge-update-stage'),
+            'updater env (dex)': ('classes.dex', b'GE_UPDATE_DIR'),
+            'updater env (native)': ('lib/arm64-v8a/libmain.so', b'GE_UPDATE_DIR'),
+            'updater fetch (native)': ('lib/arm64-v8a/libmain.so', b'build_chunk'),
+            'marker in another ABI': ('lib/x86_64/libmain.so', b'SPYDER_APP_CHANNEL'),
         }
         for label, (name, data) in cases.items():
             with self.subTest(label):
@@ -229,6 +235,32 @@ class ReleaseCleanTest(unittest.TestCase):
                 self.assertEqual(self.check(files), 1, label)
         with self.subTest('dial resource (AAB)'):
             self.assertEqual(self.check(aab(extra={'base/resources.pb': b'ge_spyder_dial'}), '.aab'), 1)
+
+    def test_every_permission_form_and_module_is_read(self):
+        sdk23 = pbxml(perms=[INSTALL], perm_tag='uses-permission-sdk-23')
+        self.assertEqual(self.check(aab(extra={'base/manifest/AndroidManifest.xml': sdk23}), '.aab'), 1)
+        feature = {'feature/manifest/AndroidManifest.xml': pbxml(perms=[SILENT])}
+        self.assertEqual(self.check(aab(extra=feature), '.aab'), 1)
+        debuggable_feature = {'feature/manifest/AndroidManifest.xml': pbxml(debuggable=True)}
+        self.assertEqual(self.check(aab(extra=debuggable_feature), '.aab'), 1)
+
+    def test_source_manifest_is_parsed_not_matched(self):
+        def manifest(body):
+            fd, path = tempfile.mkstemp(suffix='.xml')
+            with os.fdopen(fd, 'w') as f:
+                f.write('<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                        'xmlns:tools="http://schemas.android.com/tools">' + body + '</manifest>')
+            self.addCleanup(os.unlink, path)
+            return path
+        single = manifest(f"<uses-permission android:name='{INTERNET}'/>")
+        self.assertTrue(clean.declares(single, INTERNET))
+        sdk23 = manifest(f'<uses-permission-sdk-23 android:name="{INTERNET}"/>')
+        self.assertTrue(clean.declares(sdk23, INTERNET))
+        removed = manifest(f'<uses-permission android:name="{INTERNET}" tools:node="remove"/>')
+        self.assertFalse(clean.declares(removed, INTERNET))
+        self.assertEqual(self.check(apk(perms=[INTERNET]), manifests=[removed]), 1)
+        other = manifest('<uses-permission android:name="android.permission.INTERNET_X"/>')
+        self.assertFalse(clean.declares(other, INTERNET))
 
     def test_missing_sections_fail(self):
         for drop in ('resources.arsc', 'classes.dex', 'lib/arm64-v8a/libmain.so'):

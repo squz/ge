@@ -97,4 +97,10 @@ void onAudioFocusGained();
 using RegistrationObserver = void (*)(ge_audio_DeviceID device);
 void setRegistrationObserver(RegistrationObserver observer);
 
+namespace detail {
+// Whether output starts muted, from GE_AUDIO_MUTED and SPYDER_APP_CHANNEL
+// (nullptr when unset). Exposed for tests.
+bool mutedAtStart(const char* audioMuted, const char* appChannel);
+} // namespace detail
+
 } // namespace ge::audio
