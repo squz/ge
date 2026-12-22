@@ -50,6 +50,7 @@
 #include "render/SensorControl.h"     // fine-grained accel stream authority
 #include "render/ScreenshotBridge.h"  // ge::detail::captureFrameRGBA
 #include "sokol_gfx.h"                 // 🎯T205.1 gfx_stats
+#include "devupdate.h"                 // 🎯T254 dev builds update themselves
 
 #endif  // NDEBUG
 
@@ -326,6 +327,34 @@ public:
                             [this] { return sendQueue_.empty(); });
     }
 
+    // 🎯T254 App → spyder request: send {id, method, params} and wait up to
+    // timeoutMs for the reply. Blocks the calling thread, never the receiver
+    // (which fulfils the reply). False with *error set when the channel is
+    // down, drops before the reply, spyder answers an error, or time runs out.
+    bool call(const std::string& method, nlohmann::json params, nlohmann::json* result,
+              std::string* error, int timeoutMs) {
+        auto fail = [&](std::string why) {
+            if (error) *error = std::move(why);
+            return false;
+        };
+        if (!live_.load()) return fail("channel not live");
+        auto slot = std::make_shared<Reply>();
+        const std::uint64_t id = nextId_++;
+        {
+            std::lock_guard<std::mutex> lk(callMu_);
+            calls_[id] = slot;
+        }
+        sendFrame(nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}});
+        std::unique_lock<std::mutex> lk(callMu_);
+        const bool done = callCv_.wait_for(lk, std::chrono::milliseconds(timeoutMs),
+                                           [&] { return slot->done; });
+        calls_.erase(id);
+        if (!done) return fail("no reply within " + std::to_string(timeoutMs) + " ms");
+        if (!slot->error.empty()) return fail(slot->error);
+        if (result) *result = std::move(slot->result);
+        return true;
+    }
+
 private:
     // Bounded retry across the dial — the first attempt can lose to a
     // race (spyder listener up but routed late after device wake), or
@@ -446,6 +475,7 @@ private:
             dispatch(msg);
         }
         live_.store(false);
+        failCalls("channel closed");
         {
             // Pushes queued for the dead socket mean nothing to the next
             // session's spyder; drop them rather than replay stale state.
@@ -471,6 +501,14 @@ private:
             return v ? v : "";
         };
         if (auto b = env("GE_BUNDLE_ID"); !b.empty()) params["bundle_id"] = b;
+        // 🎯T254 The installed build's versionCode, so spyder shows which build
+        // a dial-in is running (the self-updater's whole point).
+        if (auto v = env("GE_VERSION_CODE"); !v.empty()) {
+            try {
+                params["version_code"] = std::stoll(v);
+            } catch (...) {
+            }
+        }
         nlohmann::json device = nlohmann::json::object();
         if (auto m = env("GE_DEVICE_MODEL"); !m.empty()) device["model"] = m;
         if (auto m = env("GE_DEVICE_MANUFACTURER"); !m.empty()) device["manufacturer"] = m;
@@ -515,6 +553,30 @@ private:
             wentLive_.store(true);
             SPDLOG_INFO("appchannel: handshake ok (spyder {})",
                         msg["result"].value("spyder_version", std::string{"?"}));
+            devupdate::onChannelLive();
+            return;
+        }
+        // 🎯T254 reply to one of our own calls.
+        if (msg.contains("id") && !msg.contains("method")) {
+            const std::uint64_t id = msg["id"].is_number_unsigned() ? msg["id"].get<std::uint64_t>() : 0;
+            {
+                std::lock_guard<std::mutex> lk(callMu_);
+                auto it = calls_.find(id);
+                if (it == calls_.end()) return;  // the caller gave up
+                auto& r = *it->second;
+                r.done = true;
+                if (msg.contains("error") && msg["error"].is_object()) {
+                    r.error = msg["error"].value("message", std::string{"spyder error"});
+                } else if (msg.contains("result")) {
+                    r.result = msg["result"];
+                }
+            }
+            callCv_.notify_all();
+            return;
+        }
+        // 🎯T254 spyder → app push: a newer dev build is published.
+        if (!msg.contains("id") && msg.value("method", std::string{}) == "build_offered") {
+            devupdate::onOffer(msg.contains("params") ? msg["params"] : nlohmann::json());
             return;
         }
         // request from spyder → dispatch + respond.
@@ -590,6 +652,30 @@ private:
     }
 
     static constexpr std::size_t kMaxQueued = 4096;
+
+    // A pending app → spyder call (see call()).
+    struct Reply {
+        bool done = false;
+        nlohmann::json result;
+        std::string error;
+    };
+    std::mutex callMu_;
+    std::condition_variable callCv_;
+    std::unordered_map<std::uint64_t, std::shared_ptr<Reply>> calls_;
+
+    // Wake every caller still waiting on a socket that is gone.
+    void failCalls(const std::string& why) {
+        {
+            std::lock_guard<std::mutex> lk(callMu_);
+            for (auto& [id, r] : calls_) {
+                if (!r->done) {
+                    r->done = true;
+                    r->error = why;
+                }
+            }
+        }
+        callCv_.notify_all();
+    }
 
     std::pair<std::string, int> launch_, dial_;
     std::atomic<bool> wentLive_{false};
@@ -1484,6 +1570,13 @@ void push(std::string method, nlohmann::json params) {
 bool active() { return Channel::instance().active(); }
 
 void flush(int timeoutMs) { Channel::instance().flushFor(timeoutMs); }
+
+namespace detail {
+bool call(const std::string& method, nlohmann::json params, nlohmann::json* result,
+          std::string* error, int timeoutMs) {
+    return Channel::instance().call(method, std::move(params), result, error, timeoutMs);
+}
+}  // namespace detail
 
 void setHitTargetSurfacePts(float width, float height) {
     auto d = scopedFor(0);  // T175.2 fallback surface (no live session Context)

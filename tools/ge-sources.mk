@@ -28,6 +28,7 @@
 GE_SRC_COMMON := \
 	src/Context.cpp \
 	src/appchannel.cpp \
+	src/devupdate.cpp \
 	src/metrics.cpp \
 	src/MemoryFootprint.cpp \
 	src/DeviceTier.cpp \
@@ -86,7 +87,8 @@ GE_SRC_APPLE := \
 	src/DeviceTier_apple.mm \
 	src/MemoryFootprint_apple.mm \
 	src/SokolContext.mm \
-	src/render/RefreshRateBoost_apple.mm
+	src/render/RefreshRateBoost_apple.mm \
+	src/devupdate_stub.cpp
 
 GE_SRC_ANDROID := \
 	src/FontLoader_android.cpp \
@@ -99,6 +101,7 @@ GE_SRC_ANDROID := \
 	src/iap_android.cpp \
 	src/effects_android.cpp \
 	src/log_android.cpp \
+	src/devupdate_android.cpp \
 	src/SokolContext_android.cpp \
 	src/render/RefreshRateBoost_android.cpp \
 	tools/sokol-dispatch/generated/ge_sokol_dispatch.c \
@@ -114,7 +117,8 @@ GE_SRC_WEB := \
 	src/MemoryFootprint_stub.cpp \
 	src/effects_stub.cpp \
 	src/SokolContext_web.cpp \
-	src/render/RefreshRateBoost_web.cpp
+	src/render/RefreshRateBoost_web.cpp \
+	src/devupdate_stub.cpp
 # 🎯T107: the sokol IMPL is NOT in libge on Android — it lives in
 # libgesokol-{gles,vk}.so. libge instead links the generated dispatch shim
 # (real sg_* → the table a backend .so installs). Apple keeps SOKOL_IMPL inline

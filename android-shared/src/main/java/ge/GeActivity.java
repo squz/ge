@@ -456,12 +456,34 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
         nativeSetenv("GE_DEVICE_MANUFACTURER", Build.MANUFACTURER);
         int dial = getResources().getIdentifier("ge_spyder_dial", "string", getPackageName());
         if (dial != 0) nativeSetenv("SPYDER_DIAL", getString(dial));
+        attachDevUpdate();
         if (getIntent() == null) return;
         Bundle extras = getIntent().getExtras();
         if (extras == null) return;
         for (String key : extras.keySet()) {
             Object v = extras.get(key);
             if (key != null && v != null) nativeSetenv(key, String.valueOf(v));
+        }
+    }
+
+    // 🎯T254 Dev builds update themselves: ge.GeDevUpdate is in the debug
+    // source set only (android-shared/ge-dev.init.gradle), so main code reaches
+    // it by name. It returns the directory the native follower (src/
+    // devupdate.cpp) caches downloads in; with GE_VERSION_CODE that switches
+    // the follower on. A build without the class (release, or a game whose own
+    // src/debug manifest kept the init script out) has no self-update.
+    private void attachDevUpdate() {
+        try {
+            android.content.pm.PackageInfo self = getPackageManager().getPackageInfo(getPackageName(), 0);
+            nativeSetenv("GE_VERSION_CODE", Long.toString(
+                    Build.VERSION.SDK_INT >= 28 ? self.getLongVersionCode() : self.versionCode));
+            Object dir = Class.forName("ge.GeDevUpdate")
+                    .getMethod("attach", android.app.Activity.class).invoke(null, this);
+            if (dir instanceof String) nativeSetenv("GE_UPDATE_DIR", (String) dir);
+        } catch (ClassNotFoundException absent) {
+            android.util.Log.i("ge.devupdate", "no self-updater in this build");
+        } catch (Exception e) {
+            android.util.Log.w("ge.devupdate", "self-updater unavailable", e);
         }
     }
 

@@ -5835,6 +5835,22 @@ targets:
     origin: manual
     discovered: 2026-12-22
     achieved: 2026-12-22
+  T254:
+    name: Android dev builds update themselves from spyder; release builds carry no updater
+    status: identified
+    value: 0.0
+    cost: 0.0
+    acceptance:
+    - '`make ge/android-publish` builds a debug APK with a time-based versionCode and hands it to `spyder publish-build`.'
+    - A running dev build pulls a newer offered build over its app channel with resume, verifies hash, its own package name (.dev included), higher versionCode and same signer, and installs through a PackageInstaller session when paused or at next launch, then comes back on the new build.
+    - A corrupted or lower-version offer is refused and the refusal is logged.
+    - REQUEST_INSTALL_PACKAGES and ge.GeDevUpdate exist only in debug builds; tools/check_android_release_clean.py passes release and fails debug.
+    - Proved on a lab Android device.
+    context: Part 3 of dev dial-in (🎯T253). Follows the Jevons ApkUpdate pattern. iOS is out of scope.
+    depends_on:
+    - T253
+    origin: manual
+    discovered: 2026-12-22
   T26:
     name: Android player-mode cells pass the startup-flash check — no magenta pre-first-frame window
     status: achieved

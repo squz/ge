@@ -21,6 +21,14 @@ class Context;  // T175 session-scoped test hooks
 
 namespace ge::appchannel::detail {
 
+// 🎯T254 App → spyder request over the live channel (dev builds only; the
+// release build has no channel). Blocks the calling thread up to timeoutMs;
+// never call it from the channel's receiver thread. Returns false with *error
+// set when there is no live channel, the channel drops, spyder answers an
+// error, or no reply arrives in time. A nil result is a success.
+bool call(const std::string& method, nlohmann::json params, nlohmann::json* result,
+          std::string* error, int timeoutMs);
+
 // Build the `hello` message's `slices` array from registered (name, example)
 // pairs, in the mixed form spyder T81+ decodes (SliceDescriptor.DecodeMsgpack):
 //

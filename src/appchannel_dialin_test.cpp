@@ -8,12 +8,15 @@
 
 #include <ge/appchannel.h>
 
+#include "appchannel_internal.h"
+
 #include <doctest.h>
 
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <cstdlib>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -110,7 +113,49 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     auto again = readFrame(c2);
     CHECK(again["method"] == "hello");
     CHECK(again["params"]["bundle_id"] == "com.example.dialin");
-    ::close(c2);
+    writeFrame(c2, {{"id", again["id"]}, {"result", {{"spyder_version", "fake"}, {"accepted_methods", nlohmann::json::array()}}}});
+
+    // 🎯T254 App → spyder calls: the reply (or error) reaches the caller, and a
+    // caller still waiting when the link drops is released, not left hanging.
+    auto callOn = [](const char* method, nlohmann::json* result, std::string* err) {
+        return std::async(std::launch::async, [=] {
+            return ge::appchannel::detail::call(method, nlohmann::json::object(), result, err, 5000);
+        });
+    };
+    auto nextRequest = [&](int fd) {
+        for (;;) {
+            auto f = readFrame(fd);
+            if (f.contains("id") && f.contains("method")) return f;
+        }
+    };
+    {
+        nlohmann::json result;
+        std::string err;
+        auto pending = callOn("build_offer", &result, &err);
+        auto req = nextRequest(c2);
+        CHECK(req["method"] == "build_offer");
+        writeFrame(c2, {{"id", req["id"]}, {"result", {{"version", 9}}}});
+        CHECK(pending.get());
+        CHECK(result["version"] == 9);
+    }
+    {
+        nlohmann::json result;
+        std::string err;
+        auto pending = callOn("build_chunk", &result, &err);
+        auto req = nextRequest(c2);
+        writeFrame(c2, {{"id", req["id"]}, {"error", {{"code", -32600}, {"message", "build superseded"}}}});
+        CHECK_FALSE(pending.get());
+        CHECK(err == "build superseded");
+    }
+    {
+        nlohmann::json result;
+        std::string err;
+        auto pending = callOn("build_chunk", &result, &err);
+        (void)nextRequest(c2);
+        ::close(c2);  // drop with the call outstanding
+        CHECK_FALSE(pending.get());
+        CHECK(err == "channel closed");
+    }
     ::close(lfd);
     ::unsetenv("SPYDER_DIAL");
 }

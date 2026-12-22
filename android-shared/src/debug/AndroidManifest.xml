@@ -5,7 +5,21 @@
      Debug build type only (android-shared/ge-dev.init.gradle). The spyder
      app channel is a TCP socket — to 127.0.0.1 through adb reverse, to the
      Mac's LAN address, or to its tailnet address when the build dials in —
-     and Android refuses every socket (EPERM) without INTERNET. -->
+     and Android refuses every socket (EPERM) without INTERNET.
+
+     🎯T254 Dev builds install their own newer builds (ge.GeDevUpdate):
+     REQUEST_INSTALL_PACKAGES for PackageInstaller, and a private receiver for
+     the install status and for reopening the app after it was replaced.
+     Release and Play builds carry none of this
+     (tools/check_android_release_clean.py). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application>
+        <receiver android:name="ge.GeDevUpdate$Receiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>

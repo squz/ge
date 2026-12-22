@@ -18,14 +18,34 @@
 // INTERNET there.
 def geSpyderDial = (System.getenv('GE_SPYDER_DIAL') ?: '').trim()
 def geDebugManifest = new File(initscript.sourceFile.parentFile, 'src/debug/AndroidManifest.xml')
+// 🎯T254 Dev builds update themselves: ge.GeDevUpdate lives here, in the
+// debug source set only, with REQUEST_INSTALL_PACKAGES in the debug manifest.
+def geDebugJava = new File(initscript.sourceFile.parentFile, 'src/debug/java')
+// GE_DEV_VERSION_CODE (Module.mk: seconds since 2024-01-01 UTC) is the debug
+// build's versionCode, so every dev build is newer than the one before it and
+// a published build is always an upgrade of what a phone runs. Release and
+// Play builds keep the game's own versionCode.
+def geDevVersionCode = (System.getenv('GE_DEV_VERSION_CODE') ?: '').trim()
 
 allprojects {
     pluginManager.withPlugin('com.android.application') {
         def own = project.file('src/debug/AndroidManifest.xml')
         if (own.exists()) {
-            logger.warn("ge: ${own} exists; the debug build needs INTERNET for the spyder app channel")
+            logger.warn("ge: ${own} exists; the debug build needs INTERNET for the spyder app channel, " +
+                        "and REQUEST_INSTALL_PACKAGES plus the ge.GeDevUpdate\$Receiver entry to update itself " +
+                        "(copy them from ${geDebugManifest})")
         } else {
             android.sourceSets.debug.manifest.srcFile(geDebugManifest)
+        }
+        android.sourceSets.debug.java.srcDir(geDebugJava)
+        if (!geDevVersionCode.isEmpty()) {
+            if (!(geDevVersionCode ==~ /[1-9][0-9]{0,9}/) || geDevVersionCode.toLong() > 2100000000L) {
+                throw new GradleException("GE_DEV_VERSION_CODE must be a positive versionCode, got '${geDevVersionCode}'")
+            }
+            def code = geDevVersionCode.toInteger()
+            androidComponents.onVariants(androidComponents.selector().withBuildType('debug')) { variant ->
+                variant.outputs.each { it.versionCode.set(code) }
+            }
         }
         if (geSpyderDial.isEmpty()) {
             return

@@ -334,6 +334,7 @@ ge/TEST_SRC = \
 	$(ge)/src/sprite_test.cpp \
 	$(ge)/src/appchannel_test.cpp \
 	$(ge)/src/appchannel_dialin_test.cpp \
+	$(ge)/src/devupdate_test.cpp \
 	$(ge)/src/appchannel_scoping_test.cpp \
 $(ge)/src/metrics_test.cpp \
 	$(ge)/src/MemoryFootprint_test.cpp \
@@ -959,6 +960,15 @@ ge/ios: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 ge/SPYDER_DIAL = $(if $(filter environment command line,$(origin GE_SPYDER_DIAL)),$(GE_SPYDER_DIAL),$(shell spyder dial-in-address 2>/dev/null | grep -E '^[A-Za-z0-9.-]+:[0-9]+$$'))
 ge/GRADLE_INIT = --init-script "$(abspath $(ge))/android-shared/ge-dev.init.gradle"
 
+# Dev builds update themselves (🎯T254). Every debug build's versionCode is
+# the seconds since 2024-01-01 UTC, so each build is newer than the last and a
+# published one is always an upgrade (good until 2090; Android's cap is 2.1e9).
+# `make ge/android-publish` builds and hands the APK to spyder, which offers it
+# over the app channel to every running copy of the app; each one checks it
+# and installs it when paused or at its next launch (ge.GeDevUpdate).
+ge/DEV_EPOCH = 1704067200
+ge/DEV_VERSION_CODE = $(shell echo $$(( $$(date +%s) - $(ge/DEV_EPOCH) )))
+
 .PHONY: ge/android
 ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES) ge/dev-icons
 	@if [ ! -d android ]; then \
@@ -966,9 +976,15 @@ ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_
 	    exit 1; \
 	fi
 	$(call ge/ensure-prebuilt,--debug android-arm64)
-	cd android && GE_SPYDER_DIAL="$(ge/SPYDER_DIAL)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
+	cd android && GE_SPYDER_DIAL="$(ge/SPYDER_DIAL)" GE_DEV_VERSION_CODE="$(ge/DEV_VERSION_CODE)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
 	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/debug/app-debug.apk
 	@echo "APK: android/app/build/outputs/apk/debug/app-debug.apk ($(APP_ID).dev, installs beside the store app)"
+
+# Build a dev APK and offer it to the running copies of this app (🎯T254).
+# They pull it over their spyder app channel, verify it, and install it.
+.PHONY: ge/android-publish
+ge/android-publish: ge/android
+	spyder publish-build android/app/build/outputs/apk/debug/app-debug.apk
 
 # ── Consuming app's web build (🎯T157) ─────────────────────────────
 #
