@@ -87,6 +87,16 @@ Client::Client(Tenant t, Device d, std::function<Ms()> time,
 #endif
 }
 
+// Closing a stream is housekeeping. A transport that cannot close must not
+// replace the error being handled, skip the state that follows, or turn a
+// backoff into a tight retry loop.
+static void closeQuietly(Transport& transport) noexcept {
+    try {
+        transport.disconnect();
+    } catch (...) {
+    }
+}
+
 void Client::save() {
     // A failed write leaves the process unable to guarantee replay protection.
     // Stop accepting commands and overrides until a clean reopen.
@@ -125,6 +135,7 @@ void Client::add(Json spec, Handler handler) {
         !protocol.ops.emplace(name, Operation{std::move(spec), std::move(handler)}).second)
         throw std::invalid_argument("too many or duplicate operations");
     dirty = true;
+    ++revision; // capabilities() changed: publish them
 }
 
 Json Client::capabilities() const {
@@ -225,7 +236,11 @@ void Client::commands(const Json& records) {
 #if GE_DS_GRANTS
             if (name == "entitlement.set") {
                 string product = args.at("product");
-                healthy = false; // Never expose this change if signing or saving the ack fails.
+                // Never expose this change if signing or saving the ack fails.
+                // The revision moves with the flag, as in save(), so a throw
+                // before save() republishes without the old grant too.
+                healthy = false;
+                ++revision;
                 data["lastProduct"] = product;
                 if (args["state"] == "store") {
                     if (data.contains("grants")) data["grants"].erase(product);
@@ -357,7 +372,7 @@ bool Client::link(const string& url) {
     if (post.status == 409) return notice("CODE ALREADY USED");
     if (post.status == 403) return notice("CODE EXPIRED");
     if (!success(post.status)) return notice("NO CONNECTION");
-    config.transport->disconnect();
+    closeQuietly(*config.transport);
     data["channel"] = channelFor(proof);
     data["decisions"] = Json::object();
     data["controlled"] = false;
@@ -390,9 +405,9 @@ void Client::pump(bool foreground) {
         heartbeat = clock() + heartbeatMs;
     };
     if (!active) {
-        config.transport->disconnect();
         connected = -1;
         next = 0;
+        closeQuietly(*config.transport);
         status();
         return;
     }
@@ -429,7 +444,7 @@ void Client::pump(bool foreground) {
                     data.erase("grants");
                     data["decisions"] = Json::object();
                     save();
-                    config.transport->disconnect();
+                    closeQuietly(*config.transport);
                     config.notice("UNPAIRED");
                 } else if (j.is_object()) {
                     if (!data.value("controlled", false)) {
@@ -461,10 +476,10 @@ void Client::pump(bool foreground) {
         if (connected < 0) connected = clock();
         if (clock() - connected >= heartbeatMs) delay = firstRetry;
     } catch (...) {
-        config.transport->disconnect();
         connected = -1;
         next = clock() + delay;
         delay = std::min(delay * 2, maxRetry);
+        closeQuietly(*config.transport);
         throw;
     }
 }

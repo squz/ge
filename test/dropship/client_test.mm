@@ -72,12 +72,13 @@ struct Fake : Transport {
     std::map<string, int> gets;
     std::set<string> events;
     std::map<string, std::vector<string>> attempts;
-    bool failAck = false, changed = false;
+    bool failAck = false, changed = false, failReads = false, failClose = false;
     int closes = 0, polls = 0, requests = 0;
     Reply request(const string& method, const string& url, const string& text) override {
         ++requests;
         if (method == "GET") {
             ++gets[url];
+            if (failReads) return {0, {}};
             if (raw.contains(url)) return {200, raw.at(url)};
             return {200, reads[url].dump()};
         }
@@ -99,7 +100,10 @@ struct Fake : Transport {
         ++polls;
         return changed || events.erase(url) ? Event::Changed : Event::Idle;
     }
-    void disconnect() override { ++closes; }
+    void disconnect() override {
+        ++closes;
+        if (failClose) throw std::runtime_error("cannot close");
+    }
 };
 
 const string code(32, 'a'), a(26, 'a'), b(26, 'b'), c(26, 'c');
@@ -329,6 +333,24 @@ TEST_CASE("storage failure cannot apply grants, and copied state cannot move ins
     auto other = ephemeral();
     f.device.spki = other.spki;
     CHECK_THROWS(f.open());
+}
+TEST_CASE("a failed ack signature withdraws the old grant from the published state") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    client.policy(f.token(f.policy()));
+    client.commands({{a, {{"jws", f.token(f.command(a))}}}});
+    REQUIRE((client.grantFor("base") == true));
+    auto published = client.revision;
+    auto sign = client.device.signDer;
+    client.device.signDer = [](const string&) -> string { throw std::runtime_error("keystore locked"); };
+    CHECK_THROWS(client.commands({{b, {{"jws", f.token(f.command(b, "store"))}}}}));
+    CHECK_FALSE(client.healthy);
+    // api.cpp republishes only on a new revision; without one the engine
+    // keeps answering from a snapshot that still holds the old grant.
+    CHECK(client.revision > published);
+    CHECK_FALSE(client.grantFor("base").has_value());
+    client.device.signDer = sign;
 }
 #else
 TEST_CASE("production defaults to no grants, including a valid authority command") {
@@ -794,6 +816,38 @@ TEST_CASE("an unpaired client makes no requests, and unpairing drops its grants"
     CHECK_FALSE(client.grantFor("base").has_value());
     CHECK_FALSE(f.open().grantFor("base").has_value());
 #endif
+}
+
+TEST_CASE("registering an operation publishes new capabilities") {
+    Fixture f;
+    auto client = f.open();
+    auto before = client.revision;
+    auto spec = vectors().at("operations").at(1);
+    spec["dev"] = false;
+    client.add(spec, [](const Json&) { return Json::object(); });
+    CHECK(client.revision > before);
+}
+
+TEST_CASE("a transport that cannot close neither hides the failure nor skips the backoff") {
+    Fixture f;
+    f.net->failClose = true;
+    auto client = f.open();
+    f.pair(client); // closes the old stream, and still pairs
+    f.net->failReads = true;
+    string what;
+    try {
+        client.pump(true);
+    } catch (const std::exception& e) {
+        what = e.what();
+    }
+    CHECK((what == "Dropship read failed"));
+    CHECK(client.next == f.now + 2000);
+    CHECK(client.delay == 4000);
+    CHECK(f.net->closes >= 2);
+    f.net->failReads = false;
+    client.next = 0;
+    client.pump(false); // background: closes the stream, then reports status
+    CHECK(f.net->writes.contains(f.root + "/status.json"));
 }
 
 TEST_CASE("a captive-portal page or any malformed 200 is a failure, never an empty record") {

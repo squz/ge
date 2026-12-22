@@ -7,8 +7,13 @@ multiple games never choose a tenant or enable production grants.
 - On iOS and Android, compile src/dropship/{api,client,operations,protocol}.cpp
   and the platform file (apple.mm with ARC and Security plus
   environment_apple.swift, or android.cpp with SDL and the ge.Dropship Java
-  class from android-shared). Use C++20 and include ge/include and
-  ge/vendor/include. Keep ge.Dropship if using R8.
+  class). Use C++20 and include ge/include and ge/vendor/include. Keep
+  ge.Dropship if using R8.
+- ge.Dropship lives in its own source set, android-shared/src/dropship/java,
+  never in android-shared/src/main/java, so the template's default source
+  directories do not put it in a build. Add that directory only to the
+  variants that compile Dropship (a beta build) and have the release check
+  assert that `Lge/Dropship;` is absent from a production DEX.
 - For grants, explicitly set GE_DROPSHIP_GRANTS=1 in Make or define it for
   those translation units on mobile. Otherwise release builds omit grant
   handling. Define DEBUG=1 only for development (build_project.rb does so
