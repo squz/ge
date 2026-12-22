@@ -130,6 +130,28 @@ class AndroidTemplate(unittest.TestCase):
             self.assertIn(f"'{var}'", gradle)
         self.assertIn('bundleRelease needs the Play upload key', gradle)
 
+    def test_dev_identity_applied_below_the_android_block(self):
+        # 🎯T252: debug and releaseDev are APP_ID.dev; the script reads the
+        # finished buildTypes, so it must be applied after the android block.
+        root, gradle = self.generate(iap=False)
+        applied = re.search(r'apply from: "\$\{rootDir\}/(\S+?)/tools/android-dev-identity\.gradle"', gradle)
+        self.assertIsNotNone(applied, 'template does not apply the dev identity script')
+        self.assertGreater(applied.start(), gradle.index('android {'))
+        self.assertGreater(applied.start(), gradle.rindex('\n}\n', 0, gradle.index('syncAssets')))
+        self.assertTrue((GE / 'tools/android-dev-identity.gradle').is_file())
+
+    def test_dev_identity_never_touches_release(self):
+        script = (GE / 'tools/android-dev-identity.gradle').read_text()
+        # The suffix is set exactly twice: debug and releaseDev.
+        self.assertEqual(len(re.findall(r'applicationIdSuffix\s*=', script)), 2)
+        self.assertRegex(script, r"debug \{\s*applicationIdSuffix")
+        self.assertRegex(script, r"releaseDev \{\s*initWith\(release\)\s*applicationIdSuffix")
+        # The debug key signs releaseDev only; the store release never gets it.
+        self.assertEqual(len(re.findall(r'signingConfigs\.debug', script)), 1)
+        self.assertNotRegex(script, r'(?m)^\s*release\s*\{')
+        # Both directions fail configuration.
+        self.assertIn("must be exactly", script)
+
     def test_billing_is_opt_in(self):
         root, gradle = self.generate(iap=False)
         self.assertIn('geIap=false', (root / 'gradle.properties').read_text())

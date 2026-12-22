@@ -7,7 +7,14 @@
 // Usage:
 //   ge-icon-gen --svg <path> [--ios-out <appiconset-dir>]
 //                            [--android-res-out <res-dir>]
-//                            [--bg-color <#RRGGBB>]
+//                            [--bg-color <#RRGGBB>] [--badge]
+//
+// --badge stamps the dev mark (🎯T252) on every icon: an orange disc with a
+// white wrench and a thin dark ring, top-right. Used for the debug icons that
+// sit beside the store app (`make ge/app-icons` writes them to
+// android/app/src/debug/res and AppIconDev.appiconset). Adaptive foregrounds
+// keep the whole disc inside the 66dp safe circle; the iOS master keeps it
+// inside the system squircle. The output directories get a .gitignore.
 //
 // At least one of --ios-out / --android-res-out is required.
 //
@@ -36,6 +43,8 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -52,7 +61,7 @@ void usage(const char* argv0) {
     std::fprintf(stderr,
         "Usage: %s --svg <path> [--ios-out <appiconset-dir>]\n"
         "                       [--android-res-out <res-dir>]\n"
-        "                       [--bg-color <#RRGGBB>]\n",
+        "                       [--bg-color <#RRGGBB>] [--badge]\n",
         argv0);
 }
 
@@ -146,17 +155,78 @@ bool writePngRgb(const std::string& path,
     return stbi_write_png(path.c_str(), w, h, 3, rgb.data(), w * 3) != 0;
 }
 
+
+// ── Dev badge (🎯T252) ────────────────────────────────────────────────────
+// One SVG draws the whole mark: dark ring, orange disc, white wrench (a bar
+// with an open-end jaw, rotated 45° so the jaw points to the top-right). The
+// jaw's opening is painted in the disc colour, which is what lies behind it.
+const char* kBadgeSvg = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <circle cx="50" cy="50" r="50" fill="#1C1C1E"/>
+  <circle cx="50" cy="50" r="44" fill="#FF8A00"/>
+  <g transform="rotate(45 50 50)">
+    <rect x="43.5" y="37" width="13" height="46" rx="6.5" fill="#FFFFFF"/>
+    <circle cx="50" cy="31" r="16" fill="#FFFFFF"/>
+    <rect x="43" y="10" width="14" height="21" fill="#FF8A00"/>
+  </g>
+</svg>)SVG";
+
+// Where the badge sits, as fractions of the icon edge (centre x/y) and its
+// diameter. The caller picks the set that suits the icon's mask.
+struct BadgePlace { double cx, cy, diameter; };
+
+// Alpha-composite the badge over a PREMULTIPLIED RGBA buffer.
+bool stampBadge(std::vector<uint8_t>& premul, int w, int h, const BadgePlace& place) {
+    const int dia = std::max(1, static_cast<int>(std::lround(place.diameter * w)));
+    auto badge = ge::rasterizeSvgToPixels(kBadgeSvg, dia, dia);
+    if (badge.isNull()) {
+        std::fprintf(stderr, "icon-gen: badge rasterize failed at %d px\n", dia);
+        return false;
+    }
+    const int x0 = static_cast<int>(std::lround(place.cx * w - dia / 2.0));
+    const int y0 = static_cast<int>(std::lround(place.cy * h - dia / 2.0));
+    for (int y = 0; y < dia; ++y) {
+        for (int x = 0; x < dia; ++x) {
+            const int dx = x0 + x, dy = y0 + y;
+            if (dx < 0 || dy < 0 || dx >= w || dy >= h) continue;
+            const uint8_t* s = &badge.rgba[(static_cast<size_t>(y) * dia + x) * 4];
+            uint8_t*       d = &premul[(static_cast<size_t>(dy) * w + dx) * 4];
+            const uint32_t inv = 255 - s[3];
+            for (int c = 0; c < 4; ++c)
+                d[c] = static_cast<uint8_t>(std::min<uint32_t>(255, s[c] + (d[c] * inv + 127) / 255));
+        }
+    }
+    return true;
+}
+
+// Badge placement per icon kind. Diameters and offsets keep the whole disc
+// (ring included) inside each mask:
+//  - iOS 1024 master: the system squircle, whose corner on the 45° diagonal is
+//    ~0.615 × edge from the centre. Centre 0.272 × edge along each axis, radius
+//    0.19 → 0.385 + 0.19 = 0.575 < 0.615.
+//  - Android adaptive foreground (432 px canvas, 108dp): only the centre 66dp
+//    circle (radius 132 px) is safe. Centre (56.6, -56.6) px from the middle,
+//    i.e. 80 px away, radius 48 → 80 + 48 = 128 < 132.
+//  - Android legacy / round mipmaps: round launchers crop to the inscribed
+//    circle (radius 0.5 × edge). Centre 0.212 × edge along each axis, i.e.
+//    0.30 away, radius 0.19 → 0.49 < 0.5.
+constexpr BadgePlace kBadgeIos     {0.772, 0.228, 0.38};
+constexpr BadgePlace kBadgeLegacy  {0.5 + 0.212, 0.5 - 0.212, 0.38};
+constexpr double kAdaptiveCanvas   = 432.0;
+constexpr BadgePlace kBadgeAdaptive{0.5 + 56.6 / kAdaptiveCanvas, 0.5 - 56.6 / kAdaptiveCanvas,
+                                    96.0 / kAdaptiveCanvas};
+
 // `opaque` (🎯T138): write 3-channel RGB with NO alpha channel — required for
 // the iOS App Store marketing icon. Default false keeps the RGBA channel, which
 // Android round / adaptive icons need (transparent corners / a masked layer).
 bool rasterToPng(const std::string& svg, int size, const std::string& outPath,
-                 bool opaque = false) {
+                 bool opaque = false, const BadgePlace* badge = nullptr) {
     auto pixels = ge::rasterizeSvgToPixels(svg, size, size);
     if (pixels.isNull()) {
         std::fprintf(stderr, "icon-gen: rasterizeSvgToPixels failed at %d×%d for %s\n",
                      size, size, outPath.c_str());
         return false;
     }
+    if (badge && !stampBadge(pixels.rgba, pixels.width, pixels.height, *badge)) return false;
     unpremultiply(pixels.rgba);
     const bool ok = opaque
         ? writePngRgb(outPath, flattenToRgb(pixels.rgba, pixels.width, pixels.height),
@@ -173,7 +243,8 @@ bool rasterToPng(const std::string& svg, int size, const std::string& outPath,
 // (canvasPx). Visible content occupies (72/108) × canvasPx ≈ 0.667 × canvasPx.
 bool rasterToAdaptiveForeground(const std::string& svg,
                                 int canvasPx,
-                                const std::string& outPath) {
+                                const std::string& outPath,
+                                bool badge = false) {
     const int innerPx = (canvasPx * 72 + 54) / 108;  // round to nearest
     auto pixels = ge::rasterizeSvgToPixels(svg, innerPx, innerPx);
     if (pixels.isNull()) {
@@ -181,10 +252,11 @@ bool rasterToAdaptiveForeground(const std::string& svg,
                      innerPx, innerPx);
         return false;
     }
-    unpremultiply(pixels.rgba);
 
     // Compose into a transparent canvasPx × canvasPx buffer with the inner
-    // image centered. Padding is fully transparent (rgba = 0,0,0,0).
+    // image centered. Padding is fully transparent (rgba = 0,0,0,0). Still
+    // premultiplied here, so the badge can be composited before the PNG's
+    // un-premultiply.
     std::vector<uint8_t> canvas(static_cast<size_t>(canvasPx) * canvasPx * 4, 0);
     const int offset = (canvasPx - innerPx) / 2;
     for (int y = 0; y < innerPx; ++y) {
@@ -193,6 +265,8 @@ bool rasterToAdaptiveForeground(const std::string& svg,
                            + (static_cast<size_t>(y + offset) * canvasPx + offset) * 4;
         std::memcpy(dst, src, static_cast<size_t>(innerPx) * 4);
     }
+    if (badge && !stampBadge(canvas, canvasPx, canvasPx, kBadgeAdaptive)) return false;
+    unpremultiply(canvas);
     return writePng(outPath, canvas, canvasPx, canvasPx);
 }
 
@@ -237,7 +311,17 @@ std::string solidColourDrawableXml(const std::string& hex) {
     return oss.str();
 }
 
-bool generateIos(const std::string& svg, const std::string& outDir) {
+// Badged icons are build output (🎯T252): keep them out of the game's git
+// status without asking the game to carry an ignore rule.
+bool writeGeneratedGitignore(const std::string& dir) {
+    if (!writeFile(dir + "/.gitignore", "*\n")) {
+        std::fprintf(stderr, "icon-gen: failed to write %s/.gitignore\n", dir.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool generateIos(const std::string& svg, const std::string& outDir, bool badge) {
     if (!mkpath(outDir)) {
         std::fprintf(stderr, "icon-gen: cannot create %s\n", outDir.c_str());
         return false;
@@ -245,7 +329,9 @@ bool generateIos(const std::string& svg, const std::string& outDir) {
     // 🎯T138 opaque=true: NO alpha channel — App Store validation rejects any
     // alpha on the 1024 marketing icon. This is the only iOS icon (single-source
     // appiconset), so it's the whole iOS surface; Android keeps its alpha.
-    if (!rasterToPng(svg, 1024, outDir + "/icon.png", /*opaque=*/true)) return false;
+    if (!rasterToPng(svg, 1024, outDir + "/icon.png", /*opaque=*/true,
+                     badge ? &kBadgeIos : nullptr)) return false;
+    if (badge && !writeGeneratedGitignore(outDir)) return false;
     if (!writeFile(outDir + "/Contents.json", kIosContentsJson)) {
         std::fprintf(stderr, "icon-gen: failed to write %s/Contents.json\n", outDir.c_str());
         return false;
@@ -255,7 +341,9 @@ bool generateIos(const std::string& svg, const std::string& outDir) {
 
 bool generateAndroid(const std::string& svg,
                      const std::string& resDir,
-                     const std::string& bgHex) {
+                     const std::string& bgHex,
+                     bool badge) {
+    const BadgePlace* legacyBadge = badge ? &kBadgeLegacy : nullptr;
     struct Density { const char* name; int px; };
     const Density densities[] = {
         {"mdpi",     48},
@@ -268,8 +356,8 @@ bool generateAndroid(const std::string& svg,
     // Legacy mipmap PNGs (square, full-bleed).
     for (const auto& d : densities) {
         const std::string mipDir = resDir + "/mipmap-" + d.name;
-        if (!rasterToPng(svg, d.px, mipDir + "/ic_launcher.png")) return false;
-        if (!rasterToPng(svg, d.px, mipDir + "/ic_launcher_round.png")) return false;
+        if (!rasterToPng(svg, d.px, mipDir + "/ic_launcher.png", false, legacyBadge)) return false;
+        if (!rasterToPng(svg, d.px, mipDir + "/ic_launcher_round.png", false, legacyBadge)) return false;
     }
 
     // Adaptive foreground at xxxhdpi (432px = 108dp × 4). The visible
@@ -278,7 +366,7 @@ bool generateAndroid(const std::string& svg,
     // crops the padding, not the icon. Without this the squircle /
     // round mask bites into corner content.
     if (!rasterToAdaptiveForeground(
-            svg, 432, resDir + "/drawable/ic_launcher_foreground.png")) {
+            svg, 432, resDir + "/drawable/ic_launcher_foreground.png", badge)) {
         return false;
     }
 
@@ -298,6 +386,7 @@ bool generateAndroid(const std::string& svg,
         return false;
     }
 
+    if (badge && !writeGeneratedGitignore(resDir)) return false;
     return true;
 }
 
@@ -305,6 +394,7 @@ bool generateAndroid(const std::string& svg,
 
 int main(int argc, char** argv) {
     std::string svgPath, iosOut, androidResOut, bgColor = "#FFFFFF";
+    bool badge = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -319,6 +409,7 @@ int main(int argc, char** argv) {
         else if (arg == "--ios-out")         iosOut        = next("--ios-out");
         else if (arg == "--android-res-out") androidResOut = next("--android-res-out");
         else if (arg == "--bg-color")        bgColor       = next("--bg-color");
+        else if (arg == "--badge")           badge         = true;
         else if (arg == "-h" || arg == "--help") { usage(argv[0]); return 0; }
         else {
             std::fprintf(stderr, "icon-gen: unknown argument %s\n", arg.c_str());
@@ -357,11 +448,11 @@ int main(int argc, char** argv) {
 
     if (!iosOut.empty()) {
         std::printf("icon-gen: iOS → %s\n", iosOut.c_str());
-        if (!generateIos(svg, iosOut)) return 1;
+        if (!generateIos(svg, iosOut, badge)) return 1;
     }
     if (!androidResOut.empty()) {
         std::printf("icon-gen: Android → %s\n", androidResOut.c_str());
-        if (!generateAndroid(svg, androidResOut, normaliseColour(bgColor))) return 1;
+        if (!generateAndroid(svg, androidResOut, normaliseColour(bgColor), badge)) return 1;
     }
 
     std::printf("icon-gen: done.\n");

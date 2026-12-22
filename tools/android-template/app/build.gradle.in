@@ -156,3 +156,9 @@ dependencies {
         implementation 'com.android.billingclient:billing:8.3.0'
     }
 }
+
+// ── Dev identity (🎯T252) ───────────────────────────────────────────────
+// Debug and releaseDev installs are `<id>.dev`, named "<app_name> Dev", with a
+// badged icon, so they sit beside the Play app. Release keeps the bare id.
+// Must stay below the android { } block.
+apply from: "${rootDir}/__GE_REL__/tools/android-dev-identity.gradle"

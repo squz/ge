@@ -775,6 +775,39 @@ ge/app-icons: $(ge/ICON_GEN) $(ge/APP_ICON_SVG)
 	    --ios-cmakelists "$(ge/APP_ICON_IOS_CMAKELISTS)" \
 	    --android-manifest "$(ge/APP_ICON_ANDROID_MANIFEST)"
 
+# dev-icons (🎯T252) — the badged icon set for dev installs: the production icon
+# plus an orange disc with a white wrench, top-right. Written to
+# android/app/src/debug/res (picked up by the debug and releaseDev build types)
+# and ios/Assets.xcassets/AppIconDev.appiconset (picked up by development
+# signing). Both directories ignore themselves in git, so the store icons the
+# game commits stay clean. A game with no icons/icon.svg has no dev icons; it
+# is told apart by its name alone. Stamped, so unchanged inputs cost nothing.
+ge/APP_ICON_IOS_DEV_OUT         ?= ios/Assets.xcassets/AppIconDev.appiconset
+ge/APP_ICON_ANDROID_DEV_RES_OUT ?= android/app/src/debug/res
+ge/DEV_ICON_STAMP = $(BUILD_DIR)/ge-dev-icons.stamp
+
+$(ge/DEV_ICON_STAMP): $(ge/ICON_GEN) $(ge/APP_ICON_SVG)
+	@mkdir -p $(@D)
+	$(ge/ICON_GEN) --badge \
+	    --svg "$(ge/APP_ICON_SVG)" \
+	    --ios-out "$(ge/APP_ICON_IOS_DEV_OUT)" \
+	    --android-res-out "$(ge/APP_ICON_ANDROID_DEV_RES_OUT)" \
+	    --bg-color "$(ge/APP_ICON_BG_COLOR)"
+	@touch $@
+
+.PHONY: ge/dev-icons
+ge/dev-icons: $(if $(wildcard $(ge/APP_ICON_SVG)),$(ge/DEV_ICON_STAMP))
+	@if [ -f "$(ge/APP_ICON_SVG)" ] && \
+	    [ ! -f "$(ge/APP_ICON_ANDROID_DEV_RES_OUT)/drawable/ic_launcher_foreground.png" -o \
+	      ! -f "$(ge/APP_ICON_IOS_DEV_OUT)/icon.png" ]; then \
+	    rm -f "$(ge/DEV_ICON_STAMP)"; $(MAKE) "$(ge/DEV_ICON_STAMP)"; \
+	fi
+
+# Fail the build when an artifact carries the other lane's identity (🎯T252):
+# dev installs are APP_ID.dev, store artifacts are exactly APP_ID. Reads the id
+# back from the built artifact (tools/check_app_identity.py).
+ge/check-identity = python3 $(ge)/tools/check_app_identity.py --app-id "$(APP_ID)"
+
 # ────────────────────────────────────────────────
 # Unit tests (doctest)
 #
@@ -913,14 +946,15 @@ ge/ios: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 # ── Consuming app's Android build ──────────────────────────────────
 
 .PHONY: ge/android
-ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES)
+ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES) ge/dev-icons
 	@if [ ! -d android ]; then \
 	    echo "android/ not found — run 'make ge/android-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
 	$(call ge/ensure-prebuilt,--debug android-arm64)
 	cd android && ./gradlew assembleDebug
-	@echo "APK: android/app/build/outputs/apk/debug/app-debug.apk"
+	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/debug/app-debug.apk
+	@echo "APK: android/app/build/outputs/apk/debug/app-debug.apk ($(APP_ID).dev, installs beside the store app)"
 
 # ── Consuming app's web build (🎯T157) ─────────────────────────────
 #
@@ -1138,6 +1172,7 @@ ge/ios-device-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	    -derivedDataPath build-device \
 	    -allowProvisioningUpdates \
 	    build
+	@$(ge/check-identity) --lane store ios-app ios/build-device/Build/Products/Release-iphoneos
 
 # ── iOS physical-device DEVELOPMENT build (deploy to your own devices) ─
 # `make ge/ios-device` builds a Debug, development-signed .app for installing
@@ -1148,7 +1183,7 @@ ge/ios-device-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 # enroll a brand-new UDID — use `make ge/ios-register-devices` first (🎯T110).
 # Optional: REGISTER_DEVICES=1 make ge/ios-device  enrolls then builds.
 .PHONY: ge/ios-device
-ge/ios-device: $(APP_SHADERS) $(ge/RENDER_SHADERS)
+ge/ios-device: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 	@if [ ! -d ios ]; then \
 	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
@@ -1165,6 +1200,28 @@ ge/ios-device: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	    -derivedDataPath build-device-dev \
 	    -allowProvisioningUpdates \
 	    build
+	@$(ge/check-identity) --lane dev ios-app ios/build-device-dev/Build/Products/Debug-iphoneos
+
+# Release configuration, dev identity (🎯T252): what lab and matrix cells
+# install when they want release timing on a device that may carry the App
+# Store app. Same signing as `ge/ios-device` (Automatic, Apple Development), so
+# the id is APP_ID.dev, the name "<name> Dev" and the icon badged.
+.PHONY: ge/ios-device-release-dev
+ge/ios-device-release-dev: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
+	@if [ ! -d ios ]; then \
+	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
+	    exit 1; \
+	fi
+	$(call ge/ensure-prebuilt,ios-arm64)
+	$(call ge/ensure-sdl,ios-arm64)
+	GE_IOS_SIGNING=development bundle exec ruby ios/project.rb
+	cd ios && xcodebuild \
+	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
+	    -configuration Release -destination "generic/platform=iOS" \
+	    -derivedDataPath build-device-dev \
+	    -allowProvisioningUpdates \
+	    build
+	@$(ge/check-identity) --lane dev ios-app ios/build-device-dev/Build/Products/Release-iphoneos
 
 # ── iOS device enrollment (Developer Portal) — 🎯T110 ────────────────
 # Headless UDID registration via ASC API key + fastlane register_devices.
@@ -1198,7 +1255,23 @@ ge/android-release: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_
 	fi
 	$(call ge/ensure-prebuilt,android-arm64)
 	cd android && ./gradlew assembleRelease
+	@$(ge/check-identity) --lane store android-apk android/app/build/outputs/apk/release/app-release-unsigned.apk
 	@echo "APK: android/app/build/outputs/apk/release/app-release-unsigned.apk"
+
+# Release flags, dev identity (🎯T252): what lab and matrix cells install when
+# they want release timing on a device that may carry the Play app. Same code
+# as `ge/android-release`; id APP_ID.dev, signed by the local debug key, with
+# the dev name and badged icon. Never the Play bundle.
+.PHONY: ge/android-release-dev
+ge/android-release-dev: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES) ge/dev-icons
+	@if [ ! -d android ]; then \
+	    echo "android/ not found — run 'make ge/android-init APP_ID=... APP_NAME=...' first"; \
+	    exit 1; \
+	fi
+	$(call ge/ensure-prebuilt,android-arm64)
+	cd android && ./gradlew assembleReleaseDev
+	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/releaseDev/app-releaseDev.apk
+	@echo "APK: android/app/build/outputs/apk/releaseDev/app-releaseDev.apk ($(APP_ID).dev)"
 
 # Signed Play App Bundle. Laptop: materializes the upload key from the
 # macOS keychain (ANDROID_KEYSTORE_KEYCHAIN_ACCOUNT). CI: ANDROID_KEYSTORE_PATH
@@ -1209,6 +1282,7 @@ ge/android-bundle: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_S
 	$(call ge/ensure-prebuilt,android-arm64)
 	@$(ge)/tools/android-with-upload-key.sh --require ./gradlew :app:bundleRelease
 	@python3 $(ge)/tools/check_android_config.py android/app/build/outputs/bundle/release/app-release.aab
+	@$(ge/check-identity) --lane store android-aab android/app/build/outputs/bundle/release/app-release.aab
 	@echo "AAB: android/app/build/outputs/bundle/release/app-release.aab"
 
 # ────────────────────────────────────────────────

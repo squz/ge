@@ -23,8 +23,15 @@
 #                       passively (is the app installed? is it running?).
 #                         iOS:     path to .app bundle
 #                         Android: path to .apk file
-#   --bundle-id <id>    App bundle identifier / package name
-#                       (default: com.squz.yourworld2)
+#   --bundle-id <id>    App bundle identifier / package name. With --install it
+#                       is read from the artifact; a --bundle-id that disagrees
+#                       fails. Required without --install.
+#   --store-id <id>     The game's store id (default: APP_ID from ./Makefile).
+#                       --install refuses an artifact with this id, and any
+#                       device-built iOS .app without a .dev id: a store-id
+#                       build would replace the Play / App Store app on the
+#                       device (🎯T252). Install a dev build instead
+#                       (`make ge/android`, `make ge/ios-device`).
 #   --stream-port <port>   stream-relay port (spyder serve; default: 3030)
 #   --timeout <secs>    Max seconds to wait for player connection (default: 15)
 #   --server-pid <pid>  Game server PID to verify is running
@@ -54,7 +61,8 @@ set -euo pipefail
 # Defaults
 DEVICE=""
 INSTALL=""
-BUNDLE_ID="com.squz.yourworld2"
+BUNDLE_ID=""
+STORE_ID=""
 STREAM_PORT=3030
 TIMEOUT=15
 SERVER_PID=""
@@ -67,6 +75,7 @@ while [[ $# -gt 0 ]]; do
         --install)     INSTALL="$2"; shift 2 ;;
         --bundle-id)   BUNDLE_ID="$2"; shift 2 ;;
         --package)     BUNDLE_ID="$2"; shift 2 ;;  # Android alias
+        --store-id)    STORE_ID="$2"; shift 2 ;;
         --stream-port)    STREAM_PORT="$2"; shift 2 ;;
         --timeout)     TIMEOUT="$2"; shift 2 ;;
         --server-pid)  SERVER_PID="$2"; shift 2 ;;
@@ -95,6 +104,66 @@ info() { echo "  ....  $1"; }
 if ! command -v spyder &>/dev/null; then
     echo "Error: spyder CLI not found in PATH"
     echo "Install spyder from https://github.com/marcelocantos/spyder"
+    exit 1
+fi
+
+# ── Identity of what we install (🎯T252) ─────────────────────────────
+
+# Print the app id baked into a .apk or .app. Read from the artifact, never
+# from a variable, so a mislabelled build cannot slip through.
+artifact_bundle_id() {
+    local artifact="$1"
+    case "$artifact" in
+        *.apk)
+            local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+            local aapt2="" candidate
+            for candidate in "$sdk"/build-tools/*/aapt2; do
+                [[ -x "$candidate" ]] && aapt2="$candidate"   # glob sorts; keep the newest
+            done
+            [[ -n "$aapt2" ]] || aapt2=$(command -v aapt2 || true)
+            [[ -n "$aapt2" ]] || return 1
+            "$aapt2" dump badging "$artifact" 2>/dev/null \
+                | sed -nE "s/^package: name='([^']+)'.*/\1/p" | head -1
+            ;;
+        *.app|*.app/)
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${artifact%/}/Info.plist" 2>/dev/null
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+if [[ -n "$INSTALL" ]]; then
+    if [[ ! -e "$INSTALL" ]]; then
+        echo "Error: build artifact not found: $INSTALL"
+        exit 1
+    fi
+    ARTIFACT_ID=$(artifact_bundle_id "$INSTALL" || true)
+    if [[ -z "$ARTIFACT_ID" ]]; then
+        echo "Error: cannot read the app id from $INSTALL (need a .apk with aapt2, or a .app)"
+        exit 1
+    fi
+    if [[ -z "$STORE_ID" && -f Makefile ]]; then
+        STORE_ID=$(sed -nE 's/^[[:space:]]*APP_ID[[:space:]]*:?=[[:space:]]*([^[:space:]#]+).*/\1/p' Makefile | head -1)
+    fi
+    ARTIFACT_PLATFORM=""
+    if [[ "$INSTALL" == *.app || "$INSTALL" == *.app/ ]]; then
+        ARTIFACT_PLATFORM=$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "${INSTALL%/}/Info.plist" 2>/dev/null || true)
+    fi
+    if [[ ( -n "$STORE_ID" && "$ARTIFACT_ID" == "$STORE_ID" ) \
+          || ( "$ARTIFACT_PLATFORM" == "iphoneos" && "$ARTIFACT_ID" != *.dev ) ]]; then
+        echo "Error: $INSTALL has the store id '$ARTIFACT_ID'; installing it would replace the"
+        echo "       Play / App Store app on the device. Install a dev build instead:"
+        echo "       make ge/android (debug APK) or make ge/ios-device (development-signed .app)."
+        exit 1
+    fi
+    if [[ -n "$BUNDLE_ID" && "$BUNDLE_ID" != "$ARTIFACT_ID" ]]; then
+        echo "Error: --bundle-id '$BUNDLE_ID' does not match the artifact's id '$ARTIFACT_ID'."
+        echo "       A dev build is '<store id>.dev'; pass that, or omit --bundle-id."
+        exit 1
+    fi
+    BUNDLE_ID="$ARTIFACT_ID"
+elif [[ -z "$BUNDLE_ID" ]]; then
+    echo "Error: --bundle-id is required without --install"
     exit 1
 fi
 

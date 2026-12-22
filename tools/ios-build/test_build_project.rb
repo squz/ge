@@ -387,6 +387,53 @@ class BuildProjectTest < Minitest::Test
     assert_equal '-', bs['CODE_SIGN_IDENTITY[sdk=iphonesimulator*]']
   end
 
+  # 🎯T252: a development build is its own app beside the App Store one.
+  def write_info_plist
+    File.write(File.join(@ios_dir, 'Info.plist'), <<~PLIST)
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+      <plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+        <key>CFBundleDisplayName</key><string>Test App</string>
+      </dict></plist>
+    PLIST
+  end
+
+  def test_development_signing_derives_the_dev_identity
+    write_info_plist
+    FileUtils.mkdir_p(File.join(@ios_dir, 'Assets.xcassets/AppIconDev.appiconset'))
+    bs = app_build_settings(build(resources: [], signing: :development))
+    assert_equal 'com.example.testapp.dev', bs['PRODUCT_BUNDLE_IDENTIFIER']
+    assert_equal 'AppIconDev', bs['ASSETCATALOG_COMPILER_APPICON_NAME']
+    assert_equal '.ge-dev/Info.plist', bs['INFOPLIST_FILE']
+    plist = Xcodeproj::Plist.read_from_path(File.join(@ios_dir, '.ge-dev/Info.plist'))
+    assert_equal 'TestApp Dev', plist['CFBundleDisplayName']
+    assert_equal '$(PRODUCT_BUNDLE_IDENTIFIER)', plist['CFBundleIdentifier']
+    # The copy ignores itself so a game's git status stays clean.
+    assert_equal "*\n", File.read(File.join(@ios_dir, '.ge-dev/.gitignore'))
+    # The game's own plist keeps the store name.
+    assert_equal 'Test App',
+                 Xcodeproj::Plist.read_from_path(File.join(@ios_dir, 'Info.plist'))['CFBundleDisplayName']
+  end
+
+  def test_development_signing_keeps_the_store_icon_when_no_dev_icon_exists
+    write_info_plist
+    bs = app_build_settings(build(resources: [], signing: :development))
+    assert_equal 'com.example.testapp.dev', bs['PRODUCT_BUNDLE_IDENTIFIER']
+    assert_equal 'AppIcon', bs['ASSETCATALOG_COMPILER_APPICON_NAME']
+  end
+
+  def test_appstore_signing_keeps_the_store_identity
+    write_info_plist
+    FileUtils.mkdir_p(File.join(@ios_dir, 'Assets.xcassets/AppIconDev.appiconset'))
+    bs = app_build_settings(build(resources: []))
+    assert_equal 'com.example.testapp', bs['PRODUCT_BUNDLE_IDENTIFIER']
+    refute bs['PRODUCT_BUNDLE_IDENTIFIER'].end_with?('.dev')
+    assert_equal 'AppIcon', bs['ASSETCATALOG_COMPILER_APPICON_NAME']
+    assert_equal 'Info.plist', bs['INFOPLIST_FILE']
+    refute File.exist?(File.join(@ios_dir, '.ge-dev'))
+  end
+
   def test_signing_mode_resolves_from_env_when_not_passed
     ENV['GE_IOS_SIGNING'] = 'development'
     bs = app_build_settings(build(resources: []))

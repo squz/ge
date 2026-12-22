@@ -411,6 +411,13 @@ if [[ -z "$APP_ID" && ("$PLATFORM" == "ios" || "$PLATFORM" == "android") ]]; the
     exit 2
 fi
 
+# 🎯T252 Dev identity. Device and emulator installs here come from
+# `make ge/android`, `ge/android-release-dev` and `ge/ios-device-release-dev`.
+# Those carry the id APP_ID.dev and so sit beside a Play / App Store install
+# of the same game instead of replacing it. iOS simulator cells keep APP_ID: no
+# store app is installed on a simulator.
+DEV_APP_ID="${APP_ID:+$APP_ID.dev}"
+
 # ── Artifacts dir ───────────────────────────────────────────────────
 
 ARTIFACTS_ROOT="${TMPDIR:-/tmp}/ge-matrix-$$"
@@ -1108,6 +1115,10 @@ android_get_activity() {
             | head -1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
     fi
     [[ -z "$activity_raw" ]] && activity_raw=".${APP_DISPLAY_NAME}Activity"
+    # A relative class name (".Foo") resolves against the manifest namespace,
+    # which is the store id. `am start -n pkg/.Foo` would resolve it against
+    # the installed package instead, and APP_ID.dev has no such class.
+    [[ "$activity_raw" == .* ]] && activity_raw="${APP_ID}${activity_raw}"
     echo "${pkg}/${activity_raw}"
 }
 
@@ -1147,7 +1158,7 @@ ios_device_terminate_app() {
 import sys, json
 d = json.load(open('$tmpfile'))
 procs = d.get('result', {}).get('runningProcesses', [])
-app_name = '$bundle_id'.split('.')[-1].lower()
+app_name = '$bundle_id'.removesuffix('.dev').split('.')[-1].lower()
 matches = [p for p in procs if '$bundle_id' in str(p.get('executable', ''))
            or ('/' + app_name + '.app/') in str(p.get('executable', '')).lower()
            or str(p.get('executable', '')).lower().endswith('/' + app_name)]
@@ -1553,7 +1564,7 @@ cold_launch_ios_device() {
 import sys, json
 d = json.load(open('$tmpfile'))
 procs = d.get('result', {}).get('runningProcesses', [])
-app_name = '$bundle_id'.split('.')[-1].lower()
+app_name = '$bundle_id'.removesuffix('.dev').split('.')[-1].lower()
 matches = [p for p in procs if '$bundle_id' in str(p.get('executable', ''))
            or ('/' + app_name + '.app/') in str(p.get('executable', '')).lower()
            or str(p.get('executable', '')).lower().endswith('/' + app_name)]
@@ -2218,9 +2229,12 @@ build_android_debug() {
     ( cd "$APP_DIR" && run make ge/android ) || return 1
 }
 
+# Release flags, dev identity: signed by Gradle with the local debug key, id
+# APP_ID.dev (🎯T252). `make ge/android-release` is the store-id APK, which
+# no device cell may install.
 build_android_release() {
-    echo "  … building Android release (make ge/android-release) …"
-    ( cd "$APP_DIR" && run make ge/android-release ) || return 1
+    echo "  … building Android release, dev identity (make ge/android-release-dev) …"
+    ( cd "$APP_DIR" && run make ge/android-release-dev ) || return 1
 }
 
 build_android() {
@@ -2241,9 +2255,11 @@ find_ios_sim_app() {
     find_ios_sim_app_release
 }
 
+# Release configuration, development signing, id APP_ID.dev (🎯T252).
+# `make ge/ios-device-release` is the App Store-signed, store-id build.
 build_ios_device_release() {
-    echo "  … building iOS device release (make ge/ios-device-release) …"
-    ( cd "$APP_DIR" && run make ge/ios-device-release ) || return 1
+    echo "  … building iOS device release, dev identity (make ge/ios-device-release-dev) …"
+    ( cd "$APP_DIR" && run make ge/ios-device-release-dev ) || return 1
 }
 
 build_ios_device_player() {
@@ -2252,8 +2268,8 @@ build_ios_device_player() {
 }
 
 find_ios_device_app_release() {
-    find "$APP_DIR/ios/build" -name "*.app" -path "*Release-iphoneos*" \
-        2>/dev/null | head -1
+    find "$APP_DIR/ios/build-device-dev/Build/Products" -maxdepth 2 -name "*.app" \
+        -path "*Release-iphoneos*" 2>/dev/null | head -1
 }
 
 find_ios_device_player_app() {
@@ -2265,35 +2281,11 @@ find_android_apk_debug() {
     echo "$APP_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
 }
 
-# The release build type signs only with the Play upload key (🎯T225); with no
-# key in the environment Gradle writes app-release-unsigned.apk, which no
-# device installs. Sign a copy with the local debug key for the cell. The
-# product's own output is left untouched.
+# The releaseDev build type is the release build signed with the debug key and
+# the .dev id (🎯T252), so there is nothing to re-sign: re-signing the store-id
+# release APK with the debug key is the collision this replaced.
 find_android_apk_release() {
-    local unsigned="$APP_DIR/android/app/build/outputs/apk/release/app-release-unsigned.apk"
-    local signed="$APP_DIR/android/app/build/outputs/apk/release/app-release.apk"
-    if [[ -f "$signed" ]]; then echo "$signed"; return 0; fi
-    [[ -f "$unsigned" ]] || { echo "$unsigned"; return 0; }
-    local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-    local apksigner="" candidate
-    for candidate in "$sdk"/build-tools/*/apksigner; do
-        [[ -x "$candidate" ]] && apksigner="$candidate"   # glob sorts; keep the newest
-    done
-    local keystore="$HOME/.android/debug.keystore"
-    if [[ -z "$apksigner" || ! -f "$keystore" ]]; then
-        echo "find_android_apk_release: need apksigner and $keystore to sign $unsigned" >&2
-        echo "$unsigned"
-        return 0
-    fi
-    local out="$ARTIFACTS/app-release-debugsigned.apk"
-    mkdir -p "$ARTIFACTS"
-    "$apksigner" sign --ks "$keystore" --ks-pass pass:android --key-pass pass:android \
-        --ks-key-alias androiddebugkey --out "$out" "$unsigned" >&2 || {
-        echo "find_android_apk_release: apksigner failed on $unsigned" >&2
-        echo "$unsigned"
-        return 0
-    }
-    echo "$out"
+    echo "$APP_DIR/android/app/build/outputs/apk/releaseDev/app-releaseDev.apk"
 }
 
 find_android_apk() {
@@ -2420,15 +2412,15 @@ run_ios_sim_player() {
 run_ios_device_dist() {
     require_cmd xcrun "xcrun not found — Xcode not installed"
     [[ -d "$APP_DIR/ios" ]] || { fail_check "cold-launch" "no ios/ project (run make ge/ios-init)"; return; }
-    build_ios_device_release || { fail_check "cold-launch" "make ge/ios-device-release failed"; return; }
+    build_ios_device_release || { fail_check "cold-launch" "make ge/ios-device-release-dev failed"; return; }
     local app_path
     app_path=$(find_ios_device_app_release)
-    [[ -n "$app_path" ]] || { fail_check "cold-launch" ".app not found in ios/build/Release-iphoneos"; return; }
+    [[ -n "$app_path" ]] || { fail_check "cold-launch" ".app not found in ios/build-device-dev/Build/Products/Release-iphoneos"; return; }
 
-    cold_launch_ios_device "$APP_ID" "$app_path" "$FORM_FACTOR" || return
-    check_soak_ios_device "$IOS_DEVICE_UDID" "$APP_ID" || true
-    check_bgfg_ios_device "$IOS_DEVICE_UDID" "$APP_ID" || true
-    check_clean_exit_ios_device "$IOS_DEVICE_UDID" "$APP_ID"
+    cold_launch_ios_device "$DEV_APP_ID" "$app_path" "$FORM_FACTOR" || return
+    check_soak_ios_device "$IOS_DEVICE_UDID" "$DEV_APP_ID" || true
+    check_bgfg_ios_device "$IOS_DEVICE_UDID" "$DEV_APP_ID" || true
+    check_clean_exit_ios_device "$IOS_DEVICE_UDID" "$DEV_APP_ID"
     # Post-run device power state probe (🎯T33.4): physical iOS devices can auto-lock.
     post_run_device_power_probe "$IOS_DEVICE_UDID"
 }
@@ -2470,24 +2462,24 @@ run_ios_device_player() {
 run_android_emu_dist() {
     require_cmd adb "adb not found — install Android SDK platform-tools"
     [[ -d "$APP_DIR/android" ]] || { fail_check "cold-launch" "no android/ project (run make ge/android-init)"; return; }
-    build_android_release || { fail_check "cold-launch" "make ge/android-release failed"; return; }
+    build_android_release || { fail_check "cold-launch" "make ge/android-release-dev failed"; return; }
     local apk
     apk=$(find_android_apk_release)
-    [[ -f "$apk" ]] || { fail_check "cold-launch" "release APK not found: $apk"; return; }
+    [[ -f "$apk" ]] || { fail_check "cold-launch" "releaseDev APK not found: $apk"; return; }
     local activity
-    activity=$(android_get_activity "$APP_ID")
+    activity=$(android_get_activity "$DEV_APP_ID")
 
-    cold_launch_android_emu "$APP_ID" "$apk" "$FORM_FACTOR" "$activity" || return
-    check_startup_flash_android "$ANDROID_SERIAL" "$APP_ID" "$activity" || true
-    check_soak_android "$ANDROID_SERIAL" "$APP_ID" || true
-    check_rotation_android_emu "$ANDROID_SERIAL" "$APP_ID" || true
-    check_bgfg_android "$ANDROID_SERIAL" "$APP_ID" "$activity" || true
+    cold_launch_android_emu "$DEV_APP_ID" "$apk" "$FORM_FACTOR" "$activity" || return
+    check_startup_flash_android "$ANDROID_SERIAL" "$DEV_APP_ID" "$activity" || true
+    check_soak_android "$ANDROID_SERIAL" "$DEV_APP_ID" || true
+    check_rotation_android_emu "$ANDROID_SERIAL" "$DEV_APP_ID" || true
+    check_bgfg_android "$ANDROID_SERIAL" "$DEV_APP_ID" "$activity" || true
     # Visual regression: capture at known-stable state (post-soak, post-bg/fg, pre-exit).
     # Uses spyder screenshot + diff against baseline in ~/.spyder/visualdiff/ge-tiltbuggy/<cell>/...
     # On mismatch, exits with code 51 (visual-regression-mismatch).
     # Run 'make update-baselines' in the app directory to refresh baselines.
     visual_regression_check "$ANDROID_SERIAL" "$CELL" || exit 51
-    check_clean_exit_android "$ANDROID_SERIAL" "$APP_ID"
+    check_clean_exit_android "$ANDROID_SERIAL" "$DEV_APP_ID"
     # Post-run device power state probe (🎯T33.4 / 🎯T28.4 AccelSynth cell).
     # Emulators don't auto-lock; spyder returns 'unknown' — treated as no-signal.
     post_run_device_power_probe "$ANDROID_SERIAL"
@@ -2532,13 +2524,13 @@ run_android_device_dist() {
     apk=$(find_android_apk)
     [[ -f "$apk" ]] || { fail_check "cold-launch" "APK not found: $apk"; return; }
     local activity
-    activity=$(android_get_activity "$APP_ID")
+    activity=$(android_get_activity "$DEV_APP_ID")
 
-    cold_launch_android_device "$APP_ID" "$apk" "$FORM_FACTOR" "$activity" || return
-    check_startup_flash_android "$ANDROID_SERIAL" "$APP_ID" "$activity" || true
-    check_soak_android "$ANDROID_SERIAL" "$APP_ID" || true
-    check_bgfg_android "$ANDROID_SERIAL" "$APP_ID" "$activity" || true
-    check_clean_exit_android "$ANDROID_SERIAL" "$APP_ID"
+    cold_launch_android_device "$DEV_APP_ID" "$apk" "$FORM_FACTOR" "$activity" || return
+    check_startup_flash_android "$ANDROID_SERIAL" "$DEV_APP_ID" "$activity" || true
+    check_soak_android "$ANDROID_SERIAL" "$DEV_APP_ID" || true
+    check_bgfg_android "$ANDROID_SERIAL" "$DEV_APP_ID" "$activity" || true
+    check_clean_exit_android "$ANDROID_SERIAL" "$DEV_APP_ID"
     # Post-run device power state probe (🎯T33.4): physical Android devices can auto-lock.
     post_run_device_power_probe "$ANDROID_SERIAL"
 }
@@ -2611,10 +2603,10 @@ run_debug_dist() {
             apk=$(find_android_apk_debug)
             [[ -f "$apk" ]] || { fail_check "cold-launch" "debug APK not found: $apk"; return; }
             local activity
-            activity=$(android_get_activity "$APP_ID")
-            cold_launch_android_emu "$APP_ID" "$apk" "" "$activity" || return
-            check_soak_android "$ANDROID_SERIAL" "$APP_ID" || true
-            check_clean_exit_android "$ANDROID_SERIAL" "$APP_ID"
+            activity=$(android_get_activity "$DEV_APP_ID")
+            cold_launch_android_emu "$DEV_APP_ID" "$apk" "" "$activity" || return
+            check_soak_android "$ANDROID_SERIAL" "$DEV_APP_ID" || true
+            check_clean_exit_android "$ANDROID_SERIAL" "$DEV_APP_ID"
             ;;
     esac
 }

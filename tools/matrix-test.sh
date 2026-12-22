@@ -552,7 +552,9 @@ cell_android_emu_dist() {
         return
     fi
     local adb_cmd="adb -s $online"
-    local pkg="${APP_ID:-com.example.$APP_NAME}"
+    # 🎯T252: `make ge/android` builds the dev install, APP_ID.dev.
+    local store_id="${APP_ID:-com.example.$APP_NAME}"
+    local pkg="$store_id.dev"
 
     ( cd "$APP_DIR" && run make ge/android ) \
         || { record "$cell" FAIL "make ge/android failed"; return; }
@@ -574,6 +576,9 @@ cell_android_emu_dist() {
             | head -1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
     fi
     [[ -z "$activity_raw" ]] && activity_raw=".${APP_NAME^}Activity"
+    # A relative class name resolves against the manifest namespace (the store
+    # id), not the installed .dev package.
+    [[ "$activity_raw" == .* ]] && activity_raw="${store_id}${activity_raw}"
     local activity="${pkg}/${activity_raw}"
     run $adb_cmd shell am start -n "$activity" \
         || { record "$cell" FAIL "adb am start $activity"; return; }
