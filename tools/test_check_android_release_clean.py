@@ -20,6 +20,7 @@ import check_android_release_clean as clean  # noqa: E402
 
 INTERNET = 'android.permission.INTERNET'
 INSTALL = 'android.permission.REQUEST_INSTALL_PACKAGES'
+SILENT = 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'
 
 
 # ── encoders ──────────────────────────────────────────────────────────
@@ -205,6 +206,8 @@ class ReleaseCleanTest(unittest.TestCase):
     def test_install_permission_fails(self):
         self.assertEqual(self.check(apk(perms=[INSTALL])), 1)
         self.assertEqual(self.check(aab(perms=[INSTALL]), '.aab'), 1)
+        self.assertEqual(self.check(apk(perms=[SILENT])), 1)
+        self.assertEqual(self.check(aab(perms=[SILENT]), '.aab'), 1)
 
     def test_each_marker_fails(self):
         cases = {

@@ -262,7 +262,7 @@ void worker() {
         }
         if (!retryDue) attempts = 0;  // a fresh offer gets the full budget
         if (o.version == 0) {
-            note("publication withdrawn");
+            if (!ask) note("publication withdrawn");  // asking said "none published"
             attempts = 0;
             continue;
         }

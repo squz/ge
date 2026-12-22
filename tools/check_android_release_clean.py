@@ -35,6 +35,7 @@ ATTR_DEBUGGABLE = 0x0101000F
 ATTR_NAME = 0x01010003
 INTERNET = 'android.permission.INTERNET'
 INSTALL_PACKAGES = 'android.permission.REQUEST_INSTALL_PACKAGES'
+SILENT_UPDATES = 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'
 
 # (what, marker) per file class. Markers are searched as UTF-8 and UTF-16LE.
 RESOURCE_MARKERS = [
@@ -259,8 +260,9 @@ def findings(path, source_manifests=()):
             return out + [f'{manifest}: cannot decode manifest ({e})']
         if debuggable:
             out.append('manifest: android:debuggable="true"')
-        if INSTALL_PACKAGES in perms:
-            out.append(f'manifest: {INSTALL_PACKAGES}')
+        for perm in (INSTALL_PACKAGES, SILENT_UPDATES):
+            if perm in perms:
+                out.append(f'manifest: {perm}')
         if INTERNET in perms and not any(declares(m, INTERNET) for m in source_manifests):
             out.append(f'manifest: {INTERNET}, which the game\'s own manifest does not declare'
                        + ('' if source_manifests else ' (no --source-manifest given)'))

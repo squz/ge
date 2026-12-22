@@ -299,7 +299,8 @@ public final class GeDevUpdate {
         params.setAppPackageName(own);
         params.setSize(size);
         if (Build.VERSION.SDK_INT >= 31) {
-            // Silent once this app installed the running build; otherwise Android asks.
+            // Silent once this app installed the running build (it holds
+            // UPDATE_PACKAGES_WITHOUT_USER_ACTION); otherwise Android asks.
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
         }
         int id = installer.createSession(params);

@@ -8,13 +8,17 @@
      and Android refuses every socket (EPERM) without INTERNET.
 
      🎯T254 Dev builds install their own newer builds (ge.GeDevUpdate):
-     REQUEST_INSTALL_PACKAGES for PackageInstaller, and a private receiver for
+     REQUEST_INSTALL_PACKAGES for PackageInstaller,
+     UPDATE_PACKAGES_WITHOUT_USER_ACTION so that once the app installed its
+     own running build, later updates need no confirmation (Android 12+), and
+     a private receiver for
      the install status and for reopening the app after it was replaced.
      Release and Play builds carry none of this
      (tools/check_android_release_clean.py). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <application>
         <receiver android:name="ge.GeDevUpdate$Receiver" android:exported="false">
             <intent-filter>
