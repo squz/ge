@@ -176,7 +176,11 @@ if [[ "$DEBUG" -eq 1 ]]; then
   # optimisation unless GE_PREBUILD_OPT overrides.
   COMMON_FLAGS=(-g "$OPT_FLAG" -fno-omit-frame-pointer -fvisibility=hidden -fno-color-diagnostics)
 else
-  COMMON_FLAGS=("$OPT_FLAG" -fvisibility=hidden -fno-color-diagnostics)
+  # NDEBUG compiles out every development surface gated on it — the spyder
+  # app channel above all (include/ge/appchannel.h). Release cooks went
+  # without it until 2026-12-22, so release apps carried the channel;
+  # tools/check_android_release_clean.py now fails such an artifact.
+  COMMON_FLAGS=("$OPT_FLAG" -DNDEBUG -fvisibility=hidden -fno-color-diagnostics)
 fi
 
 GE_PLATFORM_DEFINE=

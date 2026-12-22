@@ -5816,6 +5816,25 @@ targets:
     - app-icons
     origin: Overseer task 2026-12-22
     discovered: 2026-12-22
+  T253:
+    name: Every ge dev build dials spyder by itself at startup; release builds carry none of it
+    status: achieved
+    value: 0.0
+    cost: 0.0
+    attestation: 'Branch dev-self-update. Unit: appchannel_dialin_test (fake spyder sees bundle_id/device in hello, ping answers, app redials after drop) — ge-test 651/651; test_check_android_release_clean.py (each marker fails, clean passes). Real artifacts: tiltbuggy debug APK fails the release check (dial resource + app-channel code); release APK passes after release cooks gained -DNDEBUG (they lacked it, so release apps carried the app channel). Lab 2026-12-22 on reserved S24 with spyder 🎯T343 tree build: cold launch → dial-in session 1.95 s; agent app_exec 478 ms; redial 3.1 s after spyder restart. Residue: tailnet leg from a phone unproven (no lab Android is a tailnet node); iOS not baked.'
+    acceptance:
+    - '`make ge/android` bakes spyder''s dial-in address (from `spyder dial-in-address`, or GE_SPYDER_DIAL) into the debug build only; no game edits its build files and no tailnet name is committed'
+    - the app opens the ordinary app channel to that address on every start, sends bundle_id and device in hello, and redials when it drops; a launch's SPYDER_APP_CHANNEL is served first
+    - debug builds have INTERNET so the channel can open at all
+    - tools/check_android_release_clean.py fails a release APK/AAB carrying the dial resource, app-channel native code, the updater class or REQUEST_INSTALL_PACKAGES; ge/android-release and ge/android-bundle run it; a test proves each marker fails
+    - 'lab proof on a reserved Android device: cold launch → dial-in session; agent app_exec works'
+    context: |-
+      Owner 2026-12-22: dev apps should connect to spyder unilaterally over the tailnet so agents can find and drive them, and later self-update. Pairs with spyder 🎯T343 (dial-in port). Found on the way: no ge Android build declared INTERNET, so every Android app-channel connect failed with EPERM.
+
+      Achieved 2026-12-22: Branch dev-self-update. Unit: appchannel_dialin_test (fake spyder sees bundle_id/device in hello, ping answers, app redials after drop) — ge-test 651/651; test_check_android_release_clean.py (each marker fails, clean passes). Real artifacts: tiltbuggy debug APK fails the release check (dial resource + app-channel code); release APK passes after release cooks gained -DNDEBUG (they lacked it, so release apps carried the app channel). Lab 2026-12-22 on reserved S24 with spyder 🎯T343 tree build: cold launch → dial-in session 1.95 s; agent app_exec 478 ms; redial 3.1 s after spyder restart. Residue: tailnet leg from a phone unproven (no lab Android is a tailnet node); iOS not baked.
+    origin: manual
+    discovered: 2026-12-22
+    achieved: 2026-12-22
   T26:
     name: Android player-mode cells pass the startup-flash check — no magenta pre-first-frame window
     status: achieved

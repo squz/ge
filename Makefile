@@ -125,6 +125,7 @@ python-test:
 	@python3 tools/test_cook_identity.py
 	@python3 tools/check-ios-orientation-path.py
 	@python3 tools/test_oracles.py
+	@python3 tools/test_check_android_release_clean.py
 
 # 🎯T183/🎯T202: ship lanes reach fastlane only through `spyder fastlane`,
 # check secrets before mutating anything, and build versioned lanes from the

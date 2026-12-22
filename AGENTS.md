@@ -70,6 +70,19 @@ a headless server (there are no pixels). Proof while streaming:
 `make headless-server-check MATCH='bin/<app>-server'` (no GPU user client, no
 window, no GPU memory, no Metal in a `sample`).
 
+**Dial-in (dev builds).** `make ge/android` bakes spyder's standing address
+(`spyder dial-in-address`: this Mac's tailnet name, port 3033; override with
+`GE_SPYDER_DIAL=host:port`, disable with `GE_SPYDER_DIAL=`) into the debug
+build only, through `android-shared/ge-dev.init.gradle` — no game edits its
+build files, and the tailnet name is never committed. The app then opens the
+ordinary app channel to spyder on every start and redials when it drops, so
+agents find and drive it through spyder's MCP exactly as a launched app. A
+launch's `SPYDER_APP_CHANNEL` is served first. Debug builds also get INTERNET
+(without it every Android app-channel socket fails with EPERM). Release
+artifacts carry none of this: `tools/check_android_release_clean.py` runs in
+`ge/android-release` and `ge/android-bundle` and fails on the dial resource,
+app-channel native code, the self-updater or `REQUEST_INSTALL_PACKAGES`.
+
 **Do not start `ged`.** Use spyder for control-plane work.
 
 ## Human moments (agent behaviour)

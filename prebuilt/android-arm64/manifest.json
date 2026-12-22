@@ -5,7 +5,7 @@
   "config": "release",
   "scripts": {
     "tools/lift-headers.sh": "18b34b4df311ac9eb1b8c60a7cd9f0da6ebfe93200c8e541ef7770f7f976aee5",
-    "tools/prebuild.sh": "8211429bda4af1fcd9265322e570dea040a04ec5f81bf5b83b7a067f7fc5c761"
+    "tools/prebuild.sh": "c26c4943f407b957c2ba4b7572ed0ff14057792277fee7d9619d105786934034"
   },
   "submodule_shas": {
     "vendor/github.com/ARM-software/astc-encoder": "701503966b1ac2ebd2616cba94adee5ae8ba6363",
@@ -169,7 +169,7 @@
     "include/ge/Tweak.h": "267ae920d9c5f90a3fe59da3ee4d8ade4fc1d72e5a5b06fe3738475d4534a29b",
     "include/ge/ViewerMetrics.h": "8c94f527e2e6908e9a13979815a7cbf6116146d59bb1905fb2612a4fbb56eb6e",
     "include/ge/WireSdlEvent.h": "d027d1c9dccd84b7fa351296daf6dd6650731a6d7ba56d89a32d482d34d81221",
-    "include/ge/appchannel.h": "27fbadd7a4e485e72d9316fc79667389f5f837fb21714d1d54447e83deda00ba",
+    "include/ge/appchannel.h": "586a45c7318d56b189541dac7cc770c5b2f0d9c50649ff304d730b2886cf1cd7",
     "include/ge/audio.h": "32db50904e315307ed960b96132df055dc092337c55c4e8a81481011f87a1f44",
     "include/ge/button.h": "2b6f93d28216ae0317dfc25a41756b4341bef8b0bd3e1fb85f4fd32f64be30f5",
     "include/ge/debug.h": "d976e11ea18a21d50e9728eeab2492dbbcfb41987ece893d6e899f1f45edc507",
@@ -218,7 +218,7 @@
     "src/SessionHost.mm": "606ca905e934d3d70dc6eae020cfb5102afc6a75bf31f7478b24c7703bfd1549",
     "src/Signal.cpp": "2e6e04294d561310aea1a60f0b3ead68d6e91389a2c78c25e935141cce44d9e5",
     "src/SokolContext_android.cpp": "d4ecbc97cb8cb9016d90458727df56e1a535034617f2db300c8c24ebede00005",
-    "src/appchannel.cpp": "1af72bc63f21bd30c9d084b3e3868cbc24b3e2cceefeb28b073ed0e7a66acd7b",
+    "src/appchannel.cpp": "3d751c7a1db19a84677a1415ba54389a6c217d0330ea9b443730157be99ec058",
     "src/appchannel_internal.h": "9a9c91cda319ee3e5213297857239ea35d7cb2c1cf2e77edc20991d8579ed052",
     "src/audio.cpp": "e740044bf539367021096d8e68ed0309ccefba9bde6e772a2c287d20f0965af9",
     "src/button.cpp": "a5f5697518599c26979b288f68f94c073e37619c1beb0fde2ae42bbd31b51a42",
@@ -240,7 +240,6 @@
     "src/iap_play_billing.h": "e6bc1ddb2f88662f1d326f22f520b9c968af189b7ba901ed0519fb5f15b8ec1e",
     "src/log.cpp": "7939b2fbbf6ceff9a3a84ba24281008b64561941920d21382ce50b9a708058e6",
     "src/log_android.cpp": "3e6e9b17262ea9d743ce958d22734bbbf68bf7db5a04d3ce73f90d52d2f4f446",
-    "src/log_internal.h": "3473acf5d869a0aee5814766c67f9bd34f32f949faf549b77314837f9fe7e13f",
     "src/long_press.cpp": "a8d604cd733eb5cf70e5bc61cd4c3b0d89f92b7dc4c7156eb63e15a39e7a01d9",
     "src/manifest.cpp": "5382e2a529dc9b384d1c3f441b6bd6d95d3fdfc31e517755842efb826c7523b2",
     "src/metrics.cpp": "761ad2be471c0ae88e20694003e965b6a255db911d0dceea257f98ccaf45f96e",

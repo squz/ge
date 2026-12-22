@@ -1,0 +1,39 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+//
+// Development-only Android wiring, applied by ge's Module.mk to every
+// consumer's Gradle build (`--init-script`), so no game edits its own
+// build.gradle for it.
+//
+// Dial-in: GE_SPYDER_DIAL=host:port (Module.mk asks `spyder dial-in-address`)
+// becomes the string resource ge_spyder_dial in the DEBUG build type only.
+// ge.GeActivity reads it and the app opens its spyder app channel on every
+// start. The value is a build input from this machine's Tailscale state;
+// it is never written into a repository. Release builds get nothing, and
+// tools/check_android_release_clean.py fails a release artifact that has it.
+//
+// The app channel (dial-in or a spyder launch) is a TCP socket, so the debug
+// build type also gets INTERNET from android-shared/src/debug's manifest. A
+// game with its own src/debug/AndroidManifest.xml keeps it and must declare
+// INTERNET there.
+def geSpyderDial = (System.getenv('GE_SPYDER_DIAL') ?: '').trim()
+def geDebugManifest = new File(initscript.sourceFile.parentFile, 'src/debug/AndroidManifest.xml')
+
+allprojects {
+    pluginManager.withPlugin('com.android.application') {
+        def own = project.file('src/debug/AndroidManifest.xml')
+        if (own.exists()) {
+            logger.warn("ge: ${own} exists; the debug build needs INTERNET for the spyder app channel")
+        } else {
+            android.sourceSets.debug.manifest.srcFile(geDebugManifest)
+        }
+        if (geSpyderDial.isEmpty()) {
+            return
+        }
+        if (!(geSpyderDial ==~ /[A-Za-z0-9.\-]+:[0-9]{1,5}/)) {
+            throw new GradleException("GE_SPYDER_DIAL must be host:port, got '${geSpyderDial}'")
+        }
+        android.buildTypes.debug.resValue('string', 'ge_spyder_dial', geSpyderDial)
+        logger.lifecycle("ge: debug build dials spyder at ${geSpyderDial}")
+    }
+}

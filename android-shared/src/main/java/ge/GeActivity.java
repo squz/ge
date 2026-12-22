@@ -441,8 +441,21 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // thread reads getenv(). Uses SDL's own nativeSetenv (public, exported from
     // libSDL3.so). Debug-only: a release build ignores launch extras, so a
     // shipped app can't be coerced via `am start --es IAP_MODE …`.
+    //
+    // Dial-in: a debug build made with GE_SPYDER_DIAL carries spyder's address
+    // as the generated string resource ge_spyder_dial (android-shared/
+    // ge-dev.init.gradle adds it to the debug build type only). The app then
+    // opens its app channel to spyder on every start, no launch needed. A
+    // spyder launch's SPYDER_APP_CHANNEL extra still takes precedence. The
+    // identity spyder keys a dial-in session by rides along as GE_BUNDLE_ID /
+    // GE_DEVICE_MODEL / GE_DEVICE_MANUFACTURER.
     private void passLaunchEnv() {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        nativeSetenv("GE_BUNDLE_ID", getPackageName());
+        nativeSetenv("GE_DEVICE_MODEL", Build.MODEL);
+        nativeSetenv("GE_DEVICE_MANUFACTURER", Build.MANUFACTURER);
+        int dial = getResources().getIdentifier("ge_spyder_dial", "string", getPackageName());
+        if (dial != 0) nativeSetenv("SPYDER_DIAL", getString(dial));
         if (getIntent() == null) return;
         Bundle extras = getIntent().getExtras();
         if (extras == null) return;

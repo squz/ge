@@ -333,6 +333,7 @@ ge/TEST_SRC = \
 	$(ge)/src/text_test.cpp \
 	$(ge)/src/sprite_test.cpp \
 	$(ge)/src/appchannel_test.cpp \
+	$(ge)/src/appchannel_dialin_test.cpp \
 	$(ge)/src/appchannel_scoping_test.cpp \
 $(ge)/src/metrics_test.cpp \
 	$(ge)/src/MemoryFootprint_test.cpp \
@@ -948,6 +949,16 @@ ge/ios: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 
 # ── Consuming app's Android build ──────────────────────────────────
 
+# Dial-in (spyder): a debug build bakes in spyder's standing address so the
+# game opens its app channel to this Mac on every start, over the tailnet,
+# without spyder launching it. `spyder dial-in-address` reads it from
+# Tailscale; GE_SPYDER_DIAL=host:port overrides (lab LAN) and an empty
+# GE_SPYDER_DIAL= turns it off. Never a committed literal: the tailnet name
+# is a build input only. Release builds get none of it
+# (tools/check_android_release_clean.py).
+ge/SPYDER_DIAL = $(if $(filter environment command line,$(origin GE_SPYDER_DIAL)),$(GE_SPYDER_DIAL),$(shell spyder dial-in-address 2>/dev/null | grep -E '^[A-Za-z0-9.-]+:[0-9]+$$'))
+ge/GRADLE_INIT = --init-script "$(abspath $(ge))/android-shared/ge-dev.init.gradle"
+
 .PHONY: ge/android
 ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES) ge/dev-icons
 	@if [ ! -d android ]; then \
@@ -955,7 +966,7 @@ ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_
 	    exit 1; \
 	fi
 	$(call ge/ensure-prebuilt,--debug android-arm64)
-	cd android && ./gradlew assembleDebug
+	cd android && GE_SPYDER_DIAL="$(ge/SPYDER_DIAL)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
 	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/debug/app-debug.apk
 	@echo "APK: android/app/build/outputs/apk/debug/app-debug.apk ($(APP_ID).dev, installs beside the store app)"
 
@@ -1262,6 +1273,7 @@ ge/android-release: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_
 	@apk=android/app/build/outputs/apk/release/app-release.apk; \
 	[ -f "$$apk" ] || apk=android/app/build/outputs/apk/release/app-release-unsigned.apk; \
 	$(ge/check-identity) --lane store android-apk "$$apk"
+	@python3 $(ge)/tools/check_android_release_clean.py android/app/build/outputs/apk/release/app-release*.apk
 	@echo "APK: android/app/build/outputs/apk/release/app-release-unsigned.apk"
 
 # Release flags, dev identity (🎯T252): what lab and matrix cells install when
@@ -1289,6 +1301,7 @@ ge/android-bundle: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_S
 	@$(ge)/tools/android-with-upload-key.sh --require ./gradlew :app:bundleRelease
 	@python3 $(ge)/tools/check_android_config.py android/app/build/outputs/bundle/release/app-release.aab
 	@$(ge/check-identity) --lane store android-aab android/app/build/outputs/bundle/release/app-release.aab
+	@python3 $(ge)/tools/check_android_release_clean.py android/app/build/outputs/bundle/release/app-release.aab
 	@echo "AAB: android/app/build/outputs/bundle/release/app-release.aab"
 
 # ────────────────────────────────────────────────

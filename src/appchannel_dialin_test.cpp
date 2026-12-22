@@ -1,0 +1,118 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+//
+// Dial-in: with a baked SPYDER_DIAL and no launch-injected
+// SPYDER_APP_CHANNEL, the app opens the ordinary app channel itself, names
+// its bundle and device in hello, and dials again after the link drops.
+// A fake spyder stands in for the daemon; the frames are the real wire.
+
+#include <ge/appchannel.h>
+
+#include <doctest.h>
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#ifndef NDEBUG
+
+namespace {
+
+int listenLoopback(int* port) {
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = 0;
+    REQUIRE(::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0);
+    REQUIRE(::listen(fd, 4) == 0);
+    socklen_t len = sizeof a;
+    ::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &len);
+    *port = ntohs(a.sin_port);
+    return fd;
+}
+
+// Accept within timeoutMs, or -1.
+int acceptWithin(int lfd, int timeoutMs) {
+    pollfd p{lfd, POLLIN, 0};
+    if (::poll(&p, 1, timeoutMs) <= 0) return -1;
+    return ::accept(lfd, nullptr, nullptr);
+}
+
+bool readAll(int fd, uint8_t* p, size_t n) {
+    while (n) {
+        ssize_t r = ::recv(fd, p, n, 0);
+        if (r <= 0) return false;
+        p += r;
+        n -= size_t(r);
+    }
+    return true;
+}
+
+nlohmann::json readFrame(int fd) {
+    uint8_t h[4];
+    REQUIRE(readAll(fd, h, 4));
+    const uint32_t len = h[0] | (h[1] << 8) | (h[2] << 16) | (uint32_t(h[3]) << 24);
+    std::vector<uint8_t> body(len);
+    REQUIRE(readAll(fd, body.data(), len));
+    return nlohmann::json::from_msgpack(body);
+}
+
+void writeFrame(int fd, const nlohmann::json& j) {
+    const auto body = nlohmann::json::to_msgpack(j);
+    const uint32_t len = uint32_t(body.size());
+    const uint8_t h[4] = {uint8_t(len), uint8_t(len >> 8), uint8_t(len >> 16), uint8_t(len >> 24)};
+    REQUIRE(::send(fd, h, 4, 0) == 4);
+    REQUIRE(::send(fd, body.data(), body.size(), 0) == ssize_t(body.size()));
+}
+
+} // namespace
+
+TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after a drop") {
+    int port = 0;
+    const int lfd = listenLoopback(&port);
+    ::unsetenv("SPYDER_APP_CHANNEL");
+    ::setenv("SPYDER_DIAL", ("127.0.0.1:" + std::to_string(port)).c_str(), 1);
+    ::setenv("GE_BUNDLE_ID", "com.example.dialin", 1);
+    ::setenv("GE_DEVICE_MODEL", "Test Phone", 1);
+
+    ge::appchannel::installFromEnv("dialin-test", "7");
+
+    // First connection: the ordinary hello, plus the dial-in identity.
+    int c1 = acceptWithin(lfd, 5000);
+    REQUIRE(c1 >= 0);
+    auto hello = readFrame(c1);
+    CHECK(hello["method"] == "hello");
+    CHECK(hello["params"]["app_name"] == "dialin-test");
+    CHECK(hello["params"]["bundle_id"] == "com.example.dialin");
+    CHECK(hello["params"]["device"]["model"] == "Test Phone");
+    writeFrame(c1, {{"id", hello["id"]}, {"result", {{"spyder_version", "fake"}, {"accepted_methods", nlohmann::json::array()}}}});
+
+    // The same RPC surface as a launched channel: ping answers.
+    writeFrame(c1, {{"id", 42}, {"method", "ping"}, {"params", nlohmann::json::object()}});
+    auto pong = readFrame(c1);
+    while (!pong.contains("id") || pong["id"] != 42) pong = readFrame(c1);  // skip pushes
+    CHECK(pong.contains("result"));
+
+    // spyder restarts: the app comes back on its own.
+    ::close(c1);
+    int c2 = acceptWithin(lfd, 10000);
+    REQUIRE(c2 >= 0);
+    auto again = readFrame(c2);
+    CHECK(again["method"] == "hello");
+    CHECK(again["params"]["bundle_id"] == "com.example.dialin");
+    ::close(c2);
+    ::close(lfd);
+    ::unsetenv("SPYDER_DIAL");
+}
+
+#endif  // NDEBUG

@@ -61,6 +61,14 @@ void registerMethod(std::string method, Handler handler,
 // If SPYDER_APP_CHANNEL names a "host:port" listener, dial it on a background
 // thread and perform the hello handshake; otherwise no-op. Idempotent.
 // `appName` / `appVersion` are advertised in hello.
+//
+// Dial-in: SPYDER_DIAL="host:port" is spyder's standing address, baked into a
+// dev build (Android: GE_SPYDER_DIAL at `make ge/android`). The app then opens
+// the same channel itself on every start and keeps it open, redialling when
+// it drops; a launch's SPYDER_APP_CHANNEL is served first when both are set.
+// Hello additionally carries bundle_id and device {model, manufacturer} from
+// GE_BUNDLE_ID / GE_DEVICE_MODEL / GE_DEVICE_MANUFACTURER, which spyder keys
+// a dial-in session by.
 void installFromEnv(const std::string& appName, const std::string& appVersion);
 
 // Send an async push (no response): {method, params}. Used by the log /

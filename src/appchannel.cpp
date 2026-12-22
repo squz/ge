@@ -18,6 +18,7 @@
 
 #include <ge/Tweak.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cerrno>
@@ -271,10 +272,16 @@ public:
         return c;
     }
 
-    void start(std::string host, int port, std::string app, std::string ver) {
+    // `launch` is the address a spyder launch injected (SPYDER_APP_CHANNEL),
+    // served once. `dial` is the standing dial-in address a dev build baked
+    // in (SPYDER_DIAL): the app keeps that channel open itself, redialling
+    // with backoff whenever it drops, for the life of the process. With both,
+    // the launch goes first and dial-in takes over when it ends or fails.
+    void start(std::pair<std::string, int> launch, std::pair<std::string, int> dial,
+               std::string app, std::string ver) {
         if (started_.exchange(true)) return;
-        host_ = std::move(host);
-        port_ = port;
+        launch_ = std::move(launch);
+        dial_   = std::move(dial);
         app_  = std::move(app);
         ver_  = std::move(ver);
         // Dev-only; detached — the OS reaps both on process exit. The receiver
@@ -327,6 +334,33 @@ private:
     // total ~9s. errno is logged per attempt so the failure mode is
     // diagnosable instead of "connect failed" with no signal.
     void run() {
+        if (launch_.second > 0) {
+            host_ = launch_.first;
+            port_ = launch_.second;
+            runOnce();
+        }
+        if (dial_.second <= 0) {
+            stopSender();
+            return;
+        }
+        // Dial-in: spyder may be restarting, the Mac asleep or the tailnet
+        // down. Retry for the life of the process, quickly at first, then
+        // every kMaxRedialMs; a session that went live resets the backoff.
+        host_ = dial_.first;
+        port_ = dial_.second;
+        SPDLOG_INFO("appchannel: dial-in to {}:{}", host_, port_);
+        static constexpr int kMaxRedialMs = 30000;
+        int waitMs = 1000;
+        for (;;) {
+            if (runOnce()) waitMs = 1000;
+            std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
+            waitMs = std::min(waitMs * 2, kMaxRedialMs);
+        }
+    }
+
+    // One connection: dial, hello, serve until the socket drops. Returns
+    // whether the session went live.
+    bool runOnce() {
         static constexpr int kBackoffsMs[] = {200, 500, 1000, 2000, 5000};
         constexpr int kAttempts = sizeof(kBackoffsMs) / sizeof(kBackoffsMs[0]) + 1;
         int lastErr = 0;
@@ -335,8 +369,12 @@ private:
                 std::this_thread::sleep_for(
                     std::chrono::milliseconds(kBackoffsMs[attempt - 1]));
             }
-            fd_ = dialTCP(host_, port_, &lastErr);
-            if (fd_ >= 0) break;
+            const int fd = dialTCP(host_, port_, &lastErr);
+            {
+                std::lock_guard<std::mutex> lk(sendMu_);
+                fd_ = fd;
+            }
+            if (fd >= 0) break;
             const char* reason = lastErr < 0
                 ? gai_strerror(-lastErr)
                 : std::strerror(lastErr);
@@ -354,9 +392,9 @@ private:
                 "granted; otherwise check that spyder is up and the listener "
                 "address matches SPYDER_APP_CHANNEL.",
                 kAttempts, lastErr, reason);
-            stopSender();
-            return;
+            return false;
         }
+        wentLive_.store(false);
         // hello: advertise the methods we handle and the state slices
         // consumers registered (before ge::run). Mixed method descriptors:
         // bare string, or {name, example_params?, doc?} when registerMethod
@@ -396,11 +434,11 @@ private:
         sendFrame(nlohmann::json{
             {"id", nextId_++},
             {"method", "hello"},
-            {"params", {{"app_name", app_}, {"app_version", ver_},
+            {"params", helloIdentity({{"app_name", app_}, {"app_version", ver_},
                         {"methods", methods}, {"slices", slices},
                         // 🎯T175.1 live session ids, so spyder can list and
                         // address sessions in this process.
-                        {"sessions", ge::liveSessionIds()}}}});
+                        {"sessions", ge::liveSessionIds()}})}});
 
         for (;;) {
             nlohmann::json msg;
@@ -408,9 +446,36 @@ private:
             dispatch(msg);
         }
         live_.store(false);
-        stopSender();
-        if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+        {
+            // Pushes queued for the dead socket mean nothing to the next
+            // session's spyder; drop them rather than replay stale state.
+            std::lock_guard<std::mutex> lk(queueMu_);
+            sendQueue_.clear();
+        }
+        drainedCv_.notify_all();
+        {
+            std::lock_guard<std::mutex> lk(sendMu_);
+            if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+        }
         SPDLOG_INFO("appchannel: channel closed");
+        // A peer that refuses the hello must not be redialled every second.
+        return wentLive_.exchange(false);
+    }
+
+    // A dial-in session is keyed by bundle id and device, which spyder knows
+    // for a launch but not for an app that connects on its own. The platform
+    // layer exports them (Android: ge.GeActivity.passLaunchEnv).
+    static nlohmann::json helloIdentity(nlohmann::json params) {
+        auto env = [](const char* k) -> std::string {
+            const char* v = std::getenv(k);
+            return v ? v : "";
+        };
+        if (auto b = env("GE_BUNDLE_ID"); !b.empty()) params["bundle_id"] = b;
+        nlohmann::json device = nlohmann::json::object();
+        if (auto m = env("GE_DEVICE_MODEL"); !m.empty()) device["model"] = m;
+        if (auto m = env("GE_DEVICE_MANUFACTURER"); !m.empty()) device["manufacturer"] = m;
+        if (!device.empty()) params["device"] = device;
+        return params;
     }
 
     // Sender thread: drain queued pushes onto the wire. Frame writes share
@@ -447,6 +512,7 @@ private:
         if (!live_.load() && msg.contains("result") && msg["result"].is_object()
             && msg["result"].contains("spyder_version")) {
             live_.store(true);
+            wentLive_.store(true);
             SPDLOG_INFO("appchannel: handshake ok (spyder {})",
                         msg["result"].value("spyder_version", std::string{"?"}));
             return;
@@ -525,6 +591,8 @@ private:
 
     static constexpr std::size_t kMaxQueued = 4096;
 
+    std::pair<std::string, int> launch_, dial_;
+    std::atomic<bool> wentLive_{false};
     std::atomic<bool> started_{false};
     std::atomic<bool> live_{false};
     std::atomic<std::uint64_t> nextId_{1};
@@ -561,9 +629,15 @@ std::pair<std::string, int> parseTarget(const std::string& target) {
 // launch_app / deploy_app inject it; on Android ge.GeActivity lifts the launch
 // Intent's string-extras into the process env via setenv before the native
 // thread starts, so getenv() works the same on every platform.
-std::string resolveTarget() {
-    if (const char* e = std::getenv("SPYDER_APP_CHANNEL"); e && *e) return e;
-    return {};
+//
+// Dial-in: SPYDER_DIAL=host:port is spyder's standing address baked into a
+// dev build (Android: the ge_spyder_dial resource). Without a launch-injected
+// SPYDER_APP_CHANNEL the app dials it on every start and keeps the channel
+// open. Same frames, hello and methods either way; only who opens the
+// connection differs.
+std::string envOr(const char* key) {
+    const char* e = std::getenv(key);
+    return e ? e : "";
 }
 
 // Coerce a JSON field to float, tolerating spyder's RPC passthrough
@@ -1093,8 +1167,9 @@ void detail::recordLayout(const Context& ctx, uint32_t bits) {
 }
 
 void installFromEnv(const std::string& appName, const std::string& appVersion) {
-    auto [host, port] = parseTarget(resolveTarget());
-    if (port <= 0) return;
+    const auto launch = parseTarget(envOr("SPYDER_APP_CHANNEL"));
+    const auto dial = parseTarget(envOr("SPYDER_DIAL"));
+    if (launch.second <= 0 && dial.second <= 0) return;
     // 🎯T109 Advertise hit_targets in hello even before any Button publishes.
     ensureHitTargetsSliceRegistered();
     // 🎯T232 sensor_frame: the device's last accelerometer reading and what
@@ -1131,8 +1206,10 @@ void installFromEnv(const std::string& appName, const std::string& appVersion) {
                                                          : nlohmann::json(sb == 1)}};
     });
     registerBuiltins();
-    Channel::instance().start(host, port, appName, appVersion);
-    SPDLOG_INFO("appchannel: dialing spyder app-channel {}:{} (app={})", host, port, appName);
+    Channel::instance().start(launch, dial, appName, appVersion);
+    SPDLOG_INFO("appchannel: dialing spyder app-channel {} (app={}, dial-in {})",
+                launch.second > 0 ? launch.first + ":" + std::to_string(launch.second) : "-",
+                appName, dial.second > 0 ? dial.first + ":" + std::to_string(dial.second) : "-");
 }
 
 float applyTimeControl(float realDt) {
