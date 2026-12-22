@@ -403,9 +403,13 @@ SIMCTL_CHILD_SPYDER_APP_CHANNEL=127.0.0.1:49546 \
 # iOS device / Xcode: add SPYDER_APP_CHANNEL=<mac-LAN-ip>:49546 to the scheme env.
 
 # Android: env vars don't reach Activity-launched apps, so spyder passes them as
-# Intent string-extras (`am start --es`) and ge.GeActivity bridges each into the
+# Intent string-extras (`am start --es`) and a debug build bridges them into the
 # process env via setenv before the native thread starts (🎯T119) — getenv() then
-# works the same as on iOS. launch_app / deploy_app env-passthrough does this:
+# works the same as on iOS. Only string extras with upper-case names pass
+# (ge.GeLaunchEnv); engine-owned names (GE_BUNDLE_ID, GE_DEVICE_*,
+# GE_VERSION_CODE, GE_UPDATE_DIR, SPYDER_DIAL) and loader/runtime names (LD_*,
+# ANDROID_*, PATH, ...) are dropped and logged, since any app on the phone can
+# start the activity. launch_app / deploy_app env-passthrough does this:
 deploy_app { "device": "Pixel", "path": "app-debug.apk",
              "env": { "SPYDER_APP_CHANNEL": "192.168.1.42:49546" } }
 ```

@@ -80,7 +80,10 @@ agents find and drive it through spyder's MCP exactly as a launched app. A
 launch's `SPYDER_APP_CHANNEL` is served first. Debug builds also get INTERNET
 (without it every Android app-channel socket fails with EPERM). The code that
 turns launch extras and the dial address into the process environment is
-`ge.GeDevBridge`, in the debug source set `android-shared/src/debug/java`;
+`ge.GeDevBridge`, in the debug source set `android-shared/src/debug/java`,
+and launch extras pass one gate there (`ge.GeLaunchEnv`: string extras,
+upper-case names, never an engine-owned or loader variable); the
+self-updater talks only to the baked dial-in spyder;
 `ge.GeActivity` finds it by name, so release builds have none of it. iOS and
 Android Debug link the `-debug` cooks; Release links the NDEBUG cook.
 
