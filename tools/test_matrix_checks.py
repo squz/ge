@@ -583,9 +583,10 @@ class LifecycleTests(Case):
     STORE_URL = "file:///private/var/containers/Bundle/Application/BBBB/Game.app/"
 
     def device(self, installed: dict, running: list, *, survives: bool = False,
-               info_rc: int = 0, launch_runs: str = "") -> None:
+               info_rc: int = 0, launch_runs: str = "", needs_kill: bool = False) -> None:
         """installed: bundle id -> bundle url. running: executable urls.
-        launch_runs: the executable a `process launch` starts."""
+        launch_runs: the executable a `process launch` starts.
+        needs_kill: the app catches SIGTERM; only `--kill` ends it."""
         apps = {"result": {"apps": [{"bundleIdentifier": b, "url": u}
                                     for b, u in installed.items()]}}
         procs = {"result": {"runningProcesses": [
@@ -601,7 +602,7 @@ class LifecycleTests(Case):
               *"info apps"*) [ {info_rc} = 0 ] || exit 1; cp "$STATE/apps.json" "$out"; exit 0 ;;
               *"info processes"*) [ {info_rc} = 0 ] || exit 1; cp "$STATE/procs.json" "$out"; exit 0 ;;
               *"process terminate"*) echo "$*" >> "$STATE/terminated"
-                  {"" if survives else 'cp "$STATE/empty.json" "$STATE/procs.json"'}; exit 0 ;;
+                  {'case "$*" in *--kill*) cp "$STATE/empty.json" "$STATE/procs.json";; *) exit 1;; esac' if needs_kill else ("" if survives else 'cp "$STATE/empty.json" "$STATE/procs.json"')}; exit 0 ;;
               *"process launch"*) {'cp "$STATE/launched.json" "$STATE/procs.json"' if launch_runs else ':'}; exit 0 ;;
             esac
             exit 0
@@ -732,6 +733,18 @@ class LifecycleTests(Case):
         res = self.run_fn(self.device_fns("check_clean_exit_ios_device"),
                           "check_clean_exit_ios_device udid com.example.app.dev")
         self.assert_red(res, "clean-exit", "survived")
+
+    def test_ios_device_clean_exit_escalates_to_kill_when_the_app_catches_sigterm(self) -> None:
+        # Seen on a lab iPhone: a Release game ignores SIGTERM for good.
+        self.stub("spyder", "echo '[]'\n")
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"], needs_kill=True)
+        res = self.run_fn(self.device_fns("check_clean_exit_ios_device"),
+                          "check_clean_exit_ios_device udid com.example.app.dev")
+        self.assert_green(res, "clean-exit")
+        terminated = (self.state / "terminated").read_text().splitlines()
+        self.assertEqual(len(terminated), 2, terminated)
+        self.assertNotIn("--kill", terminated[0])
+        self.assertIn("--kill", terminated[1])
 
     def test_ios_device_dev_id_bgfg_terminates_and_relaunches(self) -> None:
         # The relaunch puts the process back, as a real launch does.

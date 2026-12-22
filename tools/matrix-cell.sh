@@ -1174,7 +1174,15 @@ ios_device_terminate_app() {
     local pid
     pid=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
     [[ -n "$pid" ]] || return 1
-    xcrun devicectl device process terminate -d "$udid" --pid "$pid" --quiet 2>/dev/null || return 1
+    # SIGTERM first and wait for the exit; an app that catches SIGTERM (SDL's
+    # quit handler does, and a backgrounded game may never run it) is then
+    # SIGKILLed, which is how iOS ends an app the user swipes away. Either
+    # way the process must be observed gone below.
+    if ! xcrun devicectl device process terminate -d "$udid" --pid "$pid" \
+            --wait --wait-timeout 5 --quiet 2>/dev/null; then
+        xcrun devicectl device process terminate -d "$udid" --pid "$pid" \
+            --kill --wait --wait-timeout 5 --quiet 2>/dev/null || return 1
+    fi
     sleep 1
     # Observed gone: devicectl must answer, and answer with no process.
     local after
