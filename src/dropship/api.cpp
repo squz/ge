@@ -108,6 +108,9 @@ Json Engine::call(const Handler& handler, const Json& args) {
                   [&] { return c->state == Call::Done || (stopping && c->state == Call::Pending); });
     if (c->state == Call::Pending) {
         c->state = Call::Abandoned;
+        // Shutdown is not a failure of the command: the client must not
+        // consume it with a signed rejection. A timeout stays a failure.
+        if (stopping) throw EngineStopping();
         throw std::runtime_error("operation not run");
     }
     // A handler already running on the game thread is waited for.
@@ -324,7 +327,7 @@ void detail::installEngine(const Tenant& t, Platform platform, bool manual) {
 #endif
 }
 
-void detail::step() {
+void detail::step(bool serve) {
     Engine* e = engine;
     if (!e || !e->manual) throw std::logic_error("Dropship not in manual mode");
     std::unique_lock lock(e->m);
@@ -332,7 +335,7 @@ void detail::step() {
     e->wake.notify_all();
     for (;;) {
         e->done.wait(lock, [&] { return e->steps == 0 || !e->calls.empty(); });
-        if (e->steps == 0) return;
+        if (e->steps == 0 || !serve) return;
         e->serve(lock);
     }
 }

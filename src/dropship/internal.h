@@ -4,6 +4,7 @@
 #include <ge/dropship.h>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 
 #if defined(DEBUG) && DEBUG && !defined(NDEBUG)
@@ -19,6 +20,11 @@ using Ms = int64_t;
 constexpr Ms skew = 300'000;
 constexpr Ms day = 86'400'000;
 constexpr size_t maxJws = 16384;
+// An operation handler was abandoned because the engine is shutting down, so
+// it never ran. The command it belongs to must stay unconsumed.
+struct EngineStopping : std::runtime_error {
+    EngineStopping() : std::runtime_error("engine stopping: operation not run") {}
+};
 struct Device {
     string platform, environment, spki; // canonical DER bytes
     std::function<string(const string&)> signDer;
@@ -48,7 +54,9 @@ struct Platform {
     std::function<Ms()> clock;
 };
 void installEngine(const Tenant&, Platform, bool manual = false);
-void step();      // manual mode: one worker pass, then wait for it
+void step(bool serve = true); // manual mode: one worker pass, then wait for it. serve=false
+                              // returns as soon as the worker blocks on a handler call the game
+                              // thread has not served (the pass is then still running)
 void uninstall(); // tests only: stop the worker and forget the engine
 string sha256(const string&);
 bool verifyDer(const string& spki, const string& bytes, const string& signature);

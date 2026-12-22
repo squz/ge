@@ -258,6 +258,13 @@ void Client::commands(const Json& records) {
                     state = op.handler(args);
                     if (!validState(state)) throw std::runtime_error("invalid state");
                     op.spec["state"] = state;
+                } catch (const EngineStopping&) {
+                    // The handler never ran. Sign and send nothing, and forget
+                    // the replay id saved above, so the command runs on the
+                    // next start instead of being consumed by a rejection.
+                    p.seen.erase(id);
+                    save();
+                    continue;
                 } catch (...) {
                     state = nullptr;
                     v = {"rejected", "failed", {}};

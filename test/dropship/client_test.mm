@@ -640,6 +640,54 @@ TEST_CASE("typed operations, order, failed handler, wrong record id and no relea
     CHECK_FALSE(parse(R"({"a":1,"a":2})").has_value());
 }
 
+TEST_CASE("a handler abandoned by shutdown leaves its command unconsumed, a timeout fails it") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    bool stopping = true;
+    int ran = 0;
+    auto add = [&](Client& target) {
+        target.add(vectors().at("operations")[1], [&](const Json&) -> Json {
+            if (stopping) throw EngineStopping();
+            ++ran;
+            return Json::object();
+        });
+    };
+    add(client);
+    auto tune = [&](string id) {
+        auto cmd = f.command(id);
+        cmd["operation"] = "tunable.set";
+        cmd["args"] = {{"name", "gain"}, {"value", 2}};
+        return f.token(cmd);
+    };
+    auto jws = tune(a);
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+    f.net->reads[f.root + "/commands.json"] = {{a, {{"jws", jws}}}};
+    client.pump(true);
+    CHECK(ran == 0);
+    // Nothing was signed, saved as a decision or sent: the server's slot is still open.
+    CHECK_FALSE(f.net->attempts.contains(f.root + "/acks/" + a + ".json"));
+    CHECK_FALSE(f.net->writes.contains(f.root + "/acks/" + a + ".json"));
+    CHECK(client.data.at("decisions").empty());
+    // The replay id was forgotten too, so the next start runs the command.
+    auto reopened = f.open();
+    add(reopened);
+    CHECK((reopened.protocol.check(jws, f.now).result == "applied"));
+    stopping = false;
+    f.net->changed = true;
+    reopened.pump(true);
+    CHECK(ran == 1);
+    CHECK((f.ack(a)["result"] == "applied"));
+
+    // Any other failure of the handler (a timeout included) still consumes the command.
+    auto failing = f.open();
+    failing.add(vectors().at("operations")[1], [](const Json&) -> Json { throw std::runtime_error("operation not run"); });
+    f.net->reads[f.root + "/commands.json"] = {{b, {{"jws", tune(b)}}}};
+    f.net->changed = true;
+    failing.pump(true);
+    CHECK((f.ack(b)["reason"] == "failed"));
+}
+
 #if GE_DS_GRANTS
 TEST_CASE("ownership callback rechecks the signed grant and leaves store operations independent") {
     Fixture f;
@@ -1065,3 +1113,88 @@ TEST_CASE("operation handlers run on the game thread, from pump") {
     CHECK(calls == 1);
     CHECK(f.ack(a)["result"] == "applied");
 }
+
+TEST_CASE("uninstall does not wait out a pending handler call, and its command stays unconsumed") {
+    Fixture f;
+    Probe probe;
+    int ran = 0;
+    {
+        Uninstall stop;
+        detail::installEngine(f.tenant, platform(f, probe), true);
+        registerOperation(vectors().at("operations")[1], [&](const Json&) {
+            ++ran;
+            return Json::object();
+        });
+        f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+        f.net->reads["https://doc/tenants/example/codes/" + code] = {
+            {"label", "test"}, {"createdBy", "staff"}, {"expiresAt", f.now + 60'000}};
+        REQUIRE(handleLink(f.tenant.previewLink + code));
+        cycle();
+        REQUIRE(f.notice == "PAIRED");
+        f.readClaim();
+        auto cmd = f.command(a);
+        cmd["operation"] = "tunable.set";
+        cmd["args"] = {{"name", "gain"}, {"value", 2}};
+        f.net->reads[f.root + "/commands.json"] = {{a, {{"jws", f.token(cmd)}}}};
+        f.net->events.insert(f.root + "/commands.json");
+        // Returns once the worker is inside its handler call, which only the
+        // game thread (this one, not pumping) can serve.
+        detail::step(false);
+        auto begin = std::chrono::steady_clock::now();
+        detail::uninstall();
+        // handlerWait is 10 s; a call nobody started must give up at once.
+        CHECK(std::chrono::steady_clock::now() - begin < std::chrono::seconds(5));
+    }
+    CHECK(ran == 0);
+    CHECK_FALSE(f.net->attempts.contains(f.root + "/acks/" + a + ".json"));
+    CHECK_FALSE(f.net->writes.contains(f.root + "/acks/" + a + ".json"));
+    // The next start still has the command to run.
+    auto reopened = f.open();
+    reopened.add(vectors().at("operations")[1], [&](const Json&) {
+        ++ran;
+        return Json::object();
+    });
+    f.net->changed = true;
+    reopened.pump(true);
+    CHECK(ran == 1);
+    CHECK((f.ack(a)["result"] == "applied"));
+}
+
+#if GE_DS_GRANTS
+TEST_CASE("the published snapshot drops a grant whose acknowledgement could not be signed") {
+    namespace iap = ge::iap;
+    Fixture f;
+    Probe probe;
+    auto locked = std::make_shared<bool>(false);
+    auto real = f.device.signDer;
+    f.device.signDer = [real, locked](const string& message) -> string {
+        if (*locked) throw std::runtime_error("keystore locked");
+        return real(message);
+    };
+    iap::setCatalogue({{.id = "base", .title = "Countries pack"}});
+    iap::testing::clearAll();
+    Uninstall stop;
+    detail::installEngine(f.tenant, platform(f, probe), true);
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+    f.net->reads["https://doc/tenants/example/codes/" + code] = {
+        {"label", "test"}, {"createdBy", "staff"}, {"expiresAt", f.now + 60'000}};
+    REQUIRE(handleLink(f.tenant.previewLink + code));
+    cycle();
+    REQUIRE(f.notice == "PAIRED");
+    f.readClaim();
+    auto& commands = f.net->reads[f.root + "/commands.json"];
+    commands = {{a, {{"jws", f.token(f.command(a))}}}};
+    f.net->events.insert(f.root + "/commands.json");
+    cycle();
+    REQUIRE(grantFor("base") == true);
+    // The client writes the new grant before it signs the ack. When signing
+    // fails it is unhealthy, and the engine must publish a snapshot without
+    // grants rather than keep the old one or expose the new one.
+    *locked = true;
+    commands = {{b, {{"jws", f.token(f.command(b))}}}};
+    f.net->events.insert(f.root + "/commands.json");
+    cycle();
+    CHECK_FALSE(grantFor("base").has_value());
+    CHECK_FALSE(iap::owned("base"));
+}
+#endif
