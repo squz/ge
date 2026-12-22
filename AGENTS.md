@@ -77,13 +77,31 @@ build only, through `android-shared/ge-dev.init.gradle` — no game edits its
 build files, and the tailnet name is never committed. The app then opens the
 ordinary app channel to spyder on every start and redials when it drops, so
 agents find and drive it through spyder's MCP exactly as a launched app. A
-launch's `SPYDER_APP_CHANNEL` is served first. Debug builds also get INTERNET
+launch's `SPYDER_APP_CHANNEL` is served first, for about a second when the
+dial-in leg waits behind it: a launch that cannot connect does not hold the
+standing channel off. Debug builds also get INTERNET
 (without it every Android app-channel socket fails with EPERM). The code that
 turns launch extras and the dial address into the process environment is
 `ge.GeDevBridge`, in the debug source set `android-shared/src/debug/java`,
-and launch extras pass one gate there (`ge.GeLaunchEnv`: string extras,
-upper-case names, never an engine-owned or loader variable); the
-self-updater talks only to the baked dial-in spyder;
+and launch extras pass two gates there (`ge.GeLaunchEnv`). First, who
+launched: `GeActivity` is exported, so any app on the phone can start it with
+extras; only a launch the system attributes to `com.android.shell` (spyder's
+`am start --es`, a person at adb) keeps any, so no other app can aim the app
+channel at its own listener, switch the store backend (`GE_IAP_MODE`) or set
+anything else. Second, which names, from the shell: string extras with
+upper-case names that are not engine-owned and not on the denylist
+(loader/runtime `LD_`, `ANDROID_`, `DEX2OAT`, `JAVA_`, graphics and window
+`SDL_`, `VK_`, `EGL_`, `PATH` and friends); a denylist alone is not the
+guarantee, the first gate is. The extras of one launch (`SPYDER_APP_CHANNEL`,
+`GE_AUDIO_MUTED`) are served once: spyder stamps each `am start` with a fresh
+`SPYDER_LAUNCH_ID`, and Android relaunching a task with its original intent
+brings the same stamp back, so a stale channel neither stalls nor mutes. The
+self-updater talks only to the baked dial-in spyder; after an update it
+reopens the app, and when Android 14+ refuses that from the background (it
+does, without a word) posts "Updated — tap to reopen" (debug manifest
+`POST_NOTIFICATIONS`, asked for once; lab devices: `adb shell pm grant
+<package> android.permission.POST_NOTIFICATIONS`); the run's mute rides the
+reopen in a token only the app can read;
 `ge.GeActivity` finds it by name, so release builds have none of it. iOS and
 Android Debug link the `-debug` cooks; Release links the NDEBUG cook.
 
@@ -93,8 +111,9 @@ Release artifacts carry none of this, and Gradle itself enforces it:
 `geReleaseClean<Variant>Apk`/`…Bundle`, which run
 `tools/check_android_release_clean.py` on that variant's exact APK and AAB;
 `assemble<Variant>`/`bundle<Variant>` fail with it. It fails on
-`android:debuggable`, INTERNET unless the game's own manifest declares it,
-`REQUEST_INSTALL_PACKAGES`, the dial resource, the dev bridge and self-updater
+`android:debuggable` (or a resource reference it cannot resolve), INTERNET and
+`POST_NOTIFICATIONS` unless the game's own manifest declares them (a malformed
+source manifest is a finding), `REQUEST_INSTALL_PACKAGES`, the dial resource, the dev bridge and self-updater
 classes, app-channel and store-test strings in native code, a missing
 manifest/dex/arm64 library, and `GE_SKIP_ENSURE_PREBUILT=1`. A release type
 also refuses `-DGE_ANDROID_DEBUG_PREBUILT=ON`, `GE_SKIP_ENSURE_PREBUILT` and a

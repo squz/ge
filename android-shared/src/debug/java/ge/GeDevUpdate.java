@@ -4,10 +4,14 @@ package ge;
 
 import android.app.Activity;
 import android.app.Application;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -51,6 +55,14 @@ import java.util.Set;
  * within moments of a launch. Android asks the user to confirm unless this app
  * installed the running build itself; the confirmation is shown when the app is
  * next in front, and after the install the app is reopened if it was in front.
+ *
+ * <p>Android 14+ will not let a receiver start an activity from the
+ * background, and the install has just killed the app, so that reopen is a
+ * try that often fails (logged "Background activity launch blocked"). Whatever
+ * the outcome, if no activity is up shortly after the update the app posts a
+ * notification, "Updated — tap to reopen", whose tap Android always honours.
+ * The run's mute (a lab run is silent) rides along in a token only this app
+ * can read, so the new version comes up as quiet as the old one was.
  */
 public final class GeDevUpdate {
     private static final String TAG = "ge.devupdate";
@@ -60,6 +72,19 @@ public final class GeDevUpdate {
     /** How long a pending reopen stays valid across the install. */
     private static final long REOPEN_MS = 120_000;
     private static final int BUFFER = 64 << 10;
+    /** The Intent extra of an update's own reopen: a token proving it. */
+    static final String REOPEN_EXTRA = "ge.reopen";
+    private static final String REOPEN_TOKEN_FILE = "ge-update-reopen-token";
+    /** How long a reopen token stays good: the notification may wait. */
+    private static final long TOKEN_MS = 24L * 60 * 60 * 1000;
+    /** How long after the update with no activity up before the notification. */
+    private static final long NOTIFY_AFTER_MS = 2_500;
+    /** Silent: a lab is quiet, and a default channel plays the notification sound. */
+    private static final String CHANNEL = "ge_dev_update_silent";
+    private static final int NOTIFICATION_ID = 0x6e64;
+    private static final String POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
+    private static final int REQUEST_NOTIFICATIONS = 0x6e65;
+    private static final String PREFS = "ge-devupdate";
 
     private static GeDevUpdate instance;
     /** Staging is one step at a time: a handoff and a restage never interleave. */
@@ -137,7 +162,42 @@ public final class GeDevUpdate {
             }
             instance = new GeDevUpdate(activity);
         }
+        // An activity is up: any "tap to reopen" notice has done its job.
+        if (activity.getSystemService(NotificationManager.class) != null) {
+            activity.getSystemService(NotificationManager.class).cancel(NOTIFICATION_ID);
+        }
+        askForNotifications(activity);
         return instance.dir.getPath();
+    }
+
+    /**
+     * Android 13+ asks before an app may post notifications. Ask once, ever,
+     * so that "tap to reopen" can be shown after an update; a lab device is
+     * better given the grant with `adb shell pm grant <package>
+     * android.permission.POST_NOTIFICATIONS`.
+     */
+    private static void askForNotifications(Activity activity) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            PackageInfo pi = activity.getPackageManager().getPackageInfo(activity.getPackageName(),
+                    PackageManager.GET_PERMISSIONS);
+            boolean declared = false;
+            if (pi.requestedPermissions != null) {
+                for (String p : pi.requestedPermissions) declared |= POST_NOTIFICATIONS.equals(p);
+            }
+            if (!declared) {
+                Log.w(TAG, "no \"tap to reopen\" notice after an update: this build's manifest lacks "
+                        + "POST_NOTIFICATIONS (copy it from ge's android-shared/src/debug/AndroidManifest.xml)");
+                return;
+            }
+            if (activity.checkSelfPermission(POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+            SharedPreferences prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            if (prefs.getBoolean("asked-notifications", false)) return;
+            prefs.edit().putBoolean("asked-notifications", true).apply();
+            activity.requestPermissions(new String[] {POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+        } catch (Exception e) {
+            Log.w(TAG, "cannot ask for notification permission", e);
+        }
     }
 
     /** What the installed manifest lacks for self-update, or null. */
@@ -467,9 +527,59 @@ public final class GeDevUpdate {
         }
     }
 
+    /** Whether this run's output is muted (native, src/devupdate_android.cpp). */
+    private static native boolean nativeOutputMuted();
+
+    private static boolean outputMuted() {
+        try {
+            return nativeOutputMuted();
+        } catch (Throwable t) {  // UnsatisfiedLinkError: a host without the engine library
+            Log.w(TAG, "cannot tell whether the run is muted; assuming audible", t);
+            return false;
+        }
+    }
+
+    /** The reopen request: when, and whether the run was muted. */
     private void markReopen() {
+        boolean muted = outputMuted();
+        Log.i(TAG, "reopen after the install requested; the run is " + (muted ? "muted" : "audible"));
         write(new File(app.getCacheDir(), "ge-update-reopen").getPath(),
-              Long.toString(System.currentTimeMillis()));
+              System.currentTimeMillis() + "\n" + (muted ? "1" : "0") + "\n");
+    }
+
+    /**
+     * The mute a reopened run carries, "1" or "0", when this launch is an
+     * update's own reopen (its token matches the one written for it, and is
+     * fresh); null for any other launch. The token is consumed.
+     */
+    static String consumeReopen(Context context, Intent intent) {
+        String token = null;
+        try {
+            token = intent == null ? null : intent.getStringExtra(REOPEN_EXTRA);
+        } catch (RuntimeException hostile) {
+            // not ours
+        }
+        if (token == null || token.isEmpty()) return null;
+        File file = new File(context.getCacheDir(), REOPEN_TOKEN_FILE);
+        String[] lines = read(file.getPath()).split("\n");
+        if (lines.length < 3 || !MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
+                                                      lines[0].getBytes(StandardCharsets.UTF_8))) {
+            Log.w(TAG, "reopen token not recognised; ignored");
+            return null;
+        }
+        long age;
+        try {
+            age = System.currentTimeMillis() - Long.parseLong(lines[2].trim());
+        } catch (NumberFormatException bad) {
+            age = Long.MAX_VALUE;
+        }
+        file.delete();
+        if (age < 0 || age > TOKEN_MS) {
+            Log.i(TAG, "reopen token expired; ignored");
+            return null;
+        }
+        Log.i(TAG, "reopened by the update; " + ("1".equals(lines[1].trim()) ? "muted as before" : "audible as before"));
+        return "1".equals(lines[1].trim()) ? "1" : "0";
     }
 
     /** Install status and MY_PACKAGE_REPLACED (debug manifest, not exported). */
@@ -489,11 +599,11 @@ public final class GeDevUpdate {
                 }
             } else if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
                 File marker = new File(context.getCacheDir(), "ge-update-reopen");
-                String at = read(marker.getPath());
+                String[] lines = read(marker.getPath()).split("\n");
                 marker.delete();
                 long when = 0;
                 try {
-                    when = Long.parseLong(at.trim());
+                    when = Long.parseLong(lines[0].trim());
                 } catch (NumberFormatException none) {
                     // no reopen requested
                 }
@@ -502,17 +612,86 @@ public final class GeDevUpdate {
                     Log.i(TAG, "updated; it was not in front, so it stays closed");
                     return;
                 }
-                Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+                final boolean muted = lines.length > 1 && "1".equals(lines[1].trim());
+                final Context app = context.getApplicationContext();
+                String token = newToken();
+                write(new File(app.getCacheDir(), REOPEN_TOKEN_FILE).getPath(),
+                      token + "\n" + (muted ? "1" : "0") + "\n" + System.currentTimeMillis() + "\n");
+                Intent launch = reopenIntent(app, token);
                 if (launch == null) return;
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 try {
-                    Log.i(TAG, "updated; reopening");
-                    context.startActivity(launch);
+                    Log.i(TAG, "updated; reopening (" + (muted ? "muted" : "audible") + ")");
+                    app.startActivity(launch);
                 } catch (RuntimeException e) {
                     Log.w(TAG, "updated, but Android refused to reopen the app", e);
                 }
+                // Android 14+ drops that start without a word when the app is
+                // in the background, which this receiver is. Give an activity
+                // a moment to come up; if none did, ask the owner to tap.
+                final PendingResult pending = goAsync();
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    try {
+                        boolean up;
+                        synchronized (GeDevUpdate.class) {
+                            up = instance != null;
+                        }
+                        if (up) {
+                            Log.i(TAG, "the app is back up; no notice needed");
+                        } else {
+                            notifyReopen(app, token);
+                        }
+                    } finally {
+                        pending.finish();
+                    }
+                }, NOTIFY_AFTER_MS);
             }
         }
+    }
+
+    private static String newToken() {
+        byte[] b = new byte[16];
+        new java.security.SecureRandom().nextBytes(b);
+        return hex(b);
+    }
+
+    /** The launcher activity's intent, carrying the reopen token. */
+    private static Intent reopenIntent(Context app, String token) {
+        Intent launch = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
+        if (launch == null) return null;
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        launch.putExtra(REOPEN_EXTRA, token);
+        return launch;
+    }
+
+    /** "Updated — tap to reopen". A tap on a notification may always start the app. */
+    private static void notifyReopen(Context app, String token) {
+        NotificationManager nm = app.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        if (!nm.areNotificationsEnabled()) {
+            Log.w(TAG, "updated, and the app could not reopen itself; notifications are off for it "
+                    + "(adb shell pm grant " + app.getPackageName() + " " + POST_NOTIFICATIONS + ")");
+            return;
+        }
+        Intent launch = reopenIntent(app, token);
+        if (launch == null) return;
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Development build updates",
+                NotificationManager.IMPORTANCE_HIGH);  // peeks on screen, with no sound or vibration
+        channel.setSound(null, null);
+        channel.enableVibration(false);
+        channel.enableLights(false);
+        channel.setShowBadge(false);
+        nm.createNotificationChannel(channel);
+        PendingIntent tap = PendingIntent.getActivity(app, 0, launch,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        CharSequence name = app.getApplicationInfo().loadLabel(app.getPackageManager());
+        nm.notify(NOTIFICATION_ID, new Notification.Builder(app, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Updated \u2014 tap to reopen")
+                .setContentText(name)
+                .setContentIntent(tap)
+                .setAutoCancel(true)
+                .build());
+        Log.i(TAG, "updated; posted \"tap to reopen\"");
     }
 
     // ── helpers ─────────────────────────────────────────────────────────
@@ -544,7 +723,7 @@ public final class GeDevUpdate {
         return s.toString();
     }
 
-    private static String read(String path) {
+    static String read(String path) {
         File f = new File(path);
         if (!f.isFile()) return "";
         try (InputStream in = new FileInputStream(f)) {
@@ -556,7 +735,7 @@ public final class GeDevUpdate {
         }
     }
 
-    private static void write(String path, String text) {
+    static void write(String path, String text) {
         try (OutputStream out = new FileOutputStream(path)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {

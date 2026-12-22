@@ -38,7 +38,9 @@
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
 #include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -235,7 +237,7 @@ std::unordered_map<std::string, MethodMeta>& methodMeta() {
 // failure was ECONNREFUSED (listener down), EHOSTUNREACH (LAN
 // unreachable / iOS local-network permission denial), ETIMEDOUT
 // (network blip), or anything else.
-int dialTCP(const std::string& host, int port, int* outErrno) {
+int dialTCP(const std::string& host, int port, int* outErrno, int timeoutMs = 0) {
     if (outErrno) *outErrno = 0;
     addrinfo hints{};
     hints.ai_family   = AF_UNSPEC;
@@ -253,11 +255,42 @@ int dialTCP(const std::string& host, int port, int* outErrno) {
     for (addrinfo* a = res; a; a = a->ai_next) {
         fd = ::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (fd < 0) { lastErr = errno; continue; }
-        if (::connect(fd, a->ai_addr, a->ai_addrlen) == 0) {
-            lastErr = 0;
-            break;
+        if (timeoutMs <= 0) {
+            if (::connect(fd, a->ai_addr, a->ai_addrlen) == 0) {
+                lastErr = 0;
+                break;
+            }
+            lastErr = errno;
+        } else {
+            // Bounded: an address that no longer answers (a launch's, long
+            // after its spyder went away) must not hold the thread for the
+            // kernel's connect timeout, minutes.
+            const int flags = ::fcntl(fd, F_GETFL, 0);
+            ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+            int rc = ::connect(fd, a->ai_addr, a->ai_addrlen);
+            if (rc != 0 && errno == EINPROGRESS) {
+                pollfd p{fd, POLLOUT, 0};
+                const int ready = ::poll(&p, 1, timeoutMs);
+                if (ready == 0) {
+                    lastErr = ETIMEDOUT;
+                } else if (ready > 0) {
+                    int soErr = 0;
+                    socklen_t len = sizeof soErr;
+                    ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &len);
+                    lastErr = soErr;
+                    if (soErr == 0) rc = 0;
+                } else {
+                    lastErr = errno;
+                }
+            } else if (rc != 0) {
+                lastErr = errno;
+            }
+            if (rc == 0) {
+                ::fcntl(fd, F_SETFL, flags);
+                lastErr = 0;
+                break;
+            }
         }
-        lastErr = errno;
         ::close(fd);
         fd = -1;
     }
@@ -381,7 +414,11 @@ private:
         if (launch_.second > 0) {
             host_ = launch_.first;
             port_ = launch_.second;
-            runOnce();
+            // With a dial-in leg to fall back on, the launch leg is a short
+            // try: a launch can be stale (Android relaunches a task with its
+            // original intent) and must not hold off the standing channel.
+            runOnce(dial_.second > 0 ? kLaunchLegAttempts : 0,
+                    dial_.second > 0 ? kLaunchLegConnectMs : 0);
         }
         if (dial_.second <= 0) {
             stopSender();
@@ -403,18 +440,25 @@ private:
         }
     }
 
+    // How hard the launch leg tries when a dial-in leg waits behind it:
+    // three connects (0/200/500 ms apart), each bounded.
+    static constexpr int kLaunchLegAttempts = 3;
+    static constexpr int kLaunchLegConnectMs = 1500;
+
     // One connection: dial, hello, serve until the socket drops. Returns
-    // whether the session went live.
-    bool runOnce() {
+    // whether the session went live. maxAttempts 0: the full ladder;
+    // connectMs 0: connect blocks as the OS decides.
+    bool runOnce(int maxAttempts = 0, int connectMs = 0) {
         static constexpr int kBackoffsMs[] = {200, 500, 1000, 2000, 5000};
-        constexpr int kAttempts = sizeof(kBackoffsMs) / sizeof(kBackoffsMs[0]) + 1;
+        constexpr int kFullAttempts = sizeof(kBackoffsMs) / sizeof(kBackoffsMs[0]) + 1;
+        const int kAttempts = maxAttempts > 0 ? std::min(maxAttempts, kFullAttempts) : kFullAttempts;
         int lastErr = 0;
         for (int attempt = 0; attempt < kAttempts; ++attempt) {
             if (attempt > 0) {
                 std::this_thread::sleep_for(
                     std::chrono::milliseconds(kBackoffsMs[attempt - 1]));
             }
-            const int fd = dialTCP(host_, port_, &lastErr);
+            const int fd = dialTCP(host_, port_, &lastErr, connectMs);
             {
                 std::lock_guard<std::mutex> lk(sendMu_);
                 fd_ = fd;

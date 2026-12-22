@@ -84,7 +84,15 @@ void writeFrame(int fd, const nlohmann::json& j) {
 TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after a drop") {
     int port = 0;
     const int lfd = listenLoopback(&port);
-    ::unsetenv("SPYDER_APP_CHANNEL");
+    // A stale launch address rides along (Android relaunches a task with its
+    // original intent, long after the spyder that launched it went away): a
+    // port nothing listens on. The launch leg must give up in about a second
+    // and let the dial-in leg connect, not hold it off for the full retry
+    // ladder (~9 s).
+    int deadPort = 0;
+    ::close(listenLoopback(&deadPort));
+    ::setenv("SPYDER_APP_CHANNEL", ("127.0.0.1:" + std::to_string(deadPort)).c_str(), 1);
+    const auto started = std::chrono::steady_clock::now();
     ::setenv("SPYDER_DIAL", ("127.0.0.1:" + std::to_string(port)).c_str(), 1);
     ::setenv("GE_BUNDLE_ID", "com.example.dialin", 1);
     ::setenv("GE_DEVICE_MODEL", "Test Phone", 1);
@@ -94,6 +102,7 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     // First connection: the ordinary hello, plus the dial-in identity.
     int c1 = acceptWithin(lfd, 5000);
     REQUIRE(c1 >= 0);
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(4));
     auto hello = readFrame(c1);
     CHECK(hello["method"] == "hello");
     CHECK(hello["params"]["app_name"] == "dialin-test");
@@ -203,6 +212,7 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     ::close(c3);
     ::close(lfd);
     ::unsetenv("SPYDER_DIAL");
+    ::unsetenv("SPYDER_APP_CHANNEL");
 }
 
 #endif  // NDEBUG

@@ -7,10 +7,12 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 
+import java.io.File;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -48,11 +50,17 @@ public final class GeDevBridge {
         // Defence in depth: a debug source set compiled into a build that is
         // not debuggable still does nothing.
         if ((activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        Intent intent = activity.getIntent();
+        // The update's own reopen is the one launch that does not come from
+        // the shell: it proves itself with a token only this app can read,
+        // and may carry the mute the run had.
+        String reopenMuted = GeDevUpdate.consumeReopen(activity, intent);
         // Launch extras first, through the one gate (GeLaunchEnv), so that
         // even were a name to slip past it the engine's own value lands last.
-        for (Map.Entry<String, String> e : launchEnv(activity.getIntent()).entrySet()) {
+        for (Map.Entry<String, String> e : launchEnv(activity, intent).entrySet()) {
             SDLActivity.nativeSetenv(e.getKey(), e.getValue());
         }
+        if (reopenMuted != null) SDLActivity.nativeSetenv("GE_AUDIO_MUTED", reopenMuted);
         SDLActivity.nativeSetenv("GE_BUNDLE_ID", activity.getPackageName());
         SDLActivity.nativeSetenv("GE_DEVICE_MODEL", Build.MODEL);
         SDLActivity.nativeSetenv("GE_DEVICE_MANUFACTURER", Build.MANUFACTURER);
@@ -63,14 +71,16 @@ public final class GeDevBridge {
 
     /**
      * Reads the launch Intent's extras into a map for GeLaunchEnv.filter, the
-     * one rule for which of them become environment variables.
+     * one rule for which of them become environment variables, and records
+     * the launch id so a relaunch of the same intent is recognised.
      */
-    static Map<String, String> launchEnv(Intent intent) {
+    static Map<String, String> launchEnv(Activity activity, Intent intent) {
         Bundle extras = intent == null ? null : intent.getExtras();
         Map<String, Object> raw = new LinkedHashMap<>();
         if (extras != null) {
             try {
                 for (String key : extras.keySet()) {  // unparcels; a hostile parcel can throw
+                    if (GeDevUpdate.REOPEN_EXTRA.equals(key)) continue;  // consumed above, not an env var
                     Object v;
                     try {
                         v = extras.get(key);
@@ -84,7 +94,30 @@ public final class GeDevBridge {
                 return new LinkedHashMap<>();
             }
         }
-        return GeLaunchEnv.filter(raw, why -> Log.w(TAG, why));
+        boolean overridden = false;
+        try {
+            overridden = intent != null && (intent.hasExtra(Intent.EXTRA_REFERRER)
+                    || intent.hasExtra(Intent.EXTRA_REFERRER_NAME));
+        } catch (RuntimeException e) {
+            overridden = true;
+        }
+        String referrer = null;
+        try {
+            Uri r = activity.getReferrer();
+            if (r != null && "android-app".equals(r.getScheme())) referrer = r.getAuthority();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot tell who launched this", e);
+        }
+        boolean trusted = GeLaunchEnv.trustedLauncher(referrer, overridden);
+        Log.i(TAG, "launched by " + referrer + (overridden ? " (referrer supplied by the caller)" : "")
+                + " with " + raw.size() + " extra(s): " + (trusted ? "extras honoured" : "extras ignored"));
+        File seen = new File(activity.getFilesDir(), "ge-launch-id");
+        String last = GeDevUpdate.read(seen.getPath()).trim();
+        Map<String, String> env = GeLaunchEnv.filter(raw, trusted, last.isEmpty() ? null : last,
+                why -> Log.w(TAG, why));
+        String id = GeLaunchEnv.launchId(raw);
+        if (trusted && id != null && !id.equals(last)) GeDevUpdate.write(seen.getPath(), id);
+        return env;
     }
 
     // 🎯T254 Dev builds update themselves: ge.GeDevUpdate (this source set)

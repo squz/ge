@@ -16,6 +16,8 @@
 #include <fstream>
 #include <string>
 
+#include <ge/audio.h>
+
 #include <SDL3/SDL_system.h>
 #include <jni.h>
 #include <spdlog/spdlog.h>
@@ -122,5 +124,11 @@ Handoff handoff(const Offer& offer) {
 }
 
 }  // namespace ge::devupdate::platform
+
+// ge.GeDevUpdate asks, as it marks the app for reopening after an update,
+// whether this run is muted (a lab run is silent), so the reopened one is too.
+extern "C" JNIEXPORT jboolean JNICALL Java_ge_GeDevUpdate_nativeOutputMuted(JNIEnv*, jclass) {
+    return ge::audio::outputMuted() ? JNI_TRUE : JNI_FALSE;
+}
 
 #endif  // NDEBUG
