@@ -101,13 +101,17 @@ Json Engine::call(const Handler& handler, const Json& args) {
     std::unique_lock lock(m);
     calls.push_back(c);
     done.notify_all();
-    if (!done.wait_for(lock, handlerWait, [&] { return c->state == Call::Done; })) {
-        if (c->state == Call::Pending) {
-            c->state = Call::Abandoned;
-            throw std::runtime_error("operation not run");
-        }
-        done.wait(lock, [&] { return c->state == Call::Done; });
+    // uninstall() runs on the game thread, which then serves nothing until it
+    // has joined this thread: a call nobody has started must give up at once
+    // rather than wait out handlerWait.
+    done.wait_for(lock, handlerWait,
+                  [&] { return c->state == Call::Done || (stopping && c->state == Call::Pending); });
+    if (c->state == Call::Pending) {
+        c->state = Call::Abandoned;
+        throw std::runtime_error("operation not run");
     }
+    // A handler already running on the game thread is waited for.
+    done.wait(lock, [&] { return c->state == Call::Done; });
     if (c->error) std::rethrow_exception(c->error);
     return c->result;
 }
@@ -344,6 +348,7 @@ void detail::uninstall() {
         std::lock_guard lock(e->m);
         e->stopping = true;
         e->wake.notify_all();
+        e->done.notify_all(); // a worker waiting on the game thread's handler
     }
     e->thread.join();
     delete e;
