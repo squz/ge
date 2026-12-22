@@ -4644,7 +4644,7 @@ targets:
     attestation: 'cv 1869 (2026-12-11), Pixel Tablet, spyder player 0.122 over the command stream: display-rotation changes mid-session sent new DeviceInfo; the server adopted 1600x2560 → 1200x1600 → 1600x2560 (layout passes #2 and #3) in the one per-glass child, with no reconnect. The mechanism is DirectRenderHost''s per-frame viewer-native resize (🎯T204.4); documented in docs/foldables.md "Stream sessions". Not exercised: the Fold emulator posture and a resized desktop player window (no accessibility to resize it here) — the same DeviceInfo path.'
     acceptance:
     - When a player sends new DeviceInfo mid-session (fold, unfold, window resize), the server resizes that session's surface and Context and continues on the same rung without a reconnect; on the command-stream rung the next frame's swapchain pass is at the new size.
-    - Exercised with spyder 🎯T252 on the Fold emulator and with a resized desktop player window.
+    - Exercised with spyder 🎯T259 on the Fold emulator and with a resized desktop player window.
     context: 'Achieved 2026-12-11: cv 1869 (2026-12-11), Pixel Tablet, spyder player 0.122 over the command stream: display-rotation changes mid-session sent new DeviceInfo; the server adopted 1600x2560 → 1200x1600 → 1600x2560 (layout passes #2 and #3) in the one per-glass child, with no reconnect. The mechanism is DirectRenderHost''s per-frame viewer-native resize (🎯T204.4); documented in docs/foldables.md "Stream sessions". Not exercised: the Fold emulator posture and a resized desktop player window (no accessibility to resize it here) — the same DeviceInfo path.'
     depends_on:
     - T204.4

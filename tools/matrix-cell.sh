@@ -932,29 +932,50 @@ PY
     return 1
 }
 
+# 🎯T252 The ONE place that names a running process on a physical iOS device.
+# Print the pid of the process of the installed app <bundle_id>, or nothing.
+# Returns 1 when devicectl cannot answer (a check whose source is unavailable
+# observed nothing), 0 otherwise, with or without a pid.
+#
+# The process is found by the installed app's own bundle path (`devicectl
+# device info apps --bundle-id`), never by a name guessed from the id. A guess
+# from the id's last label is wrong for `.dev` ids ("dev"), and a guess from
+# the executable name cannot tell a dev build from the store app of the same
+# game, which share the executable name: the store app running would read as
+# the dev build running. The two ids have different bundle paths.
+ios_device_app_pid() {
+    local udid="$1"; local bundle_id="$2"
+    local apps_json procs_json pid
+    apps_json=$(mktemp); procs_json=$(mktemp)
+    if ! xcrun devicectl device info apps -d "$udid" --bundle-id "$bundle_id" \
+            -j "$apps_json" --quiet >/dev/null 2>&1 \
+        || ! xcrun devicectl device info processes -d "$udid" \
+            -j "$procs_json" --quiet >/dev/null 2>&1; then
+        rm -f "$apps_json" "$procs_json"
+        return 1
+    fi
+    pid=$(python3 -c "
+import json, sys
+apps_file, procs_file, bundle_id = sys.argv[1:4]
+apps = json.load(open(apps_file)).get('result', {}).get('apps', [])
+procs = json.load(open(procs_file)).get('result', {}).get('runningProcesses', [])
+roots = [a['url'] for a in apps
+         if a.get('bundleIdentifier') == bundle_id and a.get('url')]
+for p in procs:
+    if any(str(p.get('executable', '')).startswith(root) for root in roots):
+        print(p['processIdentifier'])
+        break
+" "$apps_json" "$procs_json" "$bundle_id" 2>/dev/null || true)
+    rm -f "$apps_json" "$procs_json"
+    echo "$pid"
+}
+
 # Check if a bundle is running on a physical iOS device via devicectl.
 ios_device_is_running() {
     local udid="$1"; local bundle_id="$2"
-    local tmpfile
-    tmpfile=$(mktemp)
-    local running=1
-    if xcrun devicectl device info processes -d "$udid" -j "$tmpfile" --quiet 2>/dev/null; then
-        local pid
-        pid=$(python3 -c "
-import json
-d = json.load(open('$tmpfile'))
-procs = d.get('result', {}).get('runningProcesses', [])
-bundle_id = '$bundle_id'
-app_name = bundle_id.split('.')[-1].lower()
-matches = [p for p in procs if bundle_id in str(p.get('executable', ''))
-           or ('/' + app_name + '.app/') in str(p.get('executable', '')).lower()
-           or str(p.get('executable', '')).lower().endswith('/' + app_name)]
-print(matches[0]['processIdentifier'] if matches else '')
-" 2>/dev/null || true)
-        [[ -n "$pid" ]] && running=0
-    fi
-    rm -f "$tmpfile"
-    return "$running"
+    local pid
+    pid=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
+    [[ -n "$pid" ]]
 }
 
 # 🎯T212: crash reports for a PHYSICAL device live on the device, not in this
@@ -1148,27 +1169,15 @@ android_is_running() {
 # not happen must not read as a clean exit.
 ios_device_terminate_app() {
     local udid="$1"; local bundle_id="$2"
-    local tmpfile pid
-    tmpfile=$(mktemp)
-    if ! xcrun devicectl device info processes -d "$udid" -j "$tmpfile" --quiet 2>/dev/null; then
-        rm -f "$tmpfile"
-        return 1
-    fi
-    pid=$(python3 -c "
-import sys, json
-d = json.load(open('$tmpfile'))
-procs = d.get('result', {}).get('runningProcesses', [])
-app_name = '$bundle_id'.removesuffix('.dev').split('.')[-1].lower()
-matches = [p for p in procs if '$bundle_id' in str(p.get('executable', ''))
-           or ('/' + app_name + '.app/') in str(p.get('executable', '')).lower()
-           or str(p.get('executable', '')).lower().endswith('/' + app_name)]
-print(matches[0]['processIdentifier'] if matches else '')
-" 2>/dev/null || true)
-    rm -f "$tmpfile"
+    local pid
+    pid=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
     [[ -n "$pid" ]] || return 1
     xcrun devicectl device process terminate -d "$udid" --pid "$pid" --quiet 2>/dev/null || return 1
     sleep 1
-    ! ios_device_is_running "$udid" "$bundle_id"
+    # Observed gone: devicectl must answer, and answer with no process.
+    local after
+    after=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
+    [[ -z "$after" ]]
 }
 
 # 🎯T212: screen orientation of a booted simulator, read back from its own
@@ -1556,26 +1565,14 @@ cold_launch_ios_device() {
     IOS_DEVICE_UDID=$(ios_device_get_udid "$ff") \
         || { fail_check "$subcheck" "no connected iOS device for $ff"; return 1; }
 
-    local tmpfile
-    tmpfile=$(mktemp)
-    if xcrun devicectl device info processes -d "$IOS_DEVICE_UDID" -j "$tmpfile" --quiet 2>/dev/null; then
-        local old_pid
-        old_pid=$(python3 -c "
-import sys, json
-d = json.load(open('$tmpfile'))
-procs = d.get('result', {}).get('runningProcesses', [])
-app_name = '$bundle_id'.removesuffix('.dev').split('.')[-1].lower()
-matches = [p for p in procs if '$bundle_id' in str(p.get('executable', ''))
-           or ('/' + app_name + '.app/') in str(p.get('executable', '')).lower()
-           or str(p.get('executable', '')).lower().endswith('/' + app_name)]
-print(matches[0]['processIdentifier'] if matches else '')
-" 2>/dev/null || true)
-        if [[ -n "$old_pid" ]]; then
-            xcrun devicectl device process terminate -d "$IOS_DEVICE_UDID" --pid "$old_pid" --quiet 2>/dev/null || true
-            sleep 0.5
-        fi
+    # A copy of the app from an earlier run still alive would pass the liveness
+    # check below without this launch having started anything.
+    local old_pid
+    old_pid=$(ios_device_app_pid "$IOS_DEVICE_UDID" "$bundle_id" || true)
+    if [[ -n "$old_pid" ]]; then
+        xcrun devicectl device process terminate -d "$IOS_DEVICE_UDID" --pid "$old_pid" --quiet 2>/dev/null || true
+        sleep 0.5
     fi
-    rm -f "$tmpfile"
 
     run xcrun devicectl device install app -d "$IOS_DEVICE_UDID" "$app_path" --quiet \
         || { fail_check "$subcheck" "devicectl install failed"; return 1; }
@@ -1727,14 +1724,6 @@ check_accelsynth_ios_sim() {
         return 1
     fi
     pass_check "$subcheck" "synth active, non-zero emit confirmed (gx=$gx)"
-}
-
-# Helper: derive a process name from a bundle ID for log stream filtering.
-# Tries the last component of the reverse-DNS ID (e.g. "tiltbuggy" from
-# "com.squz.tiltbuggy"). Falls back to the full bundle ID.
-app_name_from_bundle() {
-    local bundle_id="$1"
-    echo "$bundle_id" | awk -F. '{print $NF}'
 }
 
 check_soak_ios_sim() {

@@ -576,6 +576,37 @@ class LifecycleTests(Case):
         super().setUp()
         self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
 
+    # A physical iOS device as devicectl shows it (🎯T252): installed apps with
+    # their bundle paths, and running processes under those paths. `terminate`
+    # removes the named pid unless the test says the process survives.
+    DEV_URL = "file:///private/var/containers/Bundle/Application/AAAA/Game.app/"
+    STORE_URL = "file:///private/var/containers/Bundle/Application/BBBB/Game.app/"
+
+    def device(self, installed: dict, running: list, *, survives: bool = False,
+               info_rc: int = 0, launch_runs: str = "") -> None:
+        """installed: bundle id -> bundle url. running: executable urls.
+        launch_runs: the executable a `process launch` starts."""
+        apps = {"result": {"apps": [{"bundleIdentifier": b, "url": u}
+                                    for b, u in installed.items()]}}
+        procs = {"result": {"runningProcesses": [
+            {"executable": e, "processIdentifier": 100 + i} for i, e in enumerate(running)]}}
+        (self.state / "apps.json").write_text(json.dumps(apps))
+        (self.state / "procs.json").write_text(json.dumps(procs))
+        (self.state / "empty.json").write_text(json.dumps({"result": {"runningProcesses": []}}))
+        (self.state / "launched.json").write_text(json.dumps({"result": {"runningProcesses": [
+            {"executable": launch_runs, "processIdentifier": 7}]}}))
+        self.stub("xcrun", f"""
+            out="$(echo "$*" | sed -n 's/.*-j \\([^ ]*\\).*/\\1/p')"
+            case "$*" in
+              *"info apps"*) [ {info_rc} = 0 ] || exit 1; cp "$STATE/apps.json" "$out"; exit 0 ;;
+              *"info processes"*) [ {info_rc} = 0 ] || exit 1; cp "$STATE/procs.json" "$out"; exit 0 ;;
+              *"process terminate"*) echo "$*" >> "$STATE/terminated"
+                  {"" if survives else 'cp "$STATE/empty.json" "$STATE/procs.json"'}; exit 0 ;;
+              *"process launch"*) {'cp "$STATE/launched.json" "$STATE/procs.json"' if launch_runs else ':'}; exit 0 ;;
+            esac
+            exit 0
+            """)
+
     def test_ios_bgfg_background_command_failure_fails(self) -> None:
         self.stub("xcrun", 'case "$*" in *springboard*) exit 1;; esac; exit 0\n')
         res = self.run_fn(["ios_sim_is_running", "check_bgfg_ios"], "check_bgfg_ios udid com.example.app",
@@ -615,7 +646,7 @@ class LifecycleTests(Case):
         reports.mkdir(parents=True)
         (reports / "com.example.app-2026.ips").write_text("x")
         self.stub("spyder", "exit 1\n")
-        res = self.run_fn(["ios_device_crash_count", "ios_device_is_running", "check_soak_ios_device"],
+        res = self.run_fn(["ios_device_crash_count", "ios_device_app_pid", "ios_device_is_running", "check_soak_ios_device"],
                           "check_soak_ios_device udid com.example.app",
                           prelude="SOAK_TIME=0")
         self.assert_red(res, "soak", "crash source unavailable")
@@ -628,42 +659,94 @@ class LifecycleTests(Case):
     def test_ios_device_clean_exit_terminate_failure_fails(self) -> None:
         self.stub("spyder", "echo '[]'\n")
         # devicectl lists no running process for the bundle: nothing to terminate.
-        self.stub("xcrun", """
-            case "$*" in
-              *"info processes"*) for a; do last="$a"; done; echo '{"result":{"runningProcesses":[]}}' > "$(echo "$*" | sed -n 's/.*-j \\([^ ]*\\).*/\\1/p')"; exit 0 ;;
-            esac
-            exit 0
-            """)
-        res = self.run_fn(["ios_device_crash_count", "ios_device_is_running",
+        self.device({"com.example.app": self.STORE_URL}, [])
+        res = self.run_fn(["ios_device_crash_count", "ios_device_app_pid", "ios_device_is_running",
                            "ios_device_terminate_app", "check_clean_exit_ios_device"],
                           "check_clean_exit_ios_device udid com.example.app")
         self.assert_red(res, "clean-exit", "terminate failed")
 
     def test_ios_device_bgfg_without_observed_terminate_fails(self) -> None:
-        self.stub("xcrun", """
-            case "$*" in
-              *"info processes"*) echo '{"result":{"runningProcesses":[]}}' > "$(echo "$*" | sed -n 's/.*-j \\([^ ]*\\).*/\\1/p')"; exit 0 ;;
-            esac
-            exit 0
-            """)
-        res = self.run_fn(["ios_device_is_running", "ios_device_terminate_app", "check_bgfg_ios_device"],
+        self.device({"com.example.app": self.STORE_URL}, [])
+        res = self.run_fn(["ios_device_app_pid", "ios_device_is_running", "ios_device_terminate_app", "check_bgfg_ios_device"],
                           "check_bgfg_ios_device udid com.example.app")
         self.assert_red(res, "bg/fg", "no terminate observed")
 
+    # 🎯T252: a `.dev` id's last label is "dev". The process of the dev build is
+    # found by its installed bundle path, so a name guessed from the id cannot
+    # break the liveness check, soak, bg/fg or clean exit.
+    def device_fns(self, *extra: str) -> list:
+        return ["ios_device_crash_count", "ios_device_app_pid", "ios_device_is_running",
+                "ios_device_terminate_app", *extra]
+
+    def test_ios_device_dev_id_is_running_by_its_bundle_path(self) -> None:
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"])
+        r = self.bash(functions(self.device_fns()) +
+                      "\nios_device_app_pid udid com.example.app.dev\nios_device_is_running udid com.example.app.dev; echo rc=$?\n")
+        self.assertIn("100", r.stdout, r.stderr)
+        self.assertIn("rc=0", r.stdout)
+
+    def test_ios_device_dev_id_ignores_the_store_apps_process(self) -> None:
+        # The store app and the dev build share an executable name. Only the
+        # store app runs: the dev build is not running.
+        self.device({"com.example.app": self.STORE_URL, "com.example.app.dev": self.DEV_URL},
+                    [self.STORE_URL + "Game"])
+        r = self.bash(functions(self.device_fns()) +
+                      "\nios_device_is_running udid com.example.app.dev; echo dev_rc=$?\n"
+                      "ios_device_is_running udid com.example.app; echo store_rc=$?\n")
+        self.assertIn("dev_rc=1", r.stdout, r.stderr)
+        self.assertIn("store_rc=0", r.stdout)
+
+    def test_ios_device_unreadable_devicectl_is_not_running(self) -> None:
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"], info_rc=1)
+        r = self.bash(functions(self.device_fns()) +
+                      "\nios_device_is_running udid com.example.app.dev; echo rc=$?\n")
+        self.assertIn("rc=1", r.stdout, r.stderr)
+
+    def test_ios_device_dev_id_soak_passes_when_alive(self) -> None:
+        self.stub("spyder", "echo '[]'\n")
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"])
+        res = self.run_fn(self.device_fns("check_soak_ios_device"),
+                          "check_soak_ios_device udid com.example.app.dev", prelude="SOAK_TIME=0")
+        self.assert_green(res, "soak")
+
+    def test_ios_device_dev_id_soak_fails_when_only_the_store_app_runs(self) -> None:
+        self.stub("spyder", "echo '[]'\n")
+        self.device({"com.example.app": self.STORE_URL, "com.example.app.dev": self.DEV_URL},
+                    [self.STORE_URL + "Game"])
+        res = self.run_fn(self.device_fns("check_soak_ios_device"),
+                          "check_soak_ios_device udid com.example.app.dev", prelude="SOAK_TIME=0")
+        self.assert_red(res, "soak", "exited")
+
+    def test_ios_device_dev_id_clean_exit_terminates_the_dev_process(self) -> None:
+        self.stub("spyder", "echo '[]'\n")
+        self.device({"com.example.app": self.STORE_URL, "com.example.app.dev": self.DEV_URL},
+                    [self.STORE_URL + "Game", self.DEV_URL + "Game"])
+        res = self.run_fn(self.device_fns("check_clean_exit_ios_device"),
+                          "check_clean_exit_ios_device udid com.example.app.dev")
+        self.assert_green(res, "clean-exit")
+        self.assertIn("--pid 101", (self.state / "terminated").read_text())
+
+    def test_ios_device_dev_id_clean_exit_fails_when_the_process_survives(self) -> None:
+        self.stub("spyder", "echo '[]'\n")
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"], survives=True)
+        res = self.run_fn(self.device_fns("check_clean_exit_ios_device"),
+                          "check_clean_exit_ios_device udid com.example.app.dev")
+        self.assert_red(res, "clean-exit", "survived")
+
+    def test_ios_device_dev_id_bgfg_terminates_and_relaunches(self) -> None:
+        # The relaunch puts the process back, as a real launch does.
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"],
+                    launch_runs=self.DEV_URL + "Game")
+        res = self.run_fn(self.device_fns("check_bgfg_ios_device"),
+                          "check_bgfg_ios_device udid com.example.app.dev")
+        self.assert_green(res, "bg/fg")
+
     def test_ios_device_cold_launch_without_screenshot_fails(self) -> None:
-        procs = json.dumps({"result": {"runningProcesses": [
-            {"executable": "/private/var/containers/Bundle/Application/X/app.app/app com.example.app",
-             "processIdentifier": 42}]}})
-        self.stub("xcrun", f"""
-            case "$*" in
-              *"info processes"*) echo '{procs}' > "$(echo "$*" | sed -n 's/.*-j \\([^ ]*\\).*/\\1/p')"; exit 0 ;;
-            esac
-            exit 0
-            """)
+        self.device({"com.example.app": self.STORE_URL}, [], launch_runs=self.STORE_URL + "Game")
         self.stub("spyder", "exit 1\n")
         # `python3 -m pymobiledevice3` must never reach a real device from a test.
         self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
-        res = self.run_fn(["run", "ios_device_is_running", "cold_launch_ios_device"],
+        res = self.run_fn(["run", "ios_device_app_pid", "ios_device_is_running", "cold_launch_ios_device"],
                           "cold_launch_ios_device com.example.app /tmp/x.app tablet",
                           prelude=(f'ARTIFACTS="{self.artifacts}"; COLD_LAUNCH_TIMEOUT=0; CELL=c; '
                                    'ios_device_get_udid() { echo UDID; }; CAPTURE_REFS=0'))
