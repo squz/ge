@@ -220,7 +220,7 @@
     "src/SokolContext_android.cpp": "d4ecbc97cb8cb9016d90458727df56e1a535034617f2db300c8c24ebede00005",
     "src/appchannel.cpp": "1b49544d01fdc6158a827d4eb7449cfea37c4af5e23764adb69fc437310ff6a6",
     "src/appchannel_internal.h": "57c45a5db67928d7f116e93865d9ee91f421b43235933ebce5497c97d770bdcb",
-    "src/audio.cpp": "087b8164f6c0892128bada1affbaeee8ca43ced1aac49bde405ca621c2f07592",
+    "src/audio.cpp": "4c291ba8bc40ad0ff6e6993bc076238b6c1ba94093ee662cdc2587fbc0f9890f",
     "src/button.cpp": "a5f5697518599c26979b288f68f94c073e37619c1beb0fde2ae42bbd31b51a42",
     "src/debug.cpp": "71cbd6c8558e08583444c3ccfe61abacbbef87a54936d61356e6a02f0b214bc8",
     "src/devupdate.cpp": "8e4d232077625b5c927f1c7bd046b6d015e8cf6cd7248929e00d95ed374784c0",

@@ -28,6 +28,18 @@
 namespace ge::audio {
 
 namespace detail {
+// The app-channel address a launch injected, for dev builds only. A store build
+// has no Spyder surface, and the literal "SPYDER_APP_CHANNEL" in its libge.a is
+// what the iOS "Verify prebuilt cook" phase and the Android release-clean check
+// refuse, so a store build never names the variable at all.
+const char* appChannelEnv() {
+#if defined(GE_SERVER_BUILD) || defined(NDEBUG)
+    return nullptr;
+#else
+    return std::getenv("SPYDER_APP_CHANNEL");
+#endif
+}
+
 bool mutedAtStart(const char* audioMuted, const char* appChannel) {
     if (audioMuted) return std::strcmp(audioMuted, "1") == 0;
 #if defined(GE_SERVER_BUILD) || defined(NDEBUG)
@@ -50,7 +62,7 @@ struct State {
     std::mutex mu;
     std::vector<SDL_AudioDeviceID> devices;
     bool outputMuted = detail::mutedAtStart(std::getenv("GE_AUDIO_MUTED"),
-                                            std::getenv("SPYDER_APP_CHANNEL"));
+                                            detail::appChannelEnv());
     std::unordered_map<SDL_AudioDeviceID, float> gainBeforeMute;
 
     bool syncOutputGain(SDL_AudioDeviceID device) {

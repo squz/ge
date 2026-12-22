@@ -217,7 +217,7 @@
     "src/SokolContext.mm": "d4ebf773c4579a3a3e9526c981e1ad380322d8d012a73da530f1c329dbbfbcee",
     "src/appchannel.cpp": "1b49544d01fdc6158a827d4eb7449cfea37c4af5e23764adb69fc437310ff6a6",
     "src/appchannel_internal.h": "57c45a5db67928d7f116e93865d9ee91f421b43235933ebce5497c97d770bdcb",
-    "src/audio.cpp": "087b8164f6c0892128bada1affbaeee8ca43ced1aac49bde405ca621c2f07592",
+    "src/audio.cpp": "4c291ba8bc40ad0ff6e6993bc076238b6c1ba94093ee662cdc2587fbc0f9890f",
     "src/audio_apple.mm": "f891fd144ec32d03ffdcf811dec90ec24cf255ba277f20e98f62d0d5fa4a7b3e",
     "src/button.cpp": "a5f5697518599c26979b288f68f94c073e37619c1beb0fde2ae42bbd31b51a42",
     "src/debug.cpp": "71cbd6c8558e08583444c3ccfe61abacbbef87a54936d61356e6a02f0b214bc8",
