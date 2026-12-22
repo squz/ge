@@ -101,7 +101,12 @@ bullseye: cook-identity-check
 # manifest back. 0b44176 and the web-wasm / iOS-debug refresh that came with this
 # target were all drift that a cook would have rewritten into a consumer's tree.
 # Needs the iOS SDK, an NDK r27 and Emscripten; a missing one fails. About 30-45 s.
-cook-identity-drift:
+#
+# Ordered after matrix-check-test: both checks here compile on every core, and
+# render-on-demand's busy-CPU case judges a spinning process by `ps %cpu` over a
+# one-second window, which a starved process reads as idle (it failed 2 gates
+# in 3 with this check running beside it).
+cook-identity-drift: matrix-check-test
 	@python3 tools/check_cook_identity_drift.py
 
 bullseye: cook-identity-drift
@@ -113,7 +118,7 @@ bullseye: cook-identity-drift
 # This compiles libge's release (NDEBUG) objects for ios-arm64 and android-arm64
 # into a scratch directory and searches them for the union of both marker lists.
 # About 25 s, in parallel with the rest of the gate.
-release-libge-markers:
+release-libge-markers: matrix-check-test
 	@python3 tools/check_release_libge.py
 
 bullseye: release-libge-markers
