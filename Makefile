@@ -122,6 +122,7 @@ python-test:
 	@python3 tools/test_templates.py
 	@python3 tools/test_check_app_identity.py
 	@python3 tools/test_ios_export.py
+	@python3 tools/test_artifact_id.py
 	@python3 tools/check_ios_upload_paths.py .
 	@python3 tools/test_verify_cook.py
 	@python3 tools/test_cook_identity.py
