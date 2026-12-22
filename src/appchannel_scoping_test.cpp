@@ -158,6 +158,11 @@ TEST_CASE("game-thread task queue: two blocked workers both complete, getters ru
         return json{{"s", "b"}};
     });
 
+    // Let the test entry point do its lazy registration here, on one
+    // thread: two workers doing it at once insert into the slice table
+    // beside a find, which crashed about 1 run in 40.
+    det::invokeMethodForTest("ping", json::object());
+
     json ra, rb;
     std::atomic<int> done{0};
     std::thread wa([&] { ra = det::invokeMethodForTest("state_query", json{{"slice", "a"}}); ++done; });
