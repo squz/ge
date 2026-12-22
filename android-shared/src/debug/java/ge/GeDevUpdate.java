@@ -38,9 +38,11 @@ import java.util.Set;
  * tools/check_android_release_clean.py fails one that does.
  *
  * <p>The native follower (src/devupdate.cpp) pulls the build spyder offers
- * over the app channel and calls {@link #handoff} with the complete file. This
- * class trusts none of it: the bytes written into the PackageInstaller session
- * must hash to the offered sha256, and the APK must be this app's own package
+ * over the app channel and calls {@link #handoff} with the offer once the
+ * download is complete. This class trusts none of it: it copies the
+ * download into its own directory, and the copy, and again the bytes written
+ * into the PackageInstaller session, must hash to the offered sha256; the APK
+ * must be this app's own package
  * (whatever it is, `.dev` included), carry the offered versionCode, be newer
  * than the running build and be signed by the running build's signer. Android
  * checks the signature again when it installs.
@@ -60,11 +62,19 @@ public final class GeDevUpdate {
     private static final int BUFFER = 64 << 10;
 
     private static GeDevUpdate instance;
+    /** Staging is one step at a time: a handoff and a restage never interleave. */
+    private static final Object STAGING = new Object();
+    private static final java.util.regex.Pattern SHA256 = java.util.regex.Pattern.compile("[0-9a-f]{64}");
+    /** Matches spyder's devbuild.MaxSize and src/devupdate.cpp. */
+    private static final long MAX_SIZE = 512L << 20;
 
     private final Context app;
     private final PackageInstaller installer;
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** Where the native follower downloads (ge-update-<sha256>.apk); it owns those files. */
     private final File dir;
+    /** This class's own copy of the build it verified and installs; nothing else writes here. */
+    private final File stageDir;
     private final long startedAt = SystemClock.elapsedRealtime();
 
     // Main thread only.
@@ -73,19 +83,21 @@ public final class GeDevUpdate {
     private boolean committed;
     private Intent approval;
     private long version;
-    // The build being installed, kept so it can be staged again when the
-    // first-time "Install unknown apps" grant aborts Android's install.
-    private File file;
+    // The build being installed, kept so it can be staged again (from
+    // stageDir) when the first-time "Install unknown apps" grant aborts
+    // Android's install.
     private String sha256;
     private long size;
     private boolean grantedAtCommit;
-    private boolean restaging;
 
     private GeDevUpdate(Activity activity) {
         app = activity.getApplicationContext();
         installer = app.getPackageManager().getPackageInstaller();
         dir = new File(app.getCacheDir(), "ge-update");
         if (!dir.isDirectory() && !dir.mkdirs()) Log.w(TAG, "cannot create " + dir);
+        stageDir = new File(app.getCacheDir(), "ge-update-stage");
+        if (!stageDir.isDirectory() && !stageDir.mkdirs()) Log.w(TAG, "cannot create " + stageDir);
+        clearStage(null);  // a previous run's copy has no session any more
         // A session staged by a process that died before committing has no
         // reader: the follower re-stages the cached file at the next offer.
         for (PackageInstaller.SessionInfo s : installer.getMySessions()) {
@@ -114,25 +126,72 @@ public final class GeDevUpdate {
      * onCreate. Returns the directory the native follower caches downloads in.
      */
     public static synchronized String attach(Activity activity) {
-        if (instance == null) instance = new GeDevUpdate(activity);
+        if (instance == null) {
+            String missing = missingDeclarations(activity);
+            if (missing != null) {
+                // A game whose own src/debug manifest replaced ge's: the class
+                // is here but Android would refuse or never report the install.
+                Log.w(TAG, "self-update off: this build's manifest lacks " + missing
+                        + " (copy them from ge's android-shared/src/debug/AndroidManifest.xml)");
+                return null;
+            }
+            instance = new GeDevUpdate(activity);
+        }
         return instance.dir.getPath();
     }
 
+    /** What the installed manifest lacks for self-update, or null. */
+    private static String missingDeclarations(Context c) {
+        try {
+            PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(),
+                    PackageManager.GET_PERMISSIONS | PackageManager.GET_RECEIVERS);
+            boolean permission = false;
+            if (pi.requestedPermissions != null) {
+                for (String p : pi.requestedPermissions) {
+                    if ("android.permission.REQUEST_INSTALL_PACKAGES".equals(p)) permission = true;
+                }
+            }
+            boolean receiver = false;
+            if (pi.receivers != null) {
+                for (android.content.pm.ActivityInfo r : pi.receivers) {
+                    if (Receiver.class.getName().equals(r.name) && !r.exported) receiver = true;
+                }
+            }
+            if (!permission && !receiver) return "REQUEST_INSTALL_PACKAGES and the ge.GeDevUpdate$Receiver entry";
+            if (!permission) return "REQUEST_INSTALL_PACKAGES";
+            if (!receiver) return "the unexported ge.GeDevUpdate$Receiver entry";
+            return null;
+        } catch (PackageManager.NameNotFoundException e) {
+            return "a readable package entry";
+        }
+    }
+
     /**
-     * Called on the native follower's thread with a complete download. Returns
-     * null when the build is verified and staged, else why it was refused.
+     * Called on the native follower's thread when the download of the offered
+     * build is complete. It is given the offer, never a path: the download is
+     * read from this updater's own directory under a name built from the
+     * validated hash. Returns null when the build is verified and staged,
+     * "retry: why" when nothing is known to be wrong with the build itself
+     * (the bytes did not hash to the offer, storage, Android), or
+     * "refused: why" for a hash-verified APK that is not an update of this
+     * app, which is then never downloaded again (src/devupdate.cpp).
      */
-    public static String handoff(String path, String sha256, long version, long size) {
+    public static String handoff(String sha256, long version, long size) {
         GeDevUpdate u;
         synchronized (GeDevUpdate.class) {
             u = instance;
         }
-        if (u == null) return "updater not attached";
-        try {
-            return u.stage(new File(path), sha256, version, size);
-        } catch (Exception e) {
-            Log.w(TAG, "staging failed", e);
-            return "staging failed: " + e;
+        if (u == null) return "retry: updater not attached";
+        if (sha256 == null || !SHA256.matcher(sha256).matches()) return "retry: malformed hash";
+        if (version < 1 || size < 1 || size > MAX_SIZE) return "retry: malformed offer";
+        synchronized (STAGING) {
+            try {
+                String why = u.prepare(sha256, version, size);
+                return why != null ? why : u.install(sha256, version, size, false);
+            } catch (Exception e) {
+                Log.w(TAG, "staging failed", e);
+                return "retry: staging failed: " + e;
+            }
         }
     }
 
@@ -140,13 +199,101 @@ public final class GeDevUpdate {
         return new File(dir, "refused").getPath();
     }
 
-    private String stage(File file, String sha256, long offered, long size) throws Exception {
-        if (sha256.equals(read(refusedMarker()))) return "this build was refused before";
+    private File staged(String sha) {
+        return new File(stageDir, sha + ".apk");
+    }
+
+    /** Remove every staged copy but keep's (null: all). */
+    private void clearStage(String keep) {
+        File[] files = stageDir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (keep == null || !f.getName().equals(keep + ".apk")) {
+                if (!f.delete()) Log.w(TAG, "cannot delete " + f);
+            }
+        }
+    }
+
+    /**
+     * Copy the download into stageDir while hashing it, then check what the
+     * copy is. Only the copy is read after this, so nothing the follower or
+     * anyone else does to the download can change the bytes checked or
+     * installed. STAGING held.
+     */
+    private String prepare(String sha256, long offered, long size) throws Exception {
+        if (sha256.equals(read(refusedMarker()).trim())) return "refused: this build was refused before";
+        File download = new File(dir, "ge-update-" + sha256 + ".apk");
+        File part = new File(stageDir, sha256 + ".part");
+        File copy = staged(sha256);
+        clearStage(null);
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        long copied = 0;
+        try (InputStream in = new FileInputStream(download); OutputStream out = new FileOutputStream(part)) {
+            byte[] buf = new byte[BUFFER];
+            for (int n; (n = in.read(buf)) != -1;) {
+                copied += n;
+                if (copied > size) break;
+                digest.update(buf, 0, n);
+                out.write(buf, 0, n);
+            }
+        } catch (java.io.FileNotFoundException e) {
+            return "retry: no download for " + sha256;
+        }
+        if (copied != size) {
+            part.delete();
+            return "retry: download is " + (copied > size ? "over " : "") + copied + " bytes, offer says " + size;
+        }
+        String got = hex(digest.digest());
+        if (!got.equals(sha256)) {
+            // The transfer, not the build: download it again (bounded by the follower).
+            part.delete();
+            return "retry: checksum mismatch: offered " + sha256 + ", received " + got;
+        }
+        if (!part.renameTo(copy)) {
+            part.delete();
+            return "retry: cannot keep the verified copy";
+        }
+
+        // The bytes are the offered build. What follows is about the build
+        // itself, so a failure is permanent for this hash.
         PackageManager pm = app.getPackageManager();
         String own = app.getPackageName();
         long running = versionOf(pm.getPackageInfo(own, 0));
-        if (file.length() != size) return "download is " + file.length() + " bytes, offer says " + size;
+        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES
+                                                : PackageManager.GET_SIGNATURES;
+        PackageInfo apk = pm.getPackageArchiveInfo(copy.getPath(), flags);
+        PackageInfo self = pm.getPackageInfo(own, flags);
+        String refused = null;
+        if (apk == null) {
+            refused = "not a readable APK";
+        } else if (!own.equals(apk.packageName)) {
+            refused = "package " + apk.packageName + " is not this app (" + own + ")";
+        } else if (versionOf(apk) != offered) {
+            refused = "APK versionCode " + versionOf(apk) + " differs from the offered " + offered;
+        } else if (offered <= running) {
+            refused = "versionCode " + offered + " is not above the running " + running;
+        } else if (signers(self).isEmpty() || !signers(apk).equals(signers(self))) {
+            refused = "signed by a different key than the running build";
+        }
+        if (refused != null) {
+            write(refusedMarker(), sha256);
+            copy.delete();
+            Log.w(TAG, "refused versionCode " + offered + " for good: " + refused);
+            return "refused: " + refused;
+        }
+        return null;
+    }
 
+    /**
+     * Write the verified copy into a PackageInstaller session, hashing the
+     * bytes Android will install once more, and hand the session to the main
+     * thread to commit. STAGING held.
+     */
+    private String install(String sha256, long offered, long size, boolean again) throws Exception {
+        File copy = staged(sha256);
+        if (copy.length() != size) return "retry: the verified copy is gone";
+        String own = app.getPackageName();
+        long running = versionOf(app.getPackageManager().getPackageInfo(own, 0));
         PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(own);
@@ -156,12 +303,10 @@ public final class GeDevUpdate {
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
         }
         int id = installer.createSession(params);
-        String refused = null;
         try {
-            // Hash exactly the bytes Android will install.
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (PackageInstaller.Session session = installer.openSession(id);
-                 InputStream in = new FileInputStream(file);
+                 InputStream in = new FileInputStream(copy);
                  OutputStream out = session.openWrite("base.apk", 0, size)) {
                 byte[] buf = new byte[BUFFER];
                 for (int n; (n = in.read(buf)) != -1;) {
@@ -170,36 +315,14 @@ public final class GeDevUpdate {
                 }
                 session.fsync(out);
             }
-            String got = hex(digest.digest());
-            if (!got.equals(sha256)) {
-                refused = "checksum mismatch: offered " + sha256 + ", received " + got;
-                if (!file.delete()) Log.w(TAG, "cannot delete corrupt download");
-            } else {
-                int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES
-                                                        : PackageManager.GET_SIGNATURES;
-                PackageInfo apk = pm.getPackageArchiveInfo(file.getPath(), flags);
-                PackageInfo self = pm.getPackageInfo(own, flags);
-                if (apk == null) {
-                    refused = "not a readable APK";
-                } else if (!own.equals(apk.packageName)) {
-                    refused = "package " + apk.packageName + " is not this app (" + own + ")";
-                } else if (versionOf(apk) != offered) {
-                    refused = "APK versionCode " + versionOf(apk) + " differs from the offered " + offered;
-                } else if (offered <= running) {
-                    refused = "versionCode " + offered + " is not above the running " + running;
-                } else if (!signers(apk).equals(signers(self)) || signers(self).isEmpty()) {
-                    refused = "signed by a different key than the running build";
-                }
+            if (!hex(digest.digest()).equals(sha256)) {
+                installer.abandonSession(id);
+                copy.delete();
+                return "retry: the verified copy changed before it was installed";
             }
         } catch (Exception e) {
             installer.abandonSession(id);
             throw e;
-        }
-        if (refused != null) {
-            installer.abandonSession(id);
-            write(refusedMarker(), sha256);
-            Log.w(TAG, "refused versionCode " + offered + ": " + refused);
-            return refused;
         }
         Log.i(TAG, "staged versionCode " + offered + " over " + running + " (session " + id + ")");
         final int session = id;
@@ -209,12 +332,9 @@ public final class GeDevUpdate {
             committed = false;
             approval = null;
             version = offered;
-            this.file = file;
             this.sha256 = sha256;
             this.size = size;
             boolean launching = SystemClock.elapsedRealtime() - startedAt < LAUNCH_WINDOW_MS;
-            boolean again = restaging;
-            restaging = false;
             if (front == null) {
                 commit("app paused");
             } else if (again) {
@@ -285,9 +405,10 @@ public final class GeDevUpdate {
                 return;
             case PackageInstaller.STATUS_SUCCESS:
                 Log.i(TAG, "installed versionCode " + version);
+                if (sha256 != null) staged(sha256).delete();
                 return;
             case PackageInstaller.STATUS_FAILURE_ABORTED:
-                if (!grantedAtCommit && installAllowed() && file != null) {
+                if (!grantedAtCommit && installAllowed() && sha256 != null) {
                     // The first update on a device: Android sent the user to
                     // "Install unknown apps", and granting it ended this
                     // install. Stage the same verified file again and ask once more.
@@ -305,21 +426,30 @@ public final class GeDevUpdate {
         new File(app.getCacheDir(), "ge-update-reopen").delete();
         staged = -1;
         committed = false;
+        // The next launch's follower downloads it again. Only this build's
+        // copy: the main thread never touches a copy being prepared.
+        if (sha256 != null) staged(sha256).delete();
     }
 
     private boolean installAllowed() {
         return Build.VERSION.SDK_INT < 26 || app.getPackageManager().canRequestPackageInstalls();
     }
 
+    /** Stage the same verified copy again; whether it is "again" travels with it. */
     private void restage() {
-        final File f = file;
         final String sha = sha256;
         final long v = version, n = size;
         staged = -1;
         committed = false;
-        restaging = true;
         new Thread(() -> {
-            String why = handoff(f.getPath(), sha, v, n);
+            String why;
+            synchronized (STAGING) {
+                try {
+                    why = install(sha, v, n, true);
+                } catch (Exception e) {
+                    why = "staging failed: " + e;
+                }
+            }
             if (why != null) Log.w(TAG, "could not stage versionCode " + v + " again: " + why);
         }, "ge-devupdate").start();
     }
@@ -366,7 +496,8 @@ public final class GeDevUpdate {
                 } catch (NumberFormatException none) {
                     // no reopen requested
                 }
-                if (System.currentTimeMillis() - when > REOPEN_MS) {
+                long age = System.currentTimeMillis() - when;
+                if (when <= 0 || age < 0 || age > REOPEN_MS) {  // a clock moved back is no request
                     Log.i(TAG, "updated; it was not in front, so it stays closed");
                     return;
                 }
@@ -393,9 +524,9 @@ public final class GeDevUpdate {
     private static Set<String> signers(PackageInfo p) {
         Signature[] sigs;
         if (Build.VERSION.SDK_INT >= 28) {
-            sigs = p.signingInfo == null ? null
-                    : p.signingInfo.hasMultipleSigners() ? p.signingInfo.getApkContentsSigners()
-                                                         : p.signingInfo.getSigningCertificateHistory();
+            // The keys that sign this APK now, for both sides: comparing a
+            // history with a current signer would let a rotated-away key pass.
+            sigs = p.signingInfo == null ? null : p.signingInfo.getApkContentsSigners();
         } else {
             sigs = p.signatures;
         }

@@ -38,6 +38,13 @@ constexpr int kCallMs = 30000;
 // time; what was written stays and the next offer resumes from it.
 constexpr auto kTransferLimit = std::chrono::minutes(10);
 
+// A transfer that fails for a reason not known to be the build's (a dropped
+// channel, a chunk refused, bytes that do not hash to the offer) is tried
+// again this many times, backing off, before the follower waits for spyder
+// to offer the build again (the next reconnect or publication).
+constexpr int kMaxAttempts = 5;
+constexpr auto kFirstRetry = std::chrono::seconds(2);
+
 std::mutex g_mu;
 std::condition_variable g_cv;
 bool g_started = false;
@@ -46,9 +53,9 @@ bool g_haveNew = false;   // a pushed offer is waiting
 Offer g_pushed;
 std::uint64_t g_generation = 0;  // bumps on every offer; a download checks it
 
-// Per process: what this run already handed off or saw refused, so a refused
-// build is not pulled again until spyder publishes a different one.
-std::string g_handedOff, g_refused, g_lastNote;
+// Worker thread only: what this run already staged (refusals persist in the
+// platform, platform::refusedBefore), and the last line said.
+std::string g_handedOff, g_lastNote;
 
 void note(const std::string& line) {
     // Repeated offers of the same build are normal (every reconnect); say a
@@ -114,12 +121,13 @@ bool download(const std::string& path, const Offer& o, std::uint64_t generation)
             ok = false;
             break;
         }
-        if (!result.is_object() || !result.contains("data") || !result["data"].is_binary()) {
+        const auto data_it = result.is_object() ? result.find("data") : result.end();
+        if (!result.is_object() || data_it == result.end() || !data_it->is_binary()) {
             SPDLOG_WARN("devupdate: malformed chunk at {}", offset);
             ok = false;
             break;
         }
-        const auto& data = result["data"].get_binary();
+        const auto& data = data_it->get_binary();
         if (data.empty() || offset + std::int64_t(data.size()) > o.size) {
             SPDLOG_WARN("devupdate: chunk of {} bytes at {} does not fit {}", data.size(), offset, o.size);
             ok = false;
@@ -147,10 +155,12 @@ bool download(const std::string& path, const Offer& o, std::uint64_t generation)
     return ok;
 }
 
-void follow(const Offer& o, std::uint64_t generation) {
+enum class Outcome { Idle, Staged, Retry };
+
+Outcome follow(const Offer& o, std::uint64_t generation) {
     const std::int64_t running = platform::versionCode();
     const std::string dir = platform::cacheDir();
-    if (dir.empty()) return;
+    if (dir.empty()) return Outcome::Idle;
     if (o.version <= running) {
         // Also the refusal of an older build: never offered downward.
         note(o.version == running ? "running the published build (versionCode " + std::to_string(running) + ")"
@@ -158,33 +168,79 @@ void follow(const Offer& o, std::uint64_t generation) {
                                         " is not above the running " + std::to_string(running) +
                                         "; refused");
         cleanCache(dir, "");
-        return;
+        return Outcome::Idle;
     }
-    if (o.sha256 == g_refused || o.sha256 == g_handedOff) return;
+    if (o.sha256 == g_handedOff) return Outcome::Idle;
+    if (platform::refusedBefore(o.sha256)) {
+        // Checked before a byte is pulled, across restarts.
+        note("versionCode " + std::to_string(o.version) + " was refused before; not downloading it again");
+        cleanCache(dir, "");
+        return Outcome::Idle;
+    }
     const std::string path = cachePath(dir, o.sha256);
     cleanCache(dir, path);
-    if (!download(path, o, generation)) return;
+    if (!download(path, o, generation)) return Outcome::Retry;
     SPDLOG_INFO("devupdate: verifying versionCode {} (running {})", o.version, running);
-    const std::string why = platform::handoff(path, o);
-    if (why.empty()) {
-        g_handedOff = o.sha256;
-        SPDLOG_INFO("devupdate: versionCode {} verified and staged; installs when the app is paused or at next launch",
-                    o.version);
-    } else {
-        g_refused = o.sha256;
-        SPDLOG_WARN("devupdate: refused versionCode {}: {}", o.version, why);
+    const Handoff h = platform::handoff(o);
+    // The updater keeps its own copy of what it staged; the download is done
+    // with whatever the verdict. A retry starts from the first byte, since
+    // these bytes did not verify.
+    std::error_code ec;
+    fs::remove(path, ec);
+    switch (h.verdict) {
+        case Verdict::Staged:
+            g_handedOff = o.sha256;
+            SPDLOG_INFO("devupdate: versionCode {} verified and staged; installs when the app is paused or at next launch",
+                        o.version);
+            return Outcome::Staged;
+        case Verdict::Refused:
+            SPDLOG_WARN("devupdate: refused versionCode {} for good: {}", o.version, h.why);
+            return Outcome::Idle;
+        case Verdict::Retry:
+            break;
     }
+    SPDLOG_WARN("devupdate: versionCode {} not staged: {}", o.version, h.why);
+    return Outcome::Retry;
+}
+
+// Ask spyder for its offer. This is also what makes the session a follower,
+// so it is done on every connect, whatever else is pending.
+bool askOffer(Offer* o) {
+    nlohmann::json result;
+    std::string err;
+    if (!appchannel::detail::call("build_offer", nlohmann::json::object(), &result, &err, kCallMs)) {
+        // An older spyder has no build_offer; that is not an error.
+        note("spyder offers no builds (" + err + ")");
+        return false;
+    }
+    if (result.is_null()) {
+        note("no build published for this app");
+        *o = Offer{};
+        return true;
+    }
+    if (!parseOffer(result, o)) {
+        SPDLOG_WARN("devupdate: malformed offer ignored");
+        return false;
+    }
+    return true;
 }
 
 void worker() {
+    Offer retrying;     // the offer a transient failure left unfinished
+    int attempts = 0;   // automatic retries of it so far
     for (;;) {
-        bool ask;
+        bool ask = false, havePushed = false, retryDue = false;
         Offer pushed;
-        bool havePushed;
         std::uint64_t generation;
         {
             std::unique_lock<std::mutex> lk(g_mu);
-            g_cv.wait(lk, [] { return g_ask || g_haveNew; });
+            auto woken = [] { return g_ask || g_haveNew; };
+            if (attempts > 0) {
+                // Back off 2, 4, 8, 16 s; a new offer or reconnect cuts it short.
+                retryDue = !g_cv.wait_for(lk, kFirstRetry * (1 << (attempts - 1)), woken);
+            } else {
+                g_cv.wait(lk, woken);
+            }
             ask = g_ask;
             havePushed = g_haveNew;
             pushed = g_pushed;
@@ -192,30 +248,37 @@ void worker() {
             generation = g_generation;
         }
         Offer o;
-        if (havePushed) {
+        if (ask) {
+            // Even with a push waiting: asking is what registers this session
+            // with spyder for the pushes that follow.
+            if (!askOffer(&o)) {
+                attempts = 0;
+                continue;
+            }
+        } else if (havePushed) {
             o = pushed;
-        } else if (ask) {
-            nlohmann::json result;
-            std::string err;
-            if (!appchannel::detail::call("build_offer", nlohmann::json::object(), &result, &err, kCallMs)) {
-                // An older spyder has no build_offer; that is not an error.
-                note("spyder offers no builds (" + err + ")");
-                continue;
-            }
-            if (result.is_null()) {
-                note("no build published for this app");
-                continue;
-            }
-            if (!parseOffer(result, &o)) {
-                SPDLOG_WARN("devupdate: malformed offer ignored");
-                continue;
-            }
+        } else if (retryDue) {
+            o = retrying;
         }
+        if (!retryDue) attempts = 0;  // a fresh offer gets the full budget
         if (o.version == 0) {
             note("publication withdrawn");
+            attempts = 0;
             continue;
         }
-        follow(o, generation);
+        if (follow(o, generation) != Outcome::Retry) {
+            attempts = 0;
+            continue;
+        }
+        if (++attempts >= kMaxAttempts) {
+            SPDLOG_WARN("devupdate: versionCode {} failed {} times; waiting for spyder to offer it again "
+                        "(reconnect or republish)",
+                        o.version, attempts);
+            attempts = 0;
+            continue;
+        }
+        retrying = o;
+        SPDLOG_INFO("devupdate: retrying versionCode {} (attempt {} of {})", o.version, attempts + 1, kMaxAttempts);
     }
 }
 
@@ -232,7 +295,7 @@ void wake(bool ask, const Offer* pushed) {
             g_pushed = *pushed;
             g_haveNew = true;
         } else {
-            g_ask = ask;
+            g_ask = g_ask || ask;
         }
     }
     g_cv.notify_all();
@@ -256,6 +319,14 @@ bool parseOffer(const nlohmann::json& j, Offer* out) {
     if (o.version < 1 || o.size < 1 || o.size > kMaxSize) return false;
     *out = o;
     return true;
+}
+
+Handoff parseHandoff(const char* answer) {
+    if (!answer) return {Verdict::Staged, {}};
+    const std::string a = answer;
+    if (a.rfind("refused: ", 0) == 0) return {Verdict::Refused, a.substr(9)};
+    if (a.rfind("retry: ", 0) == 0) return {Verdict::Retry, a.substr(7)};
+    return {Verdict::Retry, a.empty() ? std::string("no reason given") : a};
 }
 
 void onChannelLive() { wake(true, nullptr); }

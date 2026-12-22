@@ -331,20 +331,32 @@ public:
     // timeoutMs for the reply. Blocks the calling thread, never the receiver
     // (which fulfils the reply). False with *error set when the channel is
     // down, drops before the reply, spyder answers an error, or time runs out.
+    //
+    // Requests go only to the spyder this build dials itself (the baked
+    // SPYDER_DIAL, which no launch extra can change): a launch's
+    // SPYDER_APP_CHANNEL may name any listener, LAN included, and is never
+    // asked for anything (callsOpen_ is set only on the dial-in leg).
     bool call(const std::string& method, nlohmann::json params, nlohmann::json* result,
               std::string* error, int timeoutMs) {
         auto fail = [&](std::string why) {
             if (error) *error = std::move(why);
             return false;
         };
-        if (!live_.load()) return fail("channel not live");
         auto slot = std::make_shared<Reply>();
         const std::uint64_t id = nextId_++;
         {
+            // Registered under the same lock failCalls closes, so a call
+            // that races the socket dropping fails now instead of waiting
+            // out its timeout.
             std::lock_guard<std::mutex> lk(callMu_);
+            if (!callsOpen_) return fail(dialLeg_.load() ? "channel not live" : "not the dial-in channel");
             calls_[id] = slot;
         }
-        sendFrame(nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}});
+        if (!sendFrame(nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}})) {
+            std::lock_guard<std::mutex> lk(callMu_);
+            calls_.erase(id);
+            return fail("send failed");
+        }
         std::unique_lock<std::mutex> lk(callMu_);
         const bool done = callCv_.wait_for(lk, std::chrono::milliseconds(timeoutMs),
                                            [&] { return slot->done; });
@@ -377,6 +389,7 @@ private:
         // every kMaxRedialMs; a session that went live resets the backoff.
         host_ = dial_.first;
         port_ = dial_.second;
+        dialLeg_.store(true);  // from here on, the only leg app requests use
         SPDLOG_INFO("appchannel: dial-in to {}:{}", host_, port_);
         static constexpr int kMaxRedialMs = 30000;
         int waitMs = 1000;
@@ -472,7 +485,15 @@ private:
         for (;;) {
             nlohmann::json msg;
             if (!recvFrame(msg)) break;
-            dispatch(msg);
+            // dispatch reads fields only through the checked accessors
+            // below; this is the backstop, so a frame of the wrong shape
+            // ends the session instead of std::terminate on this thread.
+            try {
+                dispatch(msg);
+            } catch (const std::exception& e) {
+                SPDLOG_WARN("appchannel: malformed frame from spyder ({}); closing", e.what());
+                break;
+            }
         }
         live_.store(false);
         failCalls("channel closed");
@@ -545,49 +566,83 @@ private:
         drainedCv_.notify_all();
     }
 
+    // Checked accessors for a frame from spyder: a field of another type
+    // reads as absent, never as a json type_error.
+    static const nlohmann::json* field(const nlohmann::json& m, const char* key) {
+        if (!m.is_object()) return nullptr;
+        auto it = m.find(key);
+        return it == m.end() ? nullptr : &*it;
+    }
+    static std::string stringField(const nlohmann::json& m, const char* key) {
+        const nlohmann::json* f = field(m, key);
+        return f && f->is_string() ? f->get<std::string>() : std::string{};
+    }
+
     void dispatch(const nlohmann::json& msg) {
+        if (!msg.is_object()) {
+            SPDLOG_WARN("appchannel: ignoring a frame that is not a map");
+            return;
+        }
+        const nlohmann::json* id = field(msg, "id");
+        const nlohmann::json* method = field(msg, "method");
+        const nlohmann::json* result = field(msg, "result");
         // hello response → channel goes live.
-        if (!live_.load() && msg.contains("result") && msg["result"].is_object()
-            && msg["result"].contains("spyder_version")) {
+        if (!live_.load() && result && result->is_object() && field(*result, "spyder_version")) {
             live_.store(true);
             wentLive_.store(true);
-            SPDLOG_INFO("appchannel: handshake ok (spyder {})",
-                        msg["result"].value("spyder_version", std::string{"?"}));
-            devupdate::onChannelLive();
+            std::string sv = stringField(*result, "spyder_version");
+            SPDLOG_INFO("appchannel: handshake ok (spyder {})", sv.empty() ? "?" : sv);
+            if (dialLeg_.load()) {
+                {
+                    std::lock_guard<std::mutex> lk(callMu_);
+                    callsOpen_ = true;
+                }
+                devupdate::onChannelLive();
+            }
             return;
         }
         // 🎯T254 reply to one of our own calls.
-        if (msg.contains("id") && !msg.contains("method")) {
-            const std::uint64_t id = msg["id"].is_number_unsigned() ? msg["id"].get<std::uint64_t>() : 0;
+        if (id && !method) {
+            const std::uint64_t n = id->is_number_unsigned() ? id->get<std::uint64_t>() : 0;
             {
                 std::lock_guard<std::mutex> lk(callMu_);
-                auto it = calls_.find(id);
+                auto it = calls_.find(n);
                 if (it == calls_.end()) return;  // the caller gave up
                 auto& r = *it->second;
                 r.done = true;
-                if (msg.contains("error") && msg["error"].is_object()) {
-                    r.error = msg["error"].value("message", std::string{"spyder error"});
-                } else if (msg.contains("result")) {
-                    r.result = msg["result"];
+                if (const nlohmann::json* e = field(msg, "error"); e && !e->is_null()) {
+                    r.error = stringField(*e, "message");
+                    if (r.error.empty()) r.error = "spyder error";
+                } else if (result) {
+                    r.result = *result;
                 }
             }
             callCv_.notify_all();
             return;
         }
-        // 🎯T254 spyder → app push: a newer dev build is published.
-        if (!msg.contains("id") && msg.value("method", std::string{}) == "build_offered") {
-            devupdate::onOffer(msg.contains("params") ? msg["params"] : nlohmann::json());
+        if (method && !method->is_string()) {
+            SPDLOG_WARN("appchannel: ignoring a frame whose method is not a string");
+            if (id) sendFrame(nlohmann::json{{"id", *id}, {"error", {{"code", -32600}, {"message", "method must be a string"}}}});
+            return;
+        }
+        const std::string name = method ? method->get<std::string>() : std::string{};
+        // 🎯T254 spyder → app push: a newer dev build is published. Heard
+        // only from the dial-in spyder, like every other update message.
+        if (!id && name == "build_offered") {
+            if (dialLeg_.load()) {
+                const nlohmann::json* p = field(msg, "params");
+                devupdate::onOffer(p ? *p : nlohmann::json());
+            }
             return;
         }
         // request from spyder → dispatch + respond.
-        if (msg.contains("id") && msg.contains("method")) {
-            const std::string method = msg["method"];
-            const nlohmann::json params =
-                msg.contains("params") ? msg["params"] : nlohmann::json::object();
-            nlohmann::json resp{{"id", msg["id"]}};
-            auto it = handlers().find(method);
+        if (id && method) {
+            const nlohmann::json* p = field(msg, "params");
+            const nlohmann::json params = p ? *p : nlohmann::json::object();
+            nlohmann::json resp{{"id", *id}};
+            auto it = handlers().find(name);
             if (it == handlers().end()) {
-                resp["error"] = {{"code", -32601}, {"message", "method not found: " + method}};
+                resp["error"] = {{"code", -32601}, {"message", "method not found: " + name}};
             } else {
                 try {
                     resp["result"] = it->second(params);
@@ -601,9 +656,9 @@ private:
         }
     }
 
-    void sendFrame(const nlohmann::json& env) {
+    bool sendFrame(const nlohmann::json& env) {
         std::vector<std::uint8_t> body = nlohmann::json::to_msgpack(env);
-        if (body.size() > kMaxBody) return;
+        if (body.size() > kMaxBody) return false;
         const std::uint32_t len = static_cast<std::uint32_t>(body.size());
         const std::uint8_t hdr[4] = {
             static_cast<std::uint8_t>(len & 0xff),
@@ -611,8 +666,8 @@ private:
             static_cast<std::uint8_t>((len >> 16) & 0xff),
             static_cast<std::uint8_t>((len >> 24) & 0xff)};
         std::lock_guard<std::mutex> lk(sendMu_);
-        if (fd_ < 0) return;
-        if (writeAll(hdr, 4)) writeAll(body.data(), body.size());
+        if (fd_ < 0) return false;
+        return writeAll(hdr, 4) && writeAll(body.data(), body.size());
     }
 
     bool recvFrame(nlohmann::json& out) {
@@ -662,11 +717,15 @@ private:
     std::mutex callMu_;
     std::condition_variable callCv_;
     std::unordered_map<std::uint64_t, std::shared_ptr<Reply>> calls_;
+    bool callsOpen_ = false;              // callMu_; a live dial-in session
+    std::atomic<bool> dialLeg_{false};    // run() is on the baked SPYDER_DIAL
 
-    // Wake every caller still waiting on a socket that is gone.
+    // Wake every caller still waiting on a socket that is gone, and refuse
+    // new ones until the next dial-in session is live.
     void failCalls(const std::string& why) {
         {
             std::lock_guard<std::mutex> lk(callMu_);
+            callsOpen_ = false;
             for (auto& [id, r] : calls_) {
                 if (!r->done) {
                     r->done = true;

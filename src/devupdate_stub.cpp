@@ -11,5 +11,6 @@ namespace ge::devupdate::platform {
 bool supported() { return false; }
 std::int64_t versionCode() { return 0; }
 std::string cacheDir() { return {}; }
-std::string handoff(const std::string&, const Offer&) { return "no self-updater on this platform"; }
+bool refusedBefore(const std::string&) { return false; }
+Handoff handoff(const Offer&) { return {Verdict::Retry, "no self-updater on this platform"}; }
 }  // namespace ge::devupdate::platform

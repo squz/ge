@@ -39,17 +39,39 @@ struct Offer {
 // Parse and bound an offer; false for anything malformed or absurd.
 bool parseOffer(const nlohmann::json& j, Offer* out);
 
+// What the platform made of a complete download.
+enum class Verdict {
+    Staged,   // verified and staged for install
+    Retry,    // nothing wrong with the build is known (bytes did not hash to
+              // the offer, storage, Android busy): download again, bounded
+    Refused,  // a hash-verified APK that is not an update of this app (other
+              // package, version or signer): never again (persisted)
+};
+struct Handoff {
+    Verdict verdict = Verdict::Retry;
+    std::string why;
+};
+
+// Decode the Android updater's answer: null (staged), "retry: …" or
+// "refused: …". Anything else is a retry, so an unknown answer can never
+// refuse a build for good. Exposed for tests.
+Handoff parseHandoff(const char* answer);
+
 // The platform side. Android: devupdate_android.cpp; elsewhere a stub that
 // reports unsupported, so the follower stays idle.
 namespace platform {
 bool supported();
 // versionCode of the running build.
 std::int64_t versionCode();
-// Private directory the download is cached in.
+// Private directory the download is cached in, as
+// cacheDir()/ge-update-<sha256>.apk.
 std::string cacheDir();
-// Verify the complete file and stage it for install. "" when staged, else
-// why it was refused (the platform may delete the file).
-std::string handoff(const std::string& path, const Offer& offer);
+// Whether this hash was refused for good, in this run or an earlier one.
+bool refusedBefore(const std::string& sha256);
+// Verify the complete download of offer and stage it for install. The
+// platform names the file itself from the (validated) hash; it is never
+// given a path.
+Handoff handoff(const Offer& offer);
 }  // namespace platform
 
 }  // namespace ge::devupdate

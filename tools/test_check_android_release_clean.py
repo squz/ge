@@ -211,6 +211,7 @@ class ReleaseCleanTest(unittest.TestCase):
             'dial resource (APK, UTF-16)': ('resources.arsc', 'ge_spyder_dial'.encode('utf-16-le')),
             'dev bridge class': ('classes2.dex', b'Lge/GeDevBridge;'),
             'updater class': ('classes2.dex', b'Lge/GeDevUpdate;'),
+            'launch-extra gate class': ('classes2.dex', b'Lge/GeLaunchEnv;'),
             'launch extra constant (R8-renamed class)': ('classes.dex', b'Lb/a; SPYDER_APP_CHANNEL'),
             'dial constant': ('classes.dex', b'SPYDER_DIAL'),
             'channel log line': ('lib/arm64-v8a/libmain.so', b'appchannel: dialing spyder app-channel {}:{}'),

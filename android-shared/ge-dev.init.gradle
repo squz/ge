@@ -42,7 +42,8 @@ allprojects {
         if (own.exists()) {
             logger.warn("ge: ${own} exists; the debug build needs INTERNET for the spyder app channel, " +
                         "and REQUEST_INSTALL_PACKAGES plus the ge.GeDevUpdate\$Receiver entry to update itself " +
-                        "(copy them from ${geDebugManifest})")
+                        "(copy them from ${geDebugManifest}); without them self-update stays off at run time " +
+                        "(ge.GeDevUpdate.attach checks the installed manifest and logs what is missing)")
         } else {
             android.sourceSets.debug.manifest.srcFile(geDebugManifest)
         }

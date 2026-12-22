@@ -26,4 +26,21 @@ TEST_CASE("devupdate: offers are parsed and bounded") {
     CHECK_FALSE(ge::devupdate::parseOffer({{"sha256", sha}, {"version", "5"}, {"size", 100}}, &o));
 }
 
+// A checksum mismatch, a crash in the updater or any answer it was not built
+// to give is a retry; only an explicit refusal (a hash-verified APK that is
+// not an update of this app) is for good.
+TEST_CASE("devupdate: only an explicit refusal is permanent") {
+    using ge::devupdate::Verdict;
+    CHECK(ge::devupdate::parseHandoff(nullptr).verdict == Verdict::Staged);
+    auto r = ge::devupdate::parseHandoff("refused: signed by a different key");
+    CHECK(r.verdict == Verdict::Refused);
+    CHECK(r.why == "signed by a different key");
+    r = ge::devupdate::parseHandoff("retry: checksum mismatch");
+    CHECK(r.verdict == Verdict::Retry);
+    CHECK(r.why == "checksum mismatch");
+    CHECK(ge::devupdate::parseHandoff("").verdict == Verdict::Retry);
+    CHECK(ge::devupdate::parseHandoff("refused:no space").verdict == Verdict::Retry);
+    CHECK(ge::devupdate::parseHandoff("something else").verdict == Verdict::Retry);
+}
+
 #endif  // NDEBUG

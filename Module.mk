@@ -826,7 +826,7 @@ ge/check-identity = python3 $(ge)/tools/check_app_identity.py --app-id "$(APP_ID
 ge/TEST_BIN = bin/ge-test
 
 .PHONY: unit-test
-unit-test: $(ge/TEST_BIN) ge/astc-pitch-test ge/iap-java-test
+unit-test: $(ge/TEST_BIN) ge/astc-pitch-test ge/iap-java-test ge/launch-env-java-test
 	$(ge/TEST_BIN)
 
 ifeq ($(shell uname -s),Darwin)
@@ -857,6 +857,15 @@ ge/iap-java-test:
 	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayQueryGateTest
 	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayBillingStateTest
 	java -cp $(BUILD_DIR)/ge-iap-java-test ge.PlayBillingPropertyTest
+
+# The launch-extra gate of development builds (GeLaunchEnv), on the host.
+.PHONY: ge/launch-env-java-test
+ge/launch-env-java-test:
+	@rm -rf $(BUILD_DIR)/ge-launch-env-java-test
+	@mkdir -p $(BUILD_DIR)/ge-launch-env-java-test
+	javac -Xlint:all -Werror -d $(BUILD_DIR)/ge-launch-env-java-test \
+		$(ge)/android-shared/src/debug/java/ge/GeLaunchEnv.java $(ge)/tools/GeLaunchEnvTest.java
+	java -cp $(BUILD_DIR)/ge-launch-env-java-test ge.GeLaunchEnvTest
 
 .PHONY: ge/astc-pitch-test
 ge/astc-pitch-test: $(BUILD_DIR)/ge-astc-pitch-test

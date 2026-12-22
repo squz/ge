@@ -14,6 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <future>
@@ -114,6 +115,10 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     CHECK(again["method"] == "hello");
     CHECK(again["params"]["bundle_id"] == "com.example.dialin");
     writeFrame(c2, {{"id", again["id"]}, {"result", {{"spyder_version", "fake"}, {"accepted_methods", nlohmann::json::array()}}}});
+    // The receiver handles frames in order: once a ping is answered, the hello
+    // ack before it has opened the channel for calls.
+    writeFrame(c2, {{"id", 44}, {"method", "ping"}, {"params", nlohmann::json::object()}});
+    for (auto f = readFrame(c2); !f.contains("id") || f["id"] != 44;) f = readFrame(c2);
 
     // 🎯T254 App → spyder calls: the reply (or error) reaches the caller, and a
     // caller still waiting when the link drops is released, not left hanging.
@@ -156,6 +161,46 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
         CHECK_FALSE(pending.get());
         CHECK(err == "channel closed");
     }
+    {
+        // A call while the link is down fails at once instead of waiting out
+        // its timeout (calls open and close under the call lock).
+        nlohmann::json result;
+        std::string err;
+        const auto t0 = std::chrono::steady_clock::now();
+        CHECK_FALSE(ge::appchannel::detail::call("build_offer", nlohmann::json::object(), &result, &err, 5000));
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(1));
+        CHECK(err == "channel not live");
+    }
+
+    // Frames of the wrong shape are refused or ignored; none ends the
+    // process or the session.
+    int c3 = acceptWithin(lfd, 10000);
+    REQUIRE(c3 >= 0);
+    auto third = readFrame(c3);
+    REQUIRE(third["method"] == "hello");
+    writeFrame(c3, {{"id", third["id"]}, {"result", {{"spyder_version", 3}, {"accepted_methods", nlohmann::json::array()}}}});
+    writeFrame(c3, 5);                                          // not a map
+    writeFrame(c3, nlohmann::json::array({1, 2}));               // not a map
+    writeFrame(c3, {{"method", 12}});                            // push, method not a string
+    writeFrame(c3, {{"method", "build_offered"}, {"params", "x"}});
+    writeFrame(c3, {{"id", 77}, {"method", nlohmann::json::array()}});
+    auto refusal = readFrame(c3);
+    while (!refusal.contains("id") || refusal["id"] != 77) refusal = readFrame(c3);
+    CHECK(refusal.contains("error"));
+    {
+        nlohmann::json result;
+        std::string err;
+        auto pending = callOn("build_chunk", &result, &err);
+        auto req = nextRequest(c3);
+        writeFrame(c3, {{"id", req["id"]}, {"error", {{"message", 5}}}});  // message not a string
+        CHECK_FALSE(pending.get());
+        CHECK(err == "spyder error");
+    }
+    writeFrame(c3, {{"id", 43}, {"method", "ping"}, {"params", nlohmann::json::object()}});
+    auto pong3 = readFrame(c3);
+    while (!pong3.contains("id") || pong3["id"] != 43) pong3 = readFrame(c3);
+    CHECK(pong3.contains("result"));
+    ::close(c3);
     ::close(lfd);
     ::unsetenv("SPYDER_DIAL");
 }

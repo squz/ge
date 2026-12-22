@@ -43,6 +43,7 @@ RESOURCE_MARKERS = [
 DEX_MARKERS = [
     ('dev bridge class ge.GeDevBridge', 'Lge/GeDevBridge;'),
     ('self-updater class ge.GeDevUpdate', 'Lge/GeDevUpdate;'),
+    ('launch-extra gate ge.GeLaunchEnv', 'Lge/GeLaunchEnv;'),
     ('dial-in resource lookup', 'ge_spyder_dial'),
     ('app channel launch extra', 'SPYDER_APP_CHANNEL'),
     ('dial-in environment', 'SPYDER_DIAL'),
