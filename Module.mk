@@ -446,6 +446,11 @@ NULL  :=
 SPACE := $(NULL) $(NULL)
 APP_BIN_NAME = $(subst $(SPACE),,$(APP_DISPLAY_NAME))
 
+# The project file ios/project.rb writes, and so the file every iOS recipe below
+# compiles: GE_IOS_XCODEPROJ when set (a game keeps its store project apart from
+# the dev one so parallel targets cannot clobber each other), else the default.
+ge/IOS_XCODEPROJ = $(if $(strip $(GE_IOS_XCODEPROJ)),$(strip $(GE_IOS_XCODEPROJ)),$(APP_BIN_NAME).xcodeproj)
+
 # Extra static libs/objects the app needs beyond the ge engine (e.g. ship a
 # specialized third-party library). Defaults to Box2D since many ge apps use
 # it and its link cost is negligible for those that don't.
@@ -958,7 +963,7 @@ ge/ios: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	$(call ge/ensure-sdl,ios-arm64-simulator)
 	bundle exec ruby ios/project.rb --simulator
 	cd ios && xcodebuild \
-	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
+	    -project $(ge/IOS_XCODEPROJ) -scheme $(APP_BIN_NAME) \
 	    -configuration Debug -destination "generic/platform=iOS Simulator" \
 	    -derivedDataPath build \
 	    build
@@ -1174,7 +1179,7 @@ ge/ios-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	$(call ge/ensure-sdl,ios-arm64-simulator)
 	bundle exec ruby ios/project.rb --simulator
 	cd ios && xcodebuild \
-	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
+	    -project $(ge/IOS_XCODEPROJ) -scheme $(APP_BIN_NAME) \
 	    -configuration Release -destination "generic/platform=iOS Simulator" \
 	    -derivedDataPath build \
 	    build
@@ -1212,7 +1217,7 @@ ge/ios-device-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	$(call ge/ensure-sdl,ios-arm64)
 	GE_IOS_PURPOSE=store bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
-	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
+	    -project $(ge/IOS_XCODEPROJ) -scheme $(APP_BIN_NAME) \
 	    -configuration Release -destination "generic/platform=iOS" \
 	    -derivedDataPath build-device \
 	    -allowProvisioningUpdates \
@@ -1230,9 +1235,6 @@ ge/ios-device-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 # fails here, naming the cause, not in Xcode's export ("App record with bundle
 # identifier ....dev not found"). Build number: whatever ios/project.rb sets.
 ge/IOS_ARCHIVE ?= ios/archive/$(APP_BIN_NAME).xcarchive
-# project.rb writes GE_IOS_XCODEPROJ when set (a game keeps a store project apart
-# from the dev one so parallel targets cannot clobber each other); archive that file.
-ge/IOS_STORE_XCODEPROJ = $(if $(strip $(GE_IOS_XCODEPROJ)),$(strip $(GE_IOS_XCODEPROJ)),$(APP_BIN_NAME).xcodeproj)
 .PHONY: ge/ios-archive
 ge/ios-archive: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	@if [ ! -d ios ]; then \
@@ -1244,7 +1246,7 @@ ge/ios-archive: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	rm -rf "$(ge/IOS_ARCHIVE)"
 	GE_IOS_PURPOSE=store bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
-	    -project $(ge/IOS_STORE_XCODEPROJ) -scheme $(APP_BIN_NAME) \
+	    -project $(ge/IOS_XCODEPROJ) -scheme $(APP_BIN_NAME) \
 	    -configuration Release -destination "generic/platform=iOS" \
 	    -derivedDataPath build-archive \
 	    -allowProvisioningUpdates $(ge/IOS_XCODEBUILD_EXTRA) \
@@ -1294,7 +1296,7 @@ ge/ios-device: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 	fi
 	GE_IOS_SIGNING=development GE_IOS_PURPOSE=dev bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
-	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
+	    -project $(ge/IOS_XCODEPROJ) -scheme $(APP_BIN_NAME) \
 	    -configuration Debug -destination "generic/platform=iOS" \
 	    -derivedDataPath build-device-dev \
 	    -allowProvisioningUpdates \
@@ -1315,7 +1317,7 @@ ge/ios-device-release-dev: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 	$(call ge/ensure-sdl,ios-arm64)
 	GE_IOS_SIGNING=development GE_IOS_PURPOSE=dev bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
-	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
+	    -project $(ge/IOS_XCODEPROJ) -scheme $(APP_BIN_NAME) \
 	    -configuration Release -destination "generic/platform=iOS" \
 	    -derivedDataPath build-device-dev \
 	    -allowProvisioningUpdates \
