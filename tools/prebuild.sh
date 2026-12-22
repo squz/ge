@@ -28,6 +28,13 @@
 # (including newly-read headers) without paying for a cook; the archives and
 # cook.json are left untouched.
 #
+# --scan-markers compiles only libge's objects, release (NDEBUG) flags, into
+# build/prebuilt/<platform>-markers/ and stops: no vendor archives, no
+# prebuilt/ output, no manifest or cook.json. tools/check_release_libge.py
+# runs it and searches the objects for the development markers a store build
+# must not carry (the gate's answer to 616c553, which a TestFlight upload
+# found).
+#
 # --debug builds *every* archive in that tree with DWARF + the same -O2 as
 # release (plus -fno-omit-frame-pointer). O0 is intentionally NOT used: it
 # can hide optimised-only bugs (sqldeep SEGV was one). For a pure -O0 cook
@@ -56,6 +63,7 @@ export ZERO_AR_DATE=1
 
 DEBUG=0
 IDENTITY_ONLY=0
+SCAN_MARKERS=0
 ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -67,12 +75,15 @@ while [[ $# -gt 0 ]]; do
       ;;
     --debug) DEBUG=1; shift ;;
     --identity-only) IDENTITY_ONLY=1; shift ;;
+    --scan-markers) SCAN_MARKERS=1; shift ;;
     -h|--help)
-      echo "usage: $0 [--debug] [--identity-only] <platform>" >&2
+      echo "usage: $0 [--debug] [--identity-only] [--scan-markers] <platform>" >&2
       echo "  platform: ios-arm64 | ios-arm64-simulator | android-arm64 | web-wasm" >&2
       echo "  Always rebuilds every archive in the tree (no partial cooks)." >&2
       echo "  --debug:  write prebuilt/<platform>-debug/ with -g -O2 (symbols+opt)" >&2
       echo "  --identity-only: refresh the tracked manifest.json only (no archives)" >&2
+      echo "  --scan-markers: compile libge's release objects to a scratch dir only (for" >&2
+      echo "            tools/check_release_libge.py); not with --debug or --identity-only" >&2
       echo "            GE_PREBUILD_OPT=0|1|2|3|s|g|fast  (default 2)" >&2
       exit 0
       ;;
@@ -85,7 +96,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ ${#ARGS[@]} -ne 1 ]]; then
-  echo "usage: $0 [--debug] [--identity-only] <platform>" >&2
+  echo "usage: $0 [--debug] [--identity-only] [--scan-markers] <platform>" >&2
   echo "  platform: ios-arm64 | ios-arm64-simulator | android-arm64 | web-wasm" >&2
   exit 1
 fi
@@ -94,6 +105,11 @@ PLATFORM="${ARGS[0]}"
 # Env override keeps older callers working (GE_PREBUILD_DEBUG=1 tools/prebuild.sh …).
 if [[ "${GE_PREBUILD_DEBUG:-}" == "1" ]]; then
   DEBUG=1
+fi
+
+if [[ "$SCAN_MARKERS" -eq 1 && ( "$DEBUG" -eq 1 || "$IDENTITY_ONLY" -eq 1 ) ]]; then
+  echo "error: --scan-markers checks the release (NDEBUG) objects: not with --debug or --identity-only" >&2
+  exit 1
 fi
 
 GE_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -113,9 +129,18 @@ else
 fi
 OUT_DIR="prebuilt/$PREBUILT_KEY"
 OBJ_DIR="build/prebuilt/$PREBUILT_KEY"
+if [[ "$SCAN_MARKERS" -eq 1 ]]; then
+  # Its own directory: a scan never disturbs a cook's objects or depfiles,
+  # and creates nothing under prebuilt/.
+  OBJ_DIR="build/prebuilt/$PREBUILT_KEY-markers"
+fi
 # Wipe stale .d files so write-manifest.py only sees deps from this run.
 rm -rf "$OBJ_DIR"
-mkdir -p "$OUT_DIR" "$OBJ_DIR"
+if [[ "$SCAN_MARKERS" -eq 1 ]]; then
+  mkdir -p "$OBJ_DIR"
+else
+  mkdir -p "$OUT_DIR" "$OBJ_DIR"
+fi
 
 # cook.json: single co-build identity for every .a in this tree. Consumers
 # refuse to link unless every archive hash matches (tools/verify-cook.py —
@@ -312,7 +337,11 @@ esac
 echo "── platform: $PLATFORM ──"
 echo "   prebuilt: $OUT_DIR"
 echo "   config: $([ "$DEBUG" -eq 1 ] && echo debug || echo release)  ${OPT_FLAG}$([ "$DEBUG" -eq 1 ] && echo ' -g' || true)"
-echo "   mode: full (all archives; partial cooks disabled)"
+if [[ "$SCAN_MARKERS" -eq 1 ]]; then
+  echo "   mode: markers scan (libge objects only, scratch dir)"
+else
+  echo "   mode: full (all archives; partial cooks disabled)"
+fi
 echo "   CC:  $CC"
 echo "   AR:  $AR"
 
@@ -433,6 +462,7 @@ wait_jobs() {
 # src/SokolContext_android.cpp on Android — no separate static library
 # to produce or archive.
 
+if [[ "$SCAN_MARKERS" -eq 0 ]]; then
 # ─── box2d ──────────────────────────────────────────────────────────────
 echo "── box2d ──"
 BOX2D_OBJS=()
@@ -512,6 +542,7 @@ LZ4_OBJ="$OBJ_DIR/lz4/lz4.o"
 run_job compile_c "$LZ4_OBJ" "vendor/src/lz4.c" -I vendor/include -Wno-everything
 wait_jobs
 archive "$OUT_DIR/liblz4_ge.a" "$LZ4_OBJ"
+fi  # SCAN_MARKERS: the vendor archives above are not part of a marker scan
 
 # ─── libge (engine itself) ────────────────────────────────────────────────
 echo "── ge ──"
@@ -623,6 +654,11 @@ for src in "${GE_SOURCES[@]}"; do
   GE_OBJS+=("$obj")
 done
 wait_jobs
+if [[ "$SCAN_MARKERS" -eq 1 ]]; then
+  echo ""
+  echo "ge: compiled ${#GE_OBJS[@]} libge objects into $OBJ_DIR (markers scan; nothing written under prebuilt/)"
+  exit 0
+fi
 archive "$OUT_DIR/libge.a" "${GE_OBJS[@]}"
 
 # ─── manifest + cook identity ─────────────────────────────────────────────

@@ -19,6 +19,7 @@ include tools/jobs.mk
 
 # Specific targets the delegator should proxy. `check` is the big one:
 # runs the 24-cell e2e matrix via the sample's Module.mk integration.
+.PHONY: cook-identity-drift release-libge-markers
 .PHONY: all check matrix-test check-list unit-test init clean run bullseye ruby-test \
         ledger-check ledger-land cook-identity cook-identity-check incremental-deps-test ship-test render-test release-surface-oracle-test matrix-check-test \
         python-test dispatch-null-safety-test release-surface-test ndk-discovery-test tool-scripts-test \
@@ -93,6 +94,30 @@ cook-identity:
 
 bullseye: cook-identity-check
 
+# What cook-identity-check cannot see: an input the manifest does not list. A
+# source added to the cook, or a header a source newly includes, shows only when
+# the compiler runs, so this re-derives every committed manifest (prebuild.sh
+# --identity-only: syntax-only compiles, no archives), compares, and puts the
+# manifest back. 0b44176 and the web-wasm / iOS-debug refresh that came with this
+# target were all drift that a cook would have rewritten into a consumer's tree.
+# Needs the iOS SDK, an NDK r27 and Emscripten; a missing one fails. About 30-45 s.
+cook-identity-drift:
+	@python3 tools/check_cook_identity_drift.py
+
+bullseye: cook-identity-drift
+
+# 🎯T252: a store build carries none of ge's development code. The Android
+# artifact check and the iOS "Verify prebuilt cook" phase refuse a release libge
+# that carries a dev marker, but only on a store build, so audio.cpp's
+# SPYDER_APP_CHANNEL read (616c553) sat on master until a TestFlight upload.
+# This compiles libge's release (NDEBUG) objects for ios-arm64 and android-arm64
+# into a scratch directory and searches them for the union of both marker lists.
+# About 25 s, in parallel with the rest of the gate.
+release-libge-markers:
+	@python3 tools/check_release_libge.py
+
+bullseye: release-libge-markers
+
 # 🎯T100 / 🎯T182.1 (ENT-001): a changed engine header must rebuild the engine
 # objects that include it and relink libge.a. Asked of `make -n`, so it compiles
 # nothing. Ordered after unit-test, which builds the tree whose .d files this
@@ -129,6 +154,8 @@ python-test:
 	@python3 tools/check-ios-orientation-path.py
 	@python3 tools/test_oracles.py
 	@python3 tools/test_check_android_release_clean.py
+	@python3 tools/test_check_release_libge.py
+	@python3 tools/test_check_cook_identity_drift.py
 
 # 🎯T183/🎯T202: ship lanes reach fastlane only through `spyder fastlane`,
 # check secrets before mutating anything, and build versioned lanes from the

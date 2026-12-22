@@ -5,7 +5,7 @@
   "config": "release",
   "scripts": {
     "tools/lift-headers.sh": "18b34b4df311ac9eb1b8c60a7cd9f0da6ebfe93200c8e541ef7770f7f976aee5",
-    "tools/prebuild.sh": "c26c4943f407b957c2ba4b7572ed0ff14057792277fee7d9619d105786934034"
+    "tools/prebuild.sh": "ee9a2bc954b6ef47d10b2eadc497940850be643142ade5cecb2b5a3cac70e48a"
   },
   "submodule_shas": {
     "vendor/github.com/ARM-software/astc-encoder": "701503966b1ac2ebd2616cba94adee5ae8ba6363",
@@ -130,8 +130,6 @@
     "headers/spdlog/include/spdlog/pattern_formatter.h": "5e3dd73d840a0c10b0d5cae3b5da28dfd3c20286180641b759db5d3dbc41f585",
     "headers/spdlog/include/spdlog/sinks/ansicolor_sink-inl.h": "62a5e7c2522606660d4faa683d206d748c94cdcd6c72540ce6ac46b28a153958",
     "headers/spdlog/include/spdlog/sinks/ansicolor_sink.h": "c6078602b09b78f781e4a18b966e2a3ea2dbea5c9a84a77adbe1e27557e85de7",
-    "headers/spdlog/include/spdlog/sinks/base_sink-inl.h": "7fe3e5bb453018d03e2b850384b18f8c00a1b64be363bb22c4b9b92082d9bcc7",
-    "headers/spdlog/include/spdlog/sinks/base_sink.h": "86186e0d15535b94270c94ab5eeb798d47dfe7330f4e622bf7c66dc46c820f37",
     "headers/spdlog/include/spdlog/sinks/sink-inl.h": "f8fabf0de532bef4788ad59f278afbd3c4187b598f5c856370cdfa3dd564f28a",
     "headers/spdlog/include/spdlog/sinks/sink.h": "75e5c2b43c253cfe7c553077125e3b158e9d71caf2765ad97bb08443ee83b56a",
     "headers/spdlog/include/spdlog/sinks/stdout_color_sinks-inl.h": "4267753c6a0f8f8380999fa1445438cde62a62874a6be4555d8bd23245f9e1f7",
@@ -220,6 +218,9 @@
     "src/audio.cpp": "4c291ba8bc40ad0ff6e6993bc076238b6c1ba94093ee662cdc2587fbc0f9890f",
     "src/button.cpp": "a5f5697518599c26979b288f68f94c073e37619c1beb0fde2ae42bbd31b51a42",
     "src/debug.cpp": "71cbd6c8558e08583444c3ccfe61abacbbef87a54936d61356e6a02f0b214bc8",
+    "src/devupdate.cpp": "8e4d232077625b5c927f1c7bd046b6d015e8cf6cd7248929e00d95ed374784c0",
+    "src/devupdate.h": "77eccbe365510cee54bcb0de752d26105f96a90f81e8c3d5b60f06ea355e4b3c",
+    "src/devupdate_stub.cpp": "39d72306dcc121757ced5ce60c72298c76205ddee0c24bf17021ad38afe7ca23",
     "src/effects.cpp": "49c81d74be32d0fb933f75b88da13b3785f67ad73b8a3e5aa841ec8d01678d7f",
     "src/effects_internal.h": "a5ebea16577776d044611f8a02b5947a9fb7e28fbfcd0236cf6043981ba6d34b",
     "src/effects_stub.cpp": "9a90f96090b9bc728746c963d8e1602fce98084a302ec31898e0efc073ea2381",
@@ -231,7 +232,6 @@
     "src/iap.cpp": "9a37805a2d54f6490b4a85d0741aefecb2936d67f60a5f05492ddbf9425aa16a",
     "src/iap_internal.h": "d5a70ec6c8f4e0f554a2ce329aaab1cb979c8ae132f0098b0e3cb72f4dc632ca",
     "src/log.cpp": "a1a845ec8dbfcdcc185a79df2f0356eac40f036c0744fdf9e3cbd634e923cece",
-    "src/log_internal.h": "3473acf5d869a0aee5814766c67f9bd34f32f949faf549b77314837f9fe7e13f",
     "src/long_press.cpp": "a8d604cd733eb5cf70e5bc61cd4c3b0d89f92b7dc4c7156eb63e15a39e7a01d9",
     "src/manifest.cpp": "5382e2a529dc9b384d1c3f441b6bd6d95d3fdfc31e517755842efb826c7523b2",
     "src/metrics.cpp": "761ad2be471c0ae88e20694003e965b6a255db911d0dceea257f98ccaf45f96e",
@@ -251,6 +251,7 @@
     "src/render/ScreenshotBridge.h": "66d087caa7c868eddb445094551f68ad67efc00a2a68c65e5e4d0704f2d93f08",
     "src/render/SensorControl.cpp": "bea4f5c239902bc2ec5f81fdf82f7f7cc57dd6935bab4fa38b11217bb5de6ef4",
     "src/render/SensorControl.h": "6380fb56f795d70c2f03e8fd150ff7270ddf886f007f25b22fdee3969cf32c8f",
+    "src/render/SystemEdgeGuard.h": "44d65bacc3bef5ae430358200239ff47b704e8d83d12df5c1fb0cedc8f3a3a0d",
     "src/sdl_input.cpp": "de6f95eed5bf0698cf62901f78bbf50d3e9c11819ad6834b02ebbb4efaeaaa57",
     "src/solid.cpp": "d7aff6e531dfd837e9b0c2a782b3ebaf683a8c886808732badfe240403c3ceb0",
     "src/sprite.cpp": "053ea6273b794bb93a021c8b06dabf1f1839f5bcce40de38e29a2023e157c895",

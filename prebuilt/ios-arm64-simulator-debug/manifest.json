@@ -5,7 +5,7 @@
   "config": "debug",
   "scripts": {
     "tools/lift-headers.sh": "18b34b4df311ac9eb1b8c60a7cd9f0da6ebfe93200c8e541ef7770f7f976aee5",
-    "tools/prebuild.sh": "c26c4943f407b957c2ba4b7572ed0ff14057792277fee7d9619d105786934034"
+    "tools/prebuild.sh": "ee9a2bc954b6ef47d10b2eadc497940850be643142ade5cecb2b5a3cac70e48a"
   },
   "submodule_shas": {
     "vendor/github.com/ARM-software/astc-encoder": "701503966b1ac2ebd2616cba94adee5ae8ba6363",
@@ -221,6 +221,9 @@
     "src/audio_apple.mm": "f891fd144ec32d03ffdcf811dec90ec24cf255ba277f20e98f62d0d5fa4a7b3e",
     "src/button.cpp": "a5f5697518599c26979b288f68f94c073e37619c1beb0fde2ae42bbd31b51a42",
     "src/debug.cpp": "71cbd6c8558e08583444c3ccfe61abacbbef87a54936d61356e6a02f0b214bc8",
+    "src/devupdate.cpp": "8e4d232077625b5c927f1c7bd046b6d015e8cf6cd7248929e00d95ed374784c0",
+    "src/devupdate.h": "77eccbe365510cee54bcb0de752d26105f96a90f81e8c3d5b60f06ea355e4b3c",
+    "src/devupdate_stub.cpp": "39d72306dcc121757ced5ce60c72298c76205ddee0c24bf17021ad38afe7ca23",
     "src/effects.cpp": "49c81d74be32d0fb933f75b88da13b3785f67ad73b8a3e5aa841ec8d01678d7f",
     "src/effects_apple.mm": "eaebe54fa0060626cfdb0e67c95fbbddaca7a078886d59405c181b072a0e1b02",
     "src/effects_internal.h": "a5ebea16577776d044611f8a02b5947a9fb7e28fbfcd0236cf6043981ba6d34b",
@@ -256,6 +259,7 @@
     "src/render/ScreenshotBridge.h": "66d087caa7c868eddb445094551f68ad67efc00a2a68c65e5e4d0704f2d93f08",
     "src/render/SensorControl.cpp": "bea4f5c239902bc2ec5f81fdf82f7f7cc57dd6935bab4fa38b11217bb5de6ef4",
     "src/render/SensorControl.h": "6380fb56f795d70c2f03e8fd150ff7270ddf886f007f25b22fdee3969cf32c8f",
+    "src/render/SystemEdgeGuard.h": "44d65bacc3bef5ae430358200239ff47b704e8d83d12df5c1fb0cedc8f3a3a0d",
     "src/sdl_input.cpp": "de6f95eed5bf0698cf62901f78bbf50d3e9c11819ad6834b02ebbb4efaeaaa57",
     "src/solid.cpp": "d7aff6e531dfd837e9b0c2a782b3ebaf683a8c886808732badfe240403c3ceb0",
     "src/sprite.cpp": "053ea6273b794bb93a021c8b06dabf1f1839f5bcce40de38e29a2023e157c895",
