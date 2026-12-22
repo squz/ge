@@ -11,6 +11,9 @@ things out. A release or Play build must not:
     (--source-manifest; ge adds INTERNET to debug builds only);
   - hold REQUEST_INSTALL_PACKAGES, which the dev self-updater needs and
     Play policy rejects;
+  - hold POST_NOTIFICATIONS unless the game's own manifest declares it
+    (--source-manifest; the dev self-updater's "Updated — tap to reopen"
+    notice is the only reason ge adds it, to debug builds only);
   - carry the baked spyder dial-in address (resource ge_spyder_dial);
   - carry ge's dev bridge or self-updater in dex: the class names and the
     string constants they use (R8 renames classes, never these strings);
@@ -37,6 +40,7 @@ ATTR_NAME = 0x01010003
 INTERNET = 'android.permission.INTERNET'
 INSTALL_PACKAGES = 'android.permission.REQUEST_INSTALL_PACKAGES'
 SILENT_UPDATES = 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'
+POST_NOTIFICATIONS = 'android.permission.POST_NOTIFICATIONS'
 
 # (what, marker) per file class. Markers are searched as UTF-8 and UTF-16LE.
 RESOURCE_MARKERS = [
@@ -53,6 +57,8 @@ DEX_MARKERS = [
     ('self-updater log tag', 'ge.devupdate'),
     ('self-updater staging directory', 'ge-update-stage'),
     ('self-updater environment', 'GE_UPDATE_DIR'),
+    ('reopen notification channel', 'ge_dev_update'),
+    ('reopen token', 'ge-update-reopen'),
 ]
 NATIVE_MARKERS = [
     ('app channel dial log', 'appchannel: dialing spyder'),
@@ -62,6 +68,7 @@ NATIVE_MARKERS = [
     ('store test switch', 'GE_IAP_MODE'),
     ('self-updater environment', 'GE_UPDATE_DIR'),
     ('self-updater fetch', 'build_chunk'),
+    ('self-updater native entry', 'Java_ge_GeDevUpdate'),
 ]
 
 
@@ -128,16 +135,24 @@ def axml_elements(data):
         off += size
 
 
+TYPE_REFERENCE = 0x01
+TYPE_ATTRIBUTE = 0x02
+
+
 def axml_facts(data):
-    debuggable, perms = False, set()
+    """(debuggable, permissions, unresolved): unresolved lists attributes whose
+    value is a resource reference this check cannot read, so cannot clear."""
+    debuggable, perms, unresolved = False, set(), []
     for name, attrs in axml_elements(data):
         for aname, rid, sval, vdata, vtype in attrs:
             if name == 'application' and (rid == ATTR_DEBUGGABLE or aname == 'debuggable'):
                 if (vtype == 0x12 and vdata != 0) or (sval or '').lower() == 'true':
                     debuggable = True
+                elif vtype in (TYPE_REFERENCE, TYPE_ATTRIBUTE):
+                    unresolved.append('android:debuggable is a resource reference')
             if name.startswith('uses-permission') and (rid == ATTR_NAME or aname == 'name') and sval:
                 perms.add(sval)
-    return debuggable, perms
+    return debuggable, perms, unresolved
 
 
 # ── AAB protobuf XML (aapt2 Resources.proto XmlNode) ─────────────────
@@ -181,7 +196,7 @@ def pb_fields(b):
 
 
 def pb_elements(node):
-    """Walk XmlNode → yield (element name, [(attr name, res id, value, bool or None)])."""
+    """Walk XmlNode → yield (element name, [(attr name, res id, value, bool or None, is reference)])."""
     for f, _wt, v in pb_fields(node):
         if f != 1:  # XmlNode.element
             continue
@@ -190,7 +205,7 @@ def pb_elements(node):
             if ef == 3:
                 name = ev.decode('utf-8', 'replace')
             elif ef == 4:
-                aname, rid, val, boolean = '', 0, None, None
+                aname, rid, val, boolean, ref = '', 0, None, None, False
                 for af, _awt, av in pb_fields(ev):
                     if af == 2:
                         aname = av.decode('utf-8', 'replace')
@@ -200,7 +215,9 @@ def pb_elements(node):
                         rid = av
                     elif af == 6:  # compiled_item: Item
                         for itf, _itwt, itv in pb_fields(av):
-                            if itf == 7:  # Primitive
+                            if itf == 1:  # Reference: a value this check cannot resolve
+                                ref = True
+                            elif itf == 7:  # Primitive
                                 for pf, _pwt, pv in pb_fields(itv):
                                     if pf == 8:
                                         boolean = bool(pv)
@@ -208,7 +225,7 @@ def pb_elements(node):
                                 for sf, _swt, sv in pb_fields(itv):
                                     if sf == 1:
                                         val = sv.decode('utf-8', 'replace')
-                attrs.append((aname, rid, val, boolean))
+                attrs.append((aname, rid, val, boolean, ref))
             elif ef == 5:
                 children.append(ev)
         yield name, attrs
@@ -217,15 +234,17 @@ def pb_elements(node):
 
 
 def pb_facts(data):
-    debuggable, perms = False, set()
+    debuggable, perms, unresolved = False, set(), []
     for name, attrs in pb_elements(data):
-        for aname, rid, val, boolean in attrs:
+        for aname, rid, val, boolean, ref in attrs:
             if name == 'application' and (rid == ATTR_DEBUGGABLE or aname == 'debuggable'):
                 if boolean or (val or '').lower() == 'true':
                     debuggable = True
+                elif ref:
+                    unresolved.append('android:debuggable is a resource reference')
             if name.startswith('uses-permission') and (rid == ATTR_NAME or aname == 'name') and val:
                 perms.add(val)
-    return debuggable, perms
+    return debuggable, perms, unresolved
 
 
 # ── source manifests (text XML) ──────────────────────────────────────
@@ -237,8 +256,12 @@ TOOLS_NS = '{http://schemas.android.com/tools}'
 def declares(manifest_path, perm):
     """Whether a source manifest asks for perm: a uses-permission (any
     variant) naming it that the manifest merger keeps. An element marked
-    tools:node="remove" (or removeAll) takes the permission away."""
-    root = ET.parse(manifest_path).getroot()
+    tools:node="remove" (or removeAll) takes the permission away. Raises
+    Malformed when the file cannot be read as XML."""
+    try:
+        root = ET.parse(manifest_path).getroot()
+    except (ET.ParseError, OSError) as e:
+        raise Malformed(f'{manifest_path}: cannot read the source manifest ({e})')
     for el in root.iter():
         if not isinstance(el.tag, str) or not el.tag.startswith('uses-permission'):
             continue
@@ -281,18 +304,29 @@ def findings(path, source_manifests=()):
         debuggable, perms = False, set()
         for manifest in manifests:
             try:
-                d, p = (pb_facts if kind == 'aab' else axml_facts)(z.read(manifest))
+                d, p, unresolved = (pb_facts if kind == 'aab' else axml_facts)(z.read(manifest))
             except (Malformed, struct.error, IndexError, UnicodeError) as e:
                 return out + [f'{manifest}: cannot decode manifest ({e})']
             debuggable, perms = debuggable or d, perms | p
+            out += [f'{manifest}: {u}; the check cannot tell whether the build is debuggable' for u in unresolved]
         if debuggable:
             out.append('manifest: android:debuggable="true"')
         for perm in (INSTALL_PACKAGES, SILENT_UPDATES):
             if perm in perms:
                 out.append(f'manifest: {perm}')
-        if INTERNET in perms and not any(declares(m, INTERNET) for m in source_manifests):
-            out.append(f'manifest: {INTERNET}, which the game\'s own manifest does not declare'
-                       + ('' if source_manifests else ' (no --source-manifest given)'))
+        # Permissions ge adds to debug builds that the game may also need for
+        # itself: fine when the game's own manifest declares them.
+        for perm in (INTERNET, POST_NOTIFICATIONS):
+            if perm not in perms:
+                continue
+            try:
+                own = any(declares(m, perm) for m in source_manifests)
+            except Malformed as e:
+                out.append(f'manifest: {perm}, and {e}')
+                continue
+            if not own:
+                out.append(f'manifest: {perm}, which the game\'s own manifest does not declare'
+                           + ('' if source_manifests else ' (no --source-manifest given)'))
 
         for group, markers in ((resources, RESOURCE_MARKERS), (dex, DEX_MARKERS), (native, NATIVE_MARKERS)):
             for name in group:

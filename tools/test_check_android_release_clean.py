@@ -21,6 +21,8 @@ import check_android_release_clean as clean  # noqa: E402
 INTERNET = 'android.permission.INTERNET'
 INSTALL = 'android.permission.REQUEST_INSTALL_PACKAGES'
 SILENT = 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'
+NOTIFY = 'android.permission.POST_NOTIFICATIONS'
+REF = 'ref'  # android:debuggable="@bool/…": a value only the resource table can answer
 
 
 # ── encoders ──────────────────────────────────────────────────────────
@@ -58,7 +60,12 @@ def axml(debuggable=None, perms=()):
         return struct.pack('<HHIIIII', 0x0103, 16, 24, 1, 0xFFFFFFFF, 0xFFFFFFFF, idx[name])
 
     xml = start('manifest', [])
-    app_attrs = [] if debuggable is None else [('debuggable', 0xFFFFFFFF, 0x12, 0xFFFFFFFF if debuggable else 0)]
+    if debuggable is None:
+        app_attrs = []
+    elif debuggable == REF:
+        app_attrs = [('debuggable', 0xFFFFFFFF, 0x01, 0x7F010001)]
+    else:
+        app_attrs = [('debuggable', 0xFFFFFFFF, 0x12, 0xFFFFFFFF if debuggable else 0)]
     xml += start('application', app_attrs) + end('application')
     for p in perms:
         xml += start('uses-permission', [('name', idx[p], 0x03, idx[p])]) + end('uses-permission')
@@ -96,8 +103,7 @@ def pbxml(debuggable=None, perms=(), perm_tag='uses-permission'):
 
     app_attrs = b''
     if debuggable is not None:
-        prim = _fv(8, 1 if debuggable else 0)
-        item = _f(7, prim)
+        item = _f(1, _fv(2, 0x7F010001)) if debuggable == REF else _f(7, _fv(8, 1 if debuggable else 0))
         app_attrs = _f(4, _f(2, b'debuggable') + _fv(5, clean.ATTR_DEBUGGABLE) + _f(6, item))
     children = [element('application', app_attrs)]
     for p in perms:
@@ -162,8 +168,11 @@ class ReleaseCleanTest(unittest.TestCase):
 
     def test_decoders_read_what_the_encoders_wrote(self):
         for dbg in (None, False, True):
-            self.assertEqual(clean.axml_facts(axml(dbg, [INTERNET])), (bool(dbg), {INTERNET}))
-            self.assertEqual(clean.pb_facts(pbxml(dbg, [INTERNET])), (bool(dbg), {INTERNET}))
+            self.assertEqual(clean.axml_facts(axml(dbg, [INTERNET])), (bool(dbg), {INTERNET}, []))
+            self.assertEqual(clean.pb_facts(pbxml(dbg, [INTERNET])), (bool(dbg), {INTERNET}, []))
+        for facts in (clean.axml_facts(axml(REF)), clean.pb_facts(pbxml(REF))):
+            self.assertEqual(facts[0], False)
+            self.assertEqual(facts[2], ['android:debuggable is a resource reference'])
 
     def test_clean_release_passes(self):
         self.assertEqual(self.check(apk(debuggable=False)), 0)
@@ -203,6 +212,37 @@ class ReleaseCleanTest(unittest.TestCase):
         self.assertEqual(self.check(apk(perms=[INTERNET]), manifests=[commented, own]), 0)
         self.assertEqual(self.check(aab(perms=[INTERNET]), '.aab', manifests=[own]), 0)
 
+    def test_debuggable_resource_reference_is_a_finding(self):
+        # The check cannot resolve @bool/…, so it cannot say the build is not
+        # debuggable: that is a finding, not a pass.
+        self.assertEqual(self.check(apk(debuggable=REF)), 1)
+        self.assertEqual(self.check(aab(debuggable=REF), '.aab'), 1)
+
+    def test_notifications_only_when_the_game_declares_them(self):
+        # ge adds POST_NOTIFICATIONS to debug builds for "Updated — tap to
+        # reopen"; a release build has it only if the game itself asks.
+        self.assertEqual(self.check(apk(perms=[NOTIFY])), 1)
+        self.assertEqual(self.check(aab(perms=[NOTIFY]), '.aab'), 1)
+        other = self.source_manifest([INTERNET])
+        self.assertEqual(self.check(apk(perms=[NOTIFY]), manifests=[other]), 1)
+        own = self.source_manifest([NOTIFY])
+        self.assertEqual(self.check(apk(perms=[NOTIFY]), manifests=[own]), 0)
+        self.assertEqual(self.check(aab(perms=[NOTIFY]), '.aab', manifests=[own]), 0)
+
+    def test_malformed_source_manifest_is_a_finding_not_a_traceback(self):
+        fd, bad = tempfile.mkstemp(suffix='.xml')
+        with os.fdopen(fd, 'w') as f:
+            f.write('<manifest><uses-permission')
+        self.addCleanup(os.unlink, bad)
+        with self.assertRaises(clean.Malformed):
+            clean.declares(bad, INTERNET)
+        self.assertEqual(self.check(apk(perms=[INTERNET]), manifests=[bad]), 1)
+        self.assertEqual(self.check(apk(perms=[NOTIFY]), manifests=[bad]), 1)
+        # Nothing in the artifact needs the manifest: still readable as clean.
+        self.assertEqual(self.check(apk(debuggable=False), manifests=[bad]), 0)
+        self.assertEqual(self.check(apk(debuggable=False), manifests=['/nonexistent/AndroidManifest.xml']), 0)
+        self.assertEqual(self.check(apk(perms=[INTERNET]), manifests=['/nonexistent/AndroidManifest.xml']), 1)
+
     def test_install_permission_fails(self):
         self.assertEqual(self.check(apk(perms=[INSTALL])), 1)
         self.assertEqual(self.check(aab(perms=[INSTALL]), '.aab'), 1)
@@ -224,6 +264,9 @@ class ReleaseCleanTest(unittest.TestCase):
             'updater log tag (R8-renamed class)': ('classes.dex', b'Lb/c; ge.devupdate'),
             'updater staging dir': ('classes.dex', b'ge-update-stage'),
             'updater env (dex)': ('classes.dex', b'GE_UPDATE_DIR'),
+            'reopen notification (dex)': ('classes.dex', b'ge_dev_update'),
+            'reopen marker file (dex)': ('classes.dex', b'ge-update-reopen'),
+            'updater native entry': ('lib/arm64-v8a/libmain.so', b'Java_ge_GeDevUpdate_nativeOutputMuted'),
             'updater env (native)': ('lib/arm64-v8a/libmain.so', b'GE_UPDATE_DIR'),
             'updater fetch (native)': ('lib/arm64-v8a/libmain.so', b'build_chunk'),
             'marker in another ABI': ('lib/x86_64/libmain.so', b'SPYDER_APP_CHANNEL'),
