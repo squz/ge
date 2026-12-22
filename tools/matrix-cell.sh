@@ -825,12 +825,12 @@ ios_sim_is_running() {
     # iOS briefly drops the app from launchctl during orientation-
     # transition suspension windows and occasionally during other
     # transitions. Retry up to 5 times over ~2s to tolerate these
-    # gaps. Use -F so special characters in bundle_id aren't
-    # regex-interpreted.
-    local attempt
+    # gaps. The id is matched as a whole token (dots escaped): a plain
+    # substring match reads the id's `.dev` sibling as the app itself (🎯T252).
+    local attempt re="${bundle_id//./\\.}"
     for attempt in 1 2 3 4 5; do
         if xcrun simctl spawn "$udid" launchctl list 2>/dev/null \
-            | grep -qF "$bundle_id"; then
+            | grep -qE "(^|[^[:alnum:]_.-])${re}([^[:alnum:]_.-]|$)"; then
             return 0
         fi
         sleep 0.5
@@ -840,8 +840,9 @@ ios_sim_is_running() {
 
 ios_sim_crash_count() {
     local bundle_id="$1"
+    # A report of the id's `.dev` sibling is not this app's (🎯T252).
     ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null \
-        | grep -c "$bundle_id" || true
+        | grep -F "$bundle_id" | grep -cvF "$bundle_id.dev" || true
 }
 
 # ── iOS physical device helpers ──────────────────────────────────────
@@ -1147,7 +1148,8 @@ android_crash_count() {
     local serial="$1"; local since_epoch="$2"; local pkg="$3"
     local log
     log=$(adb -s "$serial" logcat -b crash -d 2>/dev/null) || return 1
-    printf '%s\n' "$log" | grep -c "Process: $pkg" || true
+    # "Process: <pkg>, PID: n": the whole id, so `<pkg>.dev` does not count (🎯T252).
+    printf '%s\n' "$log" | grep -cE "Process: ${pkg//./\\.}(,|\$)" || true
 }
 
 android_is_running() {

@@ -741,6 +741,30 @@ class LifecycleTests(Case):
                           "check_bgfg_ios_device udid com.example.app.dev")
         self.assert_green(res, "bg/fg")
 
+    # 🎯T252: an id must not match its `.dev` sibling by substring.
+    def test_ios_sim_is_running_does_not_match_the_dev_sibling(self) -> None:
+        self.stub("xcrun", "echo '4242 0 UIKitApplication:com.example.app.dev[abcd][rb-legacy]'\n")
+        r = self.bash(functions(["ios_sim_is_running"]) +
+                      "\nios_sim_is_running udid com.example.app; echo store_rc=$?\n"
+                      "ios_sim_is_running udid com.example.app.dev; echo dev_rc=$?\n")
+        self.assertIn("store_rc=1", r.stdout, r.stderr)
+        self.assertIn("dev_rc=0", r.stdout)
+
+    def test_ios_sim_crash_count_skips_the_dev_siblings_reports(self) -> None:
+        reports = self.tmp / "Library/Logs/DiagnosticReports"
+        reports.mkdir(parents=True)
+        for name in ("com.example.app-1.ips", "com.example.app.dev-2.ips", "com.example.app.dev-3.ips"):
+            (reports / name).write_text("x")
+        r = self.bash(functions(["ios_sim_crash_count"]) +
+                      "\nios_sim_crash_count com.example.app\nios_sim_crash_count com.example.app.dev\n")
+        self.assertEqual(r.stdout.split(), ["1", "2"], r.stderr)
+
+    def test_android_crash_count_does_not_count_the_dev_sibling(self) -> None:
+        self.stub("adb", "echo 'Process: com.example.app.dev, PID: 5'; echo 'Process: com.example.app, PID: 6'\n")
+        r = self.bash(functions(["android_crash_count"]) +
+                      "\nandroid_crash_count s 0 com.example.app\nandroid_crash_count s 0 com.example.app.dev\n")
+        self.assertEqual(r.stdout.split(), ["1", "1"], r.stderr)
+
     def test_ios_device_cold_launch_without_screenshot_fails(self) -> None:
         self.device({"com.example.app": self.STORE_URL}, [], launch_runs=self.STORE_URL + "Game")
         self.stub("spyder", "exit 1\n")
