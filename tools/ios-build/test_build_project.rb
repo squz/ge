@@ -343,7 +343,10 @@ class BuildProjectTest < Minitest::Test
   def test_prebuilt_cook_phase_cooks_before_it_verifies
     project = build(resources: [], engine_mode: :prebuilt)
     script = project.targets.first.build_phases.first.shell_script
-    ensure_at = script.index('"$ENSURE" "$KEY"')
+    ensure_at = script.index('"$ENSURE" "${COOK_ARGS[@]}"')
+    # Debug cooks and links the -debug tree; Release the NDEBUG one.
+    assert_match(/COOK_ARGS=\(--debug "\$KEY"\)/, script)
+    assert_match(/COOK_ARGS=\("\$KEY"\)/, script)
     sdl_at = script.index('"$ENSURE_SDL" "$KEY"')
     verify_at = script.index('python3 "$VERIFY"')
     refute_nil ensure_at, 'phase must run ensure-prebuilt.sh for the slice being built'
@@ -354,7 +357,7 @@ class BuildProjectTest < Minitest::Test
     assert_match(/GE_SKIP_ENSURE_PREBUILT/, script, 'the opt-out must exist')
     assert_match(/GE_SKIP_ENSURE_PREBUILT=1 — not cooking/, script, 'and be visible in the log')
     assert_match(/ENSURE="[^"]*ensure-prebuilt\.sh"/, script)
-    assert_match(/Cook it with:\s+\$\{ENSURE\} \$\{KEY\}/, script,
+    assert_match(/Cook it with:\s+\$\{ENSURE\} \$\{COOK_ARGS\[\*\]\}/, script,
                  'a failed gate must name ensure-prebuilt.sh and the exact command')
   end
 
