@@ -61,6 +61,23 @@ module GE
     DEV_NAME_SUFFIX = ' Dev'
     DEV_APP_ICON_NAME = 'AppIconDev'
     STORE_APP_ICON_NAME = 'AppIcon'
+    # Entitlements that claim the store app's identity: its universal-link
+    # domains, its push topic, its groups, containers and keychain. A `.dev`
+    # install must not claim them (🎯T252). The derived dev entitlements drop
+    # these keys and keep the rest (game-center, ...). A game that wants one on
+    # its dev install, push say, names a file in `dev_entitlements:`.
+    DEV_DROPPED_ENTITLEMENTS = %w[
+      com.apple.developer.associated-domains
+      aps-environment
+      com.apple.security.application-groups
+      com.apple.developer.icloud-container-identifiers
+      com.apple.developer.icloud-services
+      com.apple.developer.ubiquity-container-identifiers
+      com.apple.developer.ubiquity-kvstore-identifier
+      keychain-access-groups
+      com.apple.developer.in-app-payments
+      com.apple.developer.pass-type-identifiers
+    ].freeze
 
     # iOS frameworks ge needs: SDL3 + sokol/Metal + audio + StoreKit etc.
     FRAMEWORKS = %w[
@@ -122,6 +139,15 @@ module GE
         #     match. Resolved from GE_IOS_SIGNING when not passed explicitly,
         #     so the dev make-lane just sets the env (no consumer edit).
         signing: nil,
+        # The game's entitlements file, path relative to ios/ (or absolute).
+        # Wired to CODE_SIGN_ENTITLEMENTS on every configuration. Development
+        # signing (🎯T252) wires a derived copy instead, with the store app's
+        # identity-bound keys dropped (DEV_DROPPED_ENTITLEMENTS); a game keeps
+        # the store file as its only entitlements source.
+        entitlements: nil,
+        # Optional: a file of the game's own that replaces the derived copy on
+        # development builds, for a game that wants push on its dev install.
+        dev_entitlements: nil,
         deployment_target: '16.3',
         device_family: '1,2', # 1=iPhone, 2=iPad
         extra_defines: [],
@@ -180,6 +206,8 @@ module GE
         @info_plist   = info_plist      || File.join(@ios_dir, 'Info.plist')
         @assets_xcassets = assets_xcassets || File.join(@ios_dir, 'Assets.xcassets')
         @storekit_config = File.join(@ios_dir, 'StoreKit.storekit')
+        @entitlements = entitlements && File.expand_path(entitlements, @ios_dir)
+        @dev_entitlements_src = dev_entitlements && File.expand_path(dev_entitlements, @ios_dir)
 
         @game_sources_abs = game_sources.map { |p| File.expand_path(p, @project_root) }
         @resources = resources # array of relative-to-project_root paths (files or dirs)
@@ -198,6 +226,7 @@ module GE
       def generate
         FileUtils.mkdir_p(@ios_dir)
         write_dev_info_plist!
+        write_dev_entitlements!
         @project = Xcodeproj::Project.new(@xcodeproj_path)
 
         add_app_target!
@@ -222,23 +251,50 @@ module GE
       # generated plist). A development build therefore points INFOPLIST_FILE
       # at a copy of the plist with the name "<name> Dev". The copy is build
       # output: its directory ignores itself.
+      # The directory of generated dev-only inputs. It ignores itself.
+      def dev_dir
+        dir = File.join(@ios_dir, '.ge-dev')
+        FileUtils.mkdir_p(dir)
+        File.write(File.join(dir, '.gitignore'), "*\n")
+        dir
+      end
+
       def write_dev_info_plist!
         @dev_info_plist = nil
         return unless @signing == :development
         # No plist yet means a project that cannot build anyway; leave that
         # failure to Xcode's own message.
         return unless File.file?(@info_plist)
-        dir = File.join(@ios_dir, '.ge-dev')
-        FileUtils.mkdir_p(dir)
-        File.write(File.join(dir, '.gitignore'), "*\n")
         plist = Xcodeproj::Plist.read_from_path(@info_plist)
         plist['CFBundleDisplayName'] = @display_name
         # wire-icons writes CFBundleIconName=AppIcon literally, and a literal
         # key wins over the one actool merges in. Left alone, the badged set
         # would be compiled but never looked up.
         plist['CFBundleIconName'] = @app_icon_name if plist.key?('CFBundleIconName')
-        @dev_info_plist = File.join(dir, 'Info.plist')
+        @dev_info_plist = File.join(dev_dir, 'Info.plist')
         Xcodeproj::Plist.write_to_path(plist, @dev_info_plist)
+      end
+
+      # The entitlements a development build is signed with. The store file
+      # claims the store app's universal-link domains, push topic and groups;
+      # a `.dev` install claiming them too would fight the store app for them.
+      # So a development build is signed with a derived copy that drops
+      # DEV_DROPPED_ENTITLEMENTS, or with the game's own `dev_entitlements:`.
+      # App Store signing uses the game's file as it is.
+      def write_dev_entitlements!
+        @dev_entitlements = nil
+        return unless @signing == :development
+        if @dev_entitlements_src
+          raise ArgumentError, "dev_entitlements file not found: #{@dev_entitlements_src}" unless File.file?(@dev_entitlements_src)
+          @dev_entitlements = @dev_entitlements_src
+          return
+        end
+        return unless @entitlements
+        raise ArgumentError, "entitlements file not found: #{@entitlements}" unless File.file?(@entitlements)
+        plist = Xcodeproj::Plist.read_from_path(@entitlements)
+        DEV_DROPPED_ENTITLEMENTS.each { |key| plist.delete(key) }
+        @dev_entitlements = File.join(dev_dir, File.basename(@entitlements))
+        Xcodeproj::Plist.write_to_path(plist, @dev_entitlements)
       end
 
       # ── target ──────────────────────────────────────────────────────────
@@ -263,6 +319,8 @@ module GE
         common_settings = {
           'PRODUCT_NAME' => @app_name,
           'INFOPLIST_FILE' => relative_to_ios(@dev_info_plist || @info_plist),
+          **((@dev_entitlements || @entitlements) ?
+            { 'CODE_SIGN_ENTITLEMENTS' => relative_to_ios(@dev_entitlements || @entitlements) } : {}),
           'MARKETING_VERSION' => @marketing_version,
           'CURRENT_PROJECT_VERSION' => @build_number,
           'IPHONEOS_DEPLOYMENT_TARGET' => @deployment_target,

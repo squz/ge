@@ -59,7 +59,7 @@ class BuildProjectTest < Minitest::Test
     abs
   end
 
-  def build(resources:, engine_mode: :prebuilt, signing: nil)
+  def build(resources:, engine_mode: :prebuilt, signing: nil, **extra)
     GE::IOS::ProjectBuilder.new(
       app_name: 'TestApp',
       bundle_id: 'com.example.testapp',
@@ -72,6 +72,7 @@ class BuildProjectTest < Minitest::Test
       resources: resources,
       engine_mode: engine_mode,
       signing: signing,
+      **extra,
     ).generate
 
     Xcodeproj::Project.open(File.join(@ios_dir, 'TestApp.xcodeproj'))
@@ -437,6 +438,55 @@ class BuildProjectTest < Minitest::Test
     assert_equal 'AppIcon', bs['ASSETCATALOG_COMPILER_APPICON_NAME']
     assert_equal 'Info.plist', bs['INFOPLIST_FILE']
     refute File.exist?(File.join(@ios_dir, '.ge-dev'))
+  end
+
+  # 🎯T252: the store app's identity-bound entitlements stay off a dev install.
+  def write_entitlements(name, hash)
+    path = File.join(@ios_dir, name)
+    Xcodeproj::Plist.write_to_path(hash, path)
+    path
+  end
+
+  STORE_ENTITLEMENTS = {
+    'aps-environment' => 'production',
+    'com.apple.developer.associated-domains' => ['applinks:game.example.com'],
+    'com.apple.developer.game-center' => true,
+  }.freeze
+
+  def test_development_signing_drops_the_store_apps_identity_entitlements
+    store = write_entitlements('Game.entitlements', STORE_ENTITLEMENTS)
+    bs = app_build_settings(build(resources: [], signing: :development, entitlements: 'Game.entitlements'))
+    assert_equal '.ge-dev/Game.entitlements', bs['CODE_SIGN_ENTITLEMENTS']
+    derived = Xcodeproj::Plist.read_from_path(File.join(@ios_dir, '.ge-dev/Game.entitlements'))
+    assert_equal({ 'com.apple.developer.game-center' => true }, derived)
+    # The game's own file is not touched.
+    assert_equal STORE_ENTITLEMENTS, Xcodeproj::Plist.read_from_path(store)
+  end
+
+  def test_app_store_signing_wires_the_entitlements_as_they_are
+    write_entitlements('Game.entitlements', STORE_ENTITLEMENTS)
+    bs = app_build_settings(build(resources: [], entitlements: 'Game.entitlements'))
+    assert_equal 'Game.entitlements', bs['CODE_SIGN_ENTITLEMENTS']
+    refute File.exist?(File.join(@ios_dir, '.ge-dev'))
+  end
+
+  def test_development_signing_uses_the_games_own_dev_entitlements_when_named
+    write_entitlements('Game.entitlements', STORE_ENTITLEMENTS)
+    write_entitlements('Game.dev.entitlements', { 'aps-environment' => 'development' })
+    bs = app_build_settings(build(resources: [], signing: :development,
+                                  entitlements: 'Game.entitlements', dev_entitlements: 'Game.dev.entitlements'))
+    assert_equal 'Game.dev.entitlements', bs['CODE_SIGN_ENTITLEMENTS']
+  end
+
+  def test_no_entitlements_leaves_the_setting_unset
+    bs = app_build_settings(build(resources: [], signing: :development))
+    refute bs.key?('CODE_SIGN_ENTITLEMENTS')
+  end
+
+  def test_missing_entitlements_file_is_an_error_not_a_silent_skip
+    assert_raises(ArgumentError) do
+      build(resources: [], signing: :development, entitlements: 'Missing.entitlements')
+    end
   end
 
   def test_signing_mode_resolves_from_env_when_not_passed
