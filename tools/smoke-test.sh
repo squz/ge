@@ -23,15 +23,15 @@
 #                       passively (is the app installed? is it running?).
 #                         iOS:     path to .app bundle
 #                         Android: path to .apk file
-#   --bundle-id <id>    App bundle identifier / package name. With --install it
-#                       is read from the artifact; a --bundle-id that disagrees
-#                       fails. Required without --install.
-#   --store-id <id>     The game's store id (default: APP_ID from ./Makefile).
-#                       --install refuses an artifact with this id, and any
-#                       device-built iOS .app without a .dev id: a store-id
+#                       It refuses any artifact whose id does not end in
+#                       .dev (an .apk, or a device-built iOS .app; a simulator
+#                       .app is exempt, no store app lives there): a store-id
 #                       build would replace the Play / App Store app on the
 #                       device (🎯T252). Install a dev build instead
 #                       (`make ge/android`, `make ge/ios-device`).
+#   --bundle-id <id>    App bundle identifier / package name. With --install it
+#                       is read from the artifact; a --bundle-id that disagrees
+#                       fails. Required without --install.
 #   --stream-port <port>   stream-relay port (spyder serve; default: 3030)
 #   --timeout <secs>    Max seconds to wait for player connection (default: 15)
 #   --server-pid <pid>  Game server PID to verify is running
@@ -62,7 +62,6 @@ set -euo pipefail
 DEVICE=""
 INSTALL=""
 BUNDLE_ID=""
-STORE_ID=""
 STREAM_PORT=3030
 TIMEOUT=15
 SERVER_PID=""
@@ -75,7 +74,6 @@ while [[ $# -gt 0 ]]; do
         --install)     INSTALL="$2"; shift 2 ;;
         --bundle-id)   BUNDLE_ID="$2"; shift 2 ;;
         --package)     BUNDLE_ID="$2"; shift 2 ;;  # Android alias
-        --store-id)    STORE_ID="$2"; shift 2 ;;
         --stream-port)    STREAM_PORT="$2"; shift 2 ;;
         --timeout)     TIMEOUT="$2"; shift 2 ;;
         --server-pid)  SERVER_PID="$2"; shift 2 ;;
@@ -142,16 +140,14 @@ if [[ -n "$INSTALL" ]]; then
         echo "Error: cannot read the app id from $INSTALL (need a .apk with aapt2, or a .app)"
         exit 1
     fi
-    if [[ -z "$STORE_ID" && -f Makefile ]]; then
-        STORE_ID=$(sed -nE 's/^[[:space:]]*APP_ID[[:space:]]*:?=[[:space:]]*([^[:space:]#]+).*/\1/p' Makefile | head -1)
-    fi
+    # The rule reads the artifact alone: no store id to look up, so nothing to
+    # leave empty. Only an iOS simulator build may carry a bare id.
     ARTIFACT_PLATFORM=""
     if [[ "$INSTALL" == *.app || "$INSTALL" == *.app/ ]]; then
         ARTIFACT_PLATFORM=$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "${INSTALL%/}/Info.plist" 2>/dev/null || true)
     fi
-    if [[ ( -n "$STORE_ID" && "$ARTIFACT_ID" == "$STORE_ID" ) \
-          || ( "$ARTIFACT_PLATFORM" == "iphoneos" && "$ARTIFACT_ID" != *.dev ) ]]; then
-        echo "Error: $INSTALL has the store id '$ARTIFACT_ID'; installing it would replace the"
+    if [[ "$ARTIFACT_PLATFORM" != "iphonesimulator" && "$ARTIFACT_ID" != *.dev ]]; then
+        echo "Error: $INSTALL has the id '$ARTIFACT_ID', not a .dev id; installing it would replace the"
         echo "       Play / App Store app on the device. Install a dev build instead:"
         echo "       make ge/android (debug APK) or make ge/ios-device (development-signed .app)."
         exit 1

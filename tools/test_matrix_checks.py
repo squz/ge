@@ -804,7 +804,7 @@ class SmokeTestScript(Case):
 
     def smoke(self, *, resolve_rc=0, deploy_rc=0, deploy_out='{"pid": 77}', apps_rc=0,
               log_rc=0, log_out="[]", install=False, state_rc=0,
-              artifact_id="com.example.app.dev", bundle_id=None, store_id=None):
+              artifact_id="com.example.app.dev", bundle_id=None, artifact="ios-device"):
         self.stub("spyder", f"""
             case "$1" in
               resolve)  echo '{{"alias":"Dev"}}'; exit {resolve_rc} ;;
@@ -820,13 +820,18 @@ class SmokeTestScript(Case):
         args = ["bash", str(ROOT / "tools/smoke-test.sh"), "--device", "Dev",
                 "--bundle-id", bundle_id or ("com.example.app.dev" if install else "com.example.app"),
                 "--stream-port", str(self.port), "--timeout", "4"]
-        if store_id:
-            args += ["--store-id", store_id]
-        if install:
+        if install and artifact == "apk":
+            # An APK carries no platform marker; its id is read with aapt2.
+            self.stub("aapt2", f"echo \"package: name='{artifact_id}' versionCode='1'\"\n")
+            art = self.tmp / "app.apk"
+            art.write_text("x")
+            args += ["--install", str(art)]
+        elif install:
             art = self.tmp / "App.app"
             art.mkdir()
             (art / "Info.plist").write_bytes(plistlib.dumps(
-                {"CFBundleIdentifier": artifact_id, "DTPlatformName": "iphoneos"}))
+                {"CFBundleIdentifier": artifact_id,
+                 "DTPlatformName": "iphonesimulator" if artifact == "ios-sim" else "iphoneos"}))
             args += ["--install", str(art)]
         env = {"PATH": f"{self.bin}:{BASE_PATH}:/opt/homebrew/bin", "HOME": str(self.tmp)}
         return subprocess.run(args, env=env, capture_output=True, text=True, timeout=60)
@@ -850,10 +855,31 @@ class SmokeTestScript(Case):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("would replace the", r.stdout)
 
-    def test_install_refuses_the_named_store_id(self) -> None:
-        # An Android APK carries no platform marker; the store id comes from --store-id.
-        r = self.smoke(install=True, artifact_id="com.example.app.dev", store_id="com.example.app.dev")
+    def test_install_refuses_a_store_id_apk(self) -> None:
+        # Nothing names the store id here: the artifact's id alone decides.
+        r = self.smoke(install=True, artifact="apk", artifact_id="com.example.app", bundle_id="com.example.app")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not a .dev id", r.stdout)
+
+    def test_install_accepts_a_dev_id_apk(self) -> None:
+        r = self.smoke(install=True, artifact="apk")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_install_refuses_an_apk_whose_id_cannot_be_read(self) -> None:
+        self.smoke(install=True, artifact="apk")   # lays down the stubs
+        (self.bin / "aapt2").unlink()              # now no aapt2 to read the id with
+        art = self.tmp / "app.apk"
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.tmp)}
+        r = subprocess.run(["bash", str(ROOT / "tools/smoke-test.sh"), "--device", "Dev", "--install", str(art)],
+                           env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("cannot read the app id", r.stdout)
+
+    def test_install_allows_a_store_id_simulator_build(self) -> None:
+        # No store app lives on a simulator.
+        r = self.smoke(install=True, artifact="ios-sim", artifact_id="com.example.app",
+                       bundle_id="com.example.app")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_install_refuses_a_bundle_id_that_disagrees_with_the_artifact(self) -> None:
         r = self.smoke(install=True, bundle_id="com.example.app")
