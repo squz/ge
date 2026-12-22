@@ -45,17 +45,22 @@ constexpr auto kTransferLimit = std::chrono::minutes(10);
 constexpr int kMaxAttempts = 5;
 constexpr auto kFirstRetry = std::chrono::seconds(2);
 
-std::mutex g_mu;
-std::condition_variable g_cv;
+// The worker thread is detached and outlives main(), so everything it
+// touches is built once and never destroyed: a static destructor at exit
+// would pull a mutex or string out from under it (lock on a destroyed
+// mutex aborts the process).
+std::mutex& g_mu = *new std::mutex;
+std::condition_variable& g_cv = *new std::condition_variable;
 bool g_started = false;
 bool g_ask = false;       // the channel came up: ask for the offer
 bool g_haveNew = false;   // a pushed offer is waiting
-Offer g_pushed;
+Offer& g_pushed = *new Offer;
 std::uint64_t g_generation = 0;  // bumps on every offer; a download checks it
 
 // Worker thread only: what this run already staged (refusals persist in the
 // platform, platform::refusedBefore), and the last line said.
-std::string g_handedOff, g_lastNote;
+std::string& g_handedOff = *new std::string;
+std::string& g_lastNote = *new std::string;
 
 void note(const std::string& line) {
     // Repeated offers of the same build are normal (every reconnect); say a

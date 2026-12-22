@@ -268,9 +268,12 @@ int dialTCP(const std::string& host, int port, int* outErrno) {
 
 class Channel {
 public:
+    // Never destroyed: its threads are detached and the dial-in one redials
+    // for the life of the process, so a static destructor at exit would
+    // destroy sendMu_ under it (lock on a destroyed mutex aborts).
     static Channel& instance() {
-        static Channel c;
-        return c;
+        static Channel* c = new Channel;
+        return *c;
     }
 
     // `launch` is the address a spyder launch injected (SPYDER_APP_CHANNEL),
