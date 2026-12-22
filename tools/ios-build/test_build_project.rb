@@ -395,6 +395,7 @@ class BuildProjectTest < Minitest::Test
       <plist version="1.0"><dict>
         <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
         <key>CFBundleDisplayName</key><string>Test App</string>
+        <key>CFBundleIconName</key><string>AppIcon</string>
       </dict></plist>
     PLIST
   end
@@ -408,6 +409,8 @@ class BuildProjectTest < Minitest::Test
     assert_equal '.ge-dev/Info.plist', bs['INFOPLIST_FILE']
     plist = Xcodeproj::Plist.read_from_path(File.join(@ios_dir, '.ge-dev/Info.plist'))
     assert_equal 'TestApp Dev', plist['CFBundleDisplayName']
+    # The literal icon name in the game's plist would hide the badged set.
+    assert_equal 'AppIconDev', plist['CFBundleIconName']
     assert_equal '$(PRODUCT_BUNDLE_IDENTIFIER)', plist['CFBundleIdentifier']
     # The copy ignores itself so a game's git status stays clean.
     assert_equal "*\n", File.read(File.join(@ios_dir, '.ge-dev/.gitignore'))
@@ -419,6 +422,8 @@ class BuildProjectTest < Minitest::Test
   def test_development_signing_keeps_the_store_icon_when_no_dev_icon_exists
     write_info_plist
     bs = app_build_settings(build(resources: [], signing: :development))
+    plist = Xcodeproj::Plist.read_from_path(File.join(@ios_dir, '.ge-dev/Info.plist'))
+    assert_equal 'AppIcon', plist['CFBundleIconName']
     assert_equal 'com.example.testapp.dev', bs['PRODUCT_BUNDLE_IDENTIFIER']
     assert_equal 'AppIcon', bs['ASSETCATALOG_COMPILER_APPICON_NAME']
   end

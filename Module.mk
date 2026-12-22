@@ -1255,7 +1255,7 @@ ge/android-release: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_
 	fi
 	$(call ge/ensure-prebuilt,android-arm64)
 	cd android && ./gradlew assembleRelease
-	@$(ge/check-identity) --lane store android-apk android/app/build/outputs/apk/release/app-release-unsigned.apk
+	@$(ge/check-identity) --lane store android-apk android/app/build/outputs/apk/release
 	@echo "APK: android/app/build/outputs/apk/release/app-release-unsigned.apk"
 
 # Release flags, dev identity (🎯T252): what lab and matrix cells install when

@@ -233,6 +233,10 @@ module GE
         File.write(File.join(dir, '.gitignore'), "*\n")
         plist = Xcodeproj::Plist.read_from_path(@info_plist)
         plist['CFBundleDisplayName'] = @display_name
+        # wire-icons writes CFBundleIconName=AppIcon literally, and a literal
+        # key wins over the one actool merges in. Left alone, the badged set
+        # would be compiled but never looked up.
+        plist['CFBundleIconName'] = @app_icon_name if plist.key?('CFBundleIconName')
         @dev_info_plist = File.join(dir, 'Info.plist')
         Xcodeproj::Plist.write_to_path(plist, @dev_info_plist)
       end

@@ -13,7 +13,7 @@ The id is read back from the built artifact, never from a variable the build
 set, so a game that forked its gradle file and dropped the apply line, or a
 builder that ignored the signing mode, is caught.
 
-  check_app_identity.py --lane dev   --app-id com.squz.x android-apk app-debug.apk
+  check_app_identity.py --lane dev   --app-id com.squz.x android-apk app-debug.apk   (or a directory: its newest .apk)
   check_app_identity.py --lane store --app-id com.squz.x android-aab app-release.aab
   check_app_identity.py --lane dev   --app-id com.squz.x ios-app ios/build-device-dev/Build/Products/Debug-iphoneos
 
@@ -84,6 +84,17 @@ def find_aapt2() -> str:
     return 'aapt2'
 
 
+def find_apk(path: str) -> str:
+    """A directory means the newest .apk in it: assembleRelease writes
+    app-release.apk when a key is present and app-release-unsigned.apk when not."""
+    if not os.path.isdir(path):
+        return path
+    apks = glob.glob(os.path.join(path, '*.apk'))
+    if not apks:
+        raise IdentityError(f'{path}: no .apk found')
+    return max(apks, key=os.path.getmtime)
+
+
 def apk_package(apk: str) -> str:
     out = subprocess.check_output([find_aapt2(), 'dump', 'badging', apk], text=True)
     m = re.search(r"^package: name='([^']+)'", out, re.M)
@@ -144,10 +155,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.kind == 'android-apk':
-            what = args.artifact
-            actual = apk_package(args.artifact)
+            what = find_apk(args.artifact)
+            actual = apk_package(what)
             check_id(args.lane, args.app_id, actual, what)
-            check_authorities(args.lane, args.app_id, apk_authorities(args.artifact), what)
+            check_authorities(args.lane, args.app_id, apk_authorities(what), what)
         elif args.kind == 'android-aab':
             what = args.artifact
             manifest = aab_manifest(args.artifact)

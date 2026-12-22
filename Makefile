@@ -120,6 +120,7 @@ python-test:
 	@python3 tools/test_verify_manifest.py
 	@python3 tools/test_verify_prebuilds.py
 	@python3 tools/test_templates.py
+	@python3 tools/test_check_app_identity.py
 	@python3 tools/test_verify_cook.py
 	@python3 tools/test_cook_identity.py
 	@python3 tools/check-ios-orientation-path.py
