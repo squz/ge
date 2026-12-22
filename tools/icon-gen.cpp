@@ -11,10 +11,11 @@
 //
 // --badge stamps the dev mark (🎯T252) on every icon: an orange disc with a
 // white wrench and a thin dark ring, top-right. Used for the debug icons that
-// sit beside the store app (`make ge/app-icons` writes them to
-// android/app/src/debug/res and AppIconDev.appiconset). Adaptive foregrounds
-// keep the whole disc inside the 66dp safe circle; the iOS master keeps it
-// inside the system squircle. The output directories get a .gitignore.
+// sit beside the store app (`make ge/dev-icons` writes them to
+// android/app/build/generated/geDevIcons/res and AppIconDev.appiconset).
+// Adaptive foregrounds keep the whole disc inside the 66dp safe circle; the iOS
+// master keeps it inside the system squircle. icon-gen writes no .gitignore:
+// the caller points it at generated-only directories and ignores them.
 //
 // At least one of --ios-out / --android-res-out is required.
 //
@@ -311,16 +312,6 @@ std::string solidColourDrawableXml(const std::string& hex) {
     return oss.str();
 }
 
-// Badged icons are build output (🎯T252): keep them out of the game's git
-// status without asking the game to carry an ignore rule.
-bool writeGeneratedGitignore(const std::string& dir) {
-    if (!writeFile(dir + "/.gitignore", "*\n")) {
-        std::fprintf(stderr, "icon-gen: failed to write %s/.gitignore\n", dir.c_str());
-        return false;
-    }
-    return true;
-}
-
 bool generateIos(const std::string& svg, const std::string& outDir, bool badge) {
     if (!mkpath(outDir)) {
         std::fprintf(stderr, "icon-gen: cannot create %s\n", outDir.c_str());
@@ -331,7 +322,6 @@ bool generateIos(const std::string& svg, const std::string& outDir, bool badge) 
     // appiconset), so it's the whole iOS surface; Android keeps its alpha.
     if (!rasterToPng(svg, 1024, outDir + "/icon.png", /*opaque=*/true,
                      badge ? &kBadgeIos : nullptr)) return false;
-    if (badge && !writeGeneratedGitignore(outDir)) return false;
     if (!writeFile(outDir + "/Contents.json", kIosContentsJson)) {
         std::fprintf(stderr, "icon-gen: failed to write %s/Contents.json\n", outDir.c_str());
         return false;
@@ -386,7 +376,6 @@ bool generateAndroid(const std::string& svg,
         return false;
     }
 
-    if (badge && !writeGeneratedGitignore(resDir)) return false;
     return true;
 }
 

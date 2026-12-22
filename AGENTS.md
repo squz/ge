@@ -705,16 +705,17 @@ A build installed from a developer machine is a second app, so it never replaces
 
 | | Store / Play / TestFlight | Dev install |
 |---|---|---|
-| Lanes | `make ge/android-bundle`, `ge/android-release`, `ge/ios-device-release`, fastlane | `make ge/android` (debug), `ge/android-release-dev`, `ge/ios-device`, `ge/ios-device-release-dev`, lab and matrix installs, the self-updater |
+| Lanes | `make ge/android-bundle`, `ge/android-release`, `ge/ios-device-release`, fastlane `build_ipa` | `make ge/android` (debug), `ge/android-release-dev`, `ge/ios-device`, `ge/ios-device-release-dev`, lab and matrix installs |
 | Id | `APP_ID` | `APP_ID.dev` |
 | Name | `APP_DISPLAY_NAME` | `APP_DISPLAY_NAME Dev` |
 | Icon | `icons/icon.svg` | same art plus an orange disc, white wrench and thin dark ring at the top-right |
 
 - **Android:** `tools/android-dev-identity.gradle`, applied at the end of the app's `build.gradle` (the template does; a game that forked its gradle file adds `apply from: "${rootDir}/../ge/tools/android-dev-identity.gradle"` below its `android { }` block). The `debug` and `releaseDev` build types get `applicationIdSuffix ".dev"` and the generated name. `releaseDev` is the release build signed by the local debug key, for release timing on a lab device. Release and the AAB keep the bare id. Configuration fails when a variant's id is on the wrong side.
 - **iOS:** `build_project.rb` derives `APP_ID.dev`, the name and `AppIconDev` when `GE_IOS_SIGNING=development`. App Store signing keeps the store values. Simulator builds (`make ge/ios`) keep the store id: no store app is installed there. The name goes into a generated copy of `Info.plist` under `ios/.ge-dev/`, because a literal `CFBundleDisplayName` in the game's plist wins over a build setting.
-- **Icons:** `make ge/dev-icons` (a prerequisite of the dev lanes) runs `bin/ge-icon-gen --badge` into `android/app/src/debug/res` and `ios/Assets.xcassets/AppIconDev.appiconset`. Both directories ignore themselves in git, so the store icons stay clean. The badge sits inside the 66 dp adaptive-icon circle on Android and inside the squircle on the iOS master. A game with no `icons/icon.svg` has no badge and is told apart by name.
-- **Collision check:** every lane above ends with `tools/check_app_identity.py`, which reads the id back from the built artifact (`aapt2`, `bundletool`, `Info.plist`). A dev artifact whose id is not `APP_ID.dev` fails; so does a store artifact whose id is not `APP_ID`. The Android check also fails when a `ContentProvider` authority is not under the artifact's own id. There is no variable that puts the store id back on a dev install: test the real id through Play internal testing or TestFlight.
-- **Lab:** `tools/matrix-cell.sh` installs `releaseDev` / debug APKs and the development-signed `.app` and drives them by `APP_ID.dev`. `tools/smoke-test.sh --install` reads the id from the artifact and refuses a store-id build.
+- **Icons:** `make ge/dev-icons` (a prerequisite of the dev lanes) runs `bin/ge-icon-gen --badge` into `android/app/build/generated/geDevIcons/res` (a res source of the `debug` and `releaseDev` build types, under `build/` so nothing generated lands in the game's own `src/debug/res`) and `ios/Assets.xcassets/AppIconDev.appiconset` (generated-only, so it ignores itself in git). The store icons stay clean. The badge sits inside the 66 dp adaptive-icon circle on Android and inside the squircle on the iOS master. A game with no `icons/icon.svg` has no badge and is told apart by name.
+- **Collision check:** every lane above, fastlane's `build_ipa` included, ends with `tools/check_app_identity.py`, which reads the id back from the built artifact (`aapt2`, `bundletool`, `Info.plist`, the `.ipa`'s `Payload/*.app`). A store APK is checked by the exact file the recipe just built (it clears the previous `app-release*.apk` first), never the newest in a directory. A dev artifact whose id is not `APP_ID.dev` fails; so does a store artifact whose id is not `APP_ID`. The Android check also fails when a `ContentProvider` authority is not under the artifact's own id. There is no variable that puts the store id back on a dev install: test the real id through Play internal testing or TestFlight.
+- **Lab:** `tools/matrix-cell.sh` installs `releaseDev` / debug APKs and the development-signed `.app` and drives them by `APP_ID.dev`. `tools/smoke-test.sh --install` reads the id from the artifact and refuses any whose id does not end in `.dev` (an iOS simulator `.app` is exempt: no store app lives there). The iOS device liveness, soak, bg/fg and terminate checks find the process by the installed app's own bundle path (`ios_device_app_pid`), never by a name guessed from the id.
+- **Entitlements:** a game passes its entitlements file to `ProjectBuilder` as `entitlements:` (path relative to `ios/`). App Store signing uses it as it is. Development signing uses a copy under `ios/.ge-dev/` without the store app's identity-bound keys (`DEV_DROPPED_ENTITLEMENTS`: universal-link domains, push, groups, iCloud containers, keychain groups, Apple Pay merchants, pass types), so a `.dev` install does not claim what belongs to the store app. A game that wants one of them on its dev install names its own file in `dev_entitlements:`.
 - **First `.dev` build on iOS:** Automatic signing with `-allowProvisioningUpdates` registers the `.dev` App ID and its profile. If Xcode has no Apple ID session the build fails at signing; sign in once.
 
 ### Android Play ship
@@ -1488,20 +1489,21 @@ Protocol changes land in `include/ge/Protocol.h` (the single source of truth) an
 The smoke test script uses the **spyder CLI** for all device-side operations. Spyder must be installed and `spyder serve` must be running (or auto-started) before running the script. After building and deploying to a device/simulator, run:
 
 ```bash
-# Named device (inventory alias)
-ge/tools/smoke-test.sh --device Pippa
+# Named device (inventory alias). Without --install the id to look for is
+# yours to name: a dev install is APP_ID.dev (🎯T252).
+ge/tools/smoke-test.sh --device Pippa --bundle-id com.squz.yourworld2.dev
 
 # Selector predicate — any booted iPad sim running iOS 18+
-ge/tools/smoke-test.sh --device platform=ios-sim,model=ipad,os>=18
+ge/tools/smoke-test.sh --device platform=ios-sim,model=ipad,os>=18 --bundle-id com.squz.yourworld2.dev
 
 # Selector predicate — Android emulator
-ge/tools/smoke-test.sh --device platform=android-emu
+ge/tools/smoke-test.sh --device platform=android-emu --bundle-id com.squz.yourworld2.dev
 
 # Desktop player (no device checks)
-ge/tools/smoke-test.sh --platform desktop
+ge/tools/smoke-test.sh --platform desktop --bundle-id com.squz.yourworld2.dev
 
 # Sole connected device (errors if multiple)
-ge/tools/smoke-test.sh
+ge/tools/smoke-test.sh --bundle-id com.squz.yourworld2.dev
 ```
 
 The `--device` flag accepts any spyder selector:
@@ -1522,9 +1524,9 @@ ge/tools/smoke-test.sh --device Pippa \
 ge/tools/smoke-test.sh --device platform=ios-sim,model=ipad \
     --install ios/build/xcode/Debug-iphonesimulator/YourWorld.app
 
-# Deploy Android APK
+# Deploy Android APK (a dev build: `make ge/android`)
 ge/tools/smoke-test.sh --device platform=android-emu \
-    --install <spyder>/player/android/app/build/outputs/apk/debug/app-debug.apk
+    --install android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Without `--install`, the script checks passively (is the app installed? is it in the foreground?). **Always prefer `--install`** after a rebuild to avoid debugging stale binaries.

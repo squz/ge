@@ -777,13 +777,14 @@ ge/app-icons: $(ge/ICON_GEN) $(ge/APP_ICON_SVG)
 
 # dev-icons (🎯T252) — the badged icon set for dev installs: the production icon
 # plus an orange disc with a white wrench, top-right. Written to
-# android/app/src/debug/res (picked up by the debug and releaseDev build types)
-# and ios/Assets.xcassets/AppIconDev.appiconset (picked up by development
-# signing). Both directories ignore themselves in git, so the store icons the
-# game commits stay clean. A game with no icons/icon.svg has no dev icons; it
+# android/app/build/generated/geDevIcons/res (a res source of the debug and
+# releaseDev build types, under build/ so nothing generated sits among the
+# game's own src/debug/res) and ios/Assets.xcassets/AppIconDev.appiconset
+# (picked up by development signing; generated-only, so it ignores itself in
+# git). The store icons the game commits stay clean. A game with no icons/icon.svg has no dev icons; it
 # is told apart by its name alone. Stamped, so unchanged inputs cost nothing.
 ge/APP_ICON_IOS_DEV_OUT         ?= ios/Assets.xcassets/AppIconDev.appiconset
-ge/APP_ICON_ANDROID_DEV_RES_OUT ?= android/app/src/debug/res
+ge/APP_ICON_ANDROID_DEV_RES_OUT ?= android/app/build/generated/geDevIcons/res
 ge/DEV_ICON_STAMP = $(BUILD_DIR)/ge-dev-icons.stamp
 
 $(ge/DEV_ICON_STAMP): $(ge/ICON_GEN) $(ge/APP_ICON_SVG)
@@ -793,6 +794,7 @@ $(ge/DEV_ICON_STAMP): $(ge/ICON_GEN) $(ge/APP_ICON_SVG)
 	    --ios-out "$(ge/APP_ICON_IOS_DEV_OUT)" \
 	    --android-res-out "$(ge/APP_ICON_ANDROID_DEV_RES_OUT)" \
 	    --bg-color "$(ge/APP_ICON_BG_COLOR)"
+	@printf '*\n' > "$(ge/APP_ICON_IOS_DEV_OUT)/.gitignore"
 	@touch $@
 
 .PHONY: ge/dev-icons

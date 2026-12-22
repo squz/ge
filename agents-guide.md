@@ -834,9 +834,9 @@ go there.
 After building and deploying, use `tools/smoke-test.sh` before asking a human for visual feedback:
 
 ```bash
-ge/tools/smoke-test.sh --platform ios-sim --device tablet
+ge/tools/smoke-test.sh --platform ios-sim --device tablet --bundle-id com.example.game.dev
 ge/tools/smoke-test.sh --platform android-emu --package com.spyder.player
-ge/tools/smoke-test.sh --platform desktop
+ge/tools/smoke-test.sh --platform desktop --bundle-id com.example.game.dev
 ```
 
 With `--install <path>` it performs an atomic terminate → install → launch → verify cycle. Always
