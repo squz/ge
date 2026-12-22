@@ -281,6 +281,12 @@ sokol-record-test:
 	    -o build/sokol-record-test
 	@build/sokol-record-test
 
+# The test links vendor/sdl3/lib/macos-arm64/*.a directly. Those are cooked
+# from source by the sample's unit-test build, so in a fresh checkout under -j
+# this ran before the libraries existed and clang++ failed with "no such file".
+# Order it after unit-test, as incremental-deps-test is above.
+sokol-record-test: unit-test
+
 # 🎯T204.7: parity oracle self-test (clean pass + dropped draw / swapped texture / wrong viewport fail).
 # tools/oracle-python.sh picks an interpreter that has numpy and Pillow,
 # whatever the caller's PATH, or stops here naming what is missing. A bare
