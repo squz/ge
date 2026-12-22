@@ -161,3 +161,9 @@ Device openDevice(const string& app, const string& tenant) {
     }
 }
 } // namespace ge::dropship::detail
+
+namespace ge::dropship {
+// iOS and macOS deliver URLs through SDL (SDL_EVENT_DROP_FILE from the app
+// delegate). Nothing is queued here.
+std::optional<std::string> takeIncomingLink() { return std::nullopt; }
+} // namespace ge::dropship

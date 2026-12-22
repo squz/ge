@@ -42,6 +42,12 @@ struct Tenant {
 // persistence failures throw. Pump once after registering operations.
 void install(const Tenant&);
 bool handleLink(const std::string&);
+// The next link the operating system delivered to the app, or nullopt.
+// Android: VIEW intents queued by ge.GeActivity. Other platforms: always
+// nullopt for now (iOS delivers links through SDL). Drain it on the game
+// thread and pass each link to handleLink. A link that is not Dropship's
+// is the app's to handle.
+std::optional<std::string> takeIncomingLink();
 void registerOperation(Json spec, Handler);
 void pump(bool foreground = true);
 Json capabilities();

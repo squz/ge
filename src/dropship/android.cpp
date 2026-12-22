@@ -76,3 +76,42 @@ Device openDevice(const string& app, const string& tenant) {
     return d;
 }
 } // namespace ge::dropship::detail
+
+namespace ge::dropship {
+std::optional<std::string> takeIncomingLink() {
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    if (!env || env->PushLocalFrame(16) != 0) return std::nullopt;
+    // The activity and every other local reference die with the frame.
+    struct Frame {
+        JNIEnv* env;
+        ~Frame() { env->PopLocalFrame(nullptr); }
+    } frame{env};
+    auto* activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!activity) return std::nullopt;
+    std::optional<std::string> out;
+    auto failed = [&] {
+        if (!env->ExceptionCheck()) return false;
+        env->ExceptionClear();
+        return true;
+    };
+    jclass activityClass = env->GetObjectClass(activity);
+    jmethodID getLoader = env->GetMethodID(activityClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject loader = failed() ? nullptr : env->CallObjectMethod(activity, getLoader);
+    jmethodID load = (failed() || !loader) ? nullptr
+                         : env->GetMethodID(env->GetObjectClass(loader), "loadClass",
+                                            "(Ljava/lang/String;)Ljava/lang/Class;");
+    auto cls = (failed() || !load) ? nullptr
+                   : static_cast<jclass>(env->CallObjectMethod(loader, load, env->NewStringUTF("ge.GeActivity")));
+    jmethodID take = (failed() || !cls) ? nullptr
+                         : env->GetStaticMethodID(cls, "takeIncomingLink", "()Ljava/lang/String;");
+    auto link = (failed() || !take) ? nullptr : static_cast<jstring>(env->CallStaticObjectMethod(cls, take));
+    if (!failed() && link) {
+        const char* chars = env->GetStringUTFChars(link, nullptr);
+        if (chars) {
+            out = std::string(chars);
+            env->ReleaseStringUTFChars(link, chars);
+        }
+    }
+    return out;
+}
+} // namespace ge::dropship

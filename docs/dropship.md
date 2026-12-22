@@ -32,7 +32,9 @@ or endpoints are inferred from incoming links.
 
 Register operations with registerOperation(spec, handler). The spec follows
 the v1 capabilities schema. Return a state object or throw to reject.
-Only the built-in operation can write a grant. Pass links to handleLink.
+Only the built-in operation can write a grant. Pass links to handleLink. On Android, drain takeIncomingLink() on the game
+thread: ge.GeActivity queues VIEW intents (the app declares the scheme's
+intent filter). Links that handleLink declines are the app's own.
 Call pump on the game thread after registration, regularly in the foreground
 and once with false when backgrounding. It re-reads whole records on stream
 events. A failed request raises an exception and schedules reconnect on a

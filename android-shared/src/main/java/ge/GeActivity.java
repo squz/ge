@@ -32,6 +32,7 @@ package ge;
 
 import android.content.ComponentCallbacks2;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Insets;
@@ -114,6 +115,9 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // A recreated activity still holds the intent that first opened it.
+        // Queue its link only once.
+        if (savedInstanceState == null) queueLink(getIntent());
         // 🎯T119: bridge spyder's launch-Intent string-extras into the process
         // environment before the native main thread reads getenv(). Must run
         // after super.onCreate (native libs loaded → nativeSetenv resolvable)
@@ -395,6 +399,36 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         nativeOnTrimMemory(level);
+    }
+
+    // App links (VIEW intents carrying a data URI, such as a Dropship pairing
+    // link) wait here until native code drains them on the game thread with
+    // takeIncomingLink(). launchMode singleInstance delivers later links to
+    // onNewIntent. The queue is bounded so a flood of intents cannot grow it.
+    private static final java.util.ArrayDeque<String> incomingLinks = new java.util.ArrayDeque<>();
+    private static final int MAX_QUEUED_LINKS = 8;
+
+    private static void queueLink(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        String link = intent.getDataString();
+        if (link == null) return;
+        synchronized (incomingLinks) {
+            if (incomingLinks.size() < MAX_QUEUED_LINKS) incomingLinks.add(link);
+        }
+    }
+
+    // Called from native code (ge::dropship::takeIncomingLink). Null when empty.
+    public static String takeIncomingLink() {
+        synchronized (incomingLinks) {
+            return incomingLinks.poll();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        queueLink(intent);
     }
 
     // 🎯T119: lift spyder's launch-Intent string-extras (SPYDER_APP_CHANNEL,
