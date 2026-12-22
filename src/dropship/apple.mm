@@ -5,6 +5,16 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 #import <TargetConditionals.h>
+#include <atomic>
+#if TARGET_OS_IOS
+#import <UIKit/UIKit.h>
+#endif
+
+// environment_apple.swift, compiled into the app target with the Dropship
+// sources. Looked up by name: a build without it is production.
+@protocol GEDropshipEnvironmentResolver
++ (void)resolve:(NSString*)bundleID completion:(void (^)(NSString*))completion;
+@end
 
 namespace ge::dropship::detail {
 namespace {
@@ -17,7 +27,76 @@ string bytes(NSData* d) {
 const string prefix("\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d"
                     "\x03\x01\x07\x03\x42\x00",
                     26);
+constexpr int64_t resolveDeadlineNs = 10 * NSEC_PER_SEC;
+NSURL* directory(const string& app, const string& tenant, bool create) {
+    NSURL* support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
+                                                          inDomain:NSUserDomainMask
+                                                 appropriateForURL:nil
+                                                            create:create
+                                                             error:nil];
+    NSString* scope = [NSString stringWithUTF8String:("ge.dropship." + app + "." + tenant).c_str()];
+    return [support URLByAppendingPathComponent:scope isDirectory:YES];
+}
 } // namespace
+// iOS has one binary for TestFlight and the App Store, so the decision is
+// made at run time from a StoreKit 2 AppTransaction that Apple signed and
+// StoreKit verified: beta only when it is for this bundle, the running
+// bundle is the tenant's app, and the environment is sandbox (TestFlight).
+// Anything else, any error and a timeout are production.
+string resolveEnvironment(const string& app) {
+#if GE_DS_DEVELOPMENT
+    (void)app;
+    return "development";
+#elif TARGET_OS_IOS
+    @autoreleasepool {
+        NSString* expected = [NSString stringWithUTF8String:app.c_str()];
+        if (!expected || ![NSBundle.mainBundle.bundleIdentifier isEqualToString:expected]) return "production";
+        Class<GEDropshipEnvironmentResolver> resolver =
+            (Class<GEDropshipEnvironmentResolver>)NSClassFromString(@"GEDropshipEnvironment");
+        if (!resolver || ![(id)resolver respondsToSelector:@selector(resolve:completion:)]) return "production";
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block NSString* answer = nil;
+        [resolver resolve:expected
+               completion:^(NSString* result) {
+                 answer = [result copy];
+                 dispatch_semaphore_signal(done);
+               }];
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, resolveDeadlineNs)) != 0)
+            return "production";
+        return [answer isEqualToString:@"beta"] ? "beta" : "production";
+    }
+#else
+    (void)app;
+    return "production";
+#endif
+}
+bool hasState(const string& app, const string& tenant) {
+    @autoreleasepool {
+        NSURL* dir = directory(app, tenant, false);
+        return dir && [NSFileManager.defaultManager fileExistsAtPath:dir.path];
+    }
+}
+bool appForeground() {
+#if TARGET_OS_IOS
+    // UIKit posts these on the main thread; the flag is read on Dropship's.
+    static std::atomic<bool> foreground{true};
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+      [center addObserverForName:UIApplicationDidEnterBackgroundNotification
+                          object:nil
+                           queue:nil
+                      usingBlock:^(NSNotification*) { foreground = false; }];
+      [center addObserverForName:UIApplicationWillEnterForegroundNotification
+                          object:nil
+                           queue:nil
+                      usingBlock:^(NSNotification*) { foreground = true; }];
+    });
+    return foreground;
+#else
+    return true;
+#endif
+}
 string sha256(const string& s) {
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(s.data(), CC_LONG(s.size()), digest);
@@ -42,17 +121,11 @@ bool verifyDer(const string& spki, const string& msg, const string& sig) {
         return ok;
     }
 }
-Device openDevice(const string& app, const string& tenant) {
+Device openDevice(const string& app, const string& tenant, const string& environment) {
     @autoreleasepool {
         auto unavailable = std::runtime_error("Dropship installation unavailable");
         NSFileManager* fm = NSFileManager.defaultManager;
-        NSURL* support = [fm URLForDirectory:NSApplicationSupportDirectory
-                                    inDomain:NSUserDomainMask
-                           appropriateForURL:nil
-                                      create:YES
-                                       error:nil];
-        NSString* scope = [NSString stringWithUTF8String:("ge.dropship." + app + "." + tenant).c_str()];
-        NSURL* dir = [support URLByAppendingPathComponent:scope isDirectory:YES];
+        NSURL* dir = directory(app, tenant, true);
         if (!dir ||
             ![fm createDirectoryAtURL:dir
                 withIntermediateDirectories:YES
@@ -128,16 +201,7 @@ Device openDevice(const string& app, const string& tenant) {
 #else
         d.platform = "macos";
 #endif
-#if GE_DS_DEVELOPMENT
-        d.environment = "development";
-#elif TARGET_OS_IOS
-        d.environment =
-            [NSBundle.mainBundle.appStoreReceiptURL.lastPathComponent isEqualToString:@"sandboxReceipt"]
-                ? "beta"
-                : "production";
-#else
-        d.environment = "production";
-#endif
+        d.environment = environment;
         d.signDer = [owner](const string& msg) {
             @autoreleasepool {
                 return bytes(CFBridgingRelease(SecKeyCreateSignature(

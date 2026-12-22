@@ -372,6 +372,16 @@ class BuildProjectTest < Minitest::Test
   end
 
   # 🎯T110: signing modes — ship (default) vs development device install.
+  def test_preprocessor_definitions_inherit_and_mark_debug_only
+    configs = build(resources: []).targets.first.build_configurations
+    defs = configs.to_h { |c| [c.name, Array(c.build_settings['GCC_PREPROCESSOR_DEFINITIONS']).join(' ').split] }
+    assert_includes defs.fetch('Debug'), '$(inherited)'
+    assert_includes defs.fetch('Debug'), 'DEBUG=1'
+    assert_includes defs.fetch('Debug'), 'GE_IOS'
+    assert_includes defs.fetch('Release'), '$(inherited)'
+    refute_includes defs.fetch('Release'), 'DEBUG=1'
+  end
+
   def test_appstore_signing_is_the_default
     bs = app_build_settings(build(resources: []))
     assert_equal 'Manual', bs['CODE_SIGN_STYLE']

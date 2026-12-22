@@ -3,6 +3,7 @@
 package ge;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
@@ -14,9 +15,30 @@ import java.security.*;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
 
-// Called on the SDL game thread. No private key bytes cross JNI.
+// Called on Dropship's own native thread (and digest/verify also on the game
+// thread). No private key bytes cross JNI.
 public final class Dropship {
     private static final String STORE = "AndroidKeyStore";
+
+    // The running package, which must be the tenant's app for a beta decision.
+    public static byte[] packageName(Activity activity, String scope, byte[] unused) {
+        return activity.getPackageName().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    // State exists: an earlier pairing or attempt. Creates nothing.
+    public static byte[] exists(Activity activity, String scope, byte[] unused) {
+        AtomicFile f = file(activity, scope);
+        return new byte[]{(byte)(f.getBaseFile().exists() ? 1 : 0)};
+    }
+
+    // Visible to the user by the platform's own process importance, so a
+    // lifecycle event the game never saw cannot keep Dropship online.
+    public static byte[] foreground(Activity activity, String scope, byte[] unused) {
+        ActivityManager.RunningAppProcessInfo info = new ActivityManager.RunningAppProcessInfo();
+        ActivityManager.getMyMemoryState(info);
+        boolean visible = info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE;
+        return new byte[]{(byte)(visible ? 1 : 0)};
+    }
 
     public static byte[] digest(Activity activity, String scope, byte[] message) throws Exception {
         return MessageDigest.getInstance("SHA-256").digest(message);

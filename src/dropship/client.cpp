@@ -17,32 +17,45 @@ string field(const Json& j, const string& key) {
 bool success(int code) { return code >= 200 && code < 300; }
 } // namespace
 
-Client::Client(Tenant t, Device d, std::function<Ms()> time,
-               const std::vector<std::pair<string, string>>& products)
-    : config(std::move(t)), device(std::move(d)), clock(std::move(time)) {
+std::map<string, string> trustList(const Tenant& config) {
     if (!std::regex_match(config.tenant, std::regex("[a-z][a-z0-9-]{1,30}")) || config.app.empty() ||
         config.app.size() > 200 || !bounded(config.model, 100) ||
         !config.database.starts_with("https://") || !config.firestoreDocuments.starts_with("https://") ||
-        config.previewLink.empty() || !config.transport || !config.notice)
+        config.previewLink.empty() || config.previewLink.size() > 200 || !config.transport ||
+        !config.notice)
         throw std::invalid_argument("invalid Dropship configuration");
+    std::map<string, string> keys;
+    for (auto& [kid, key] : config.trustedKeys) {
+        auto der = decode(key);
+        if (kid.empty() || der.size() != 91 || !keys.emplace(kid, der).second)
+            throw std::invalid_argument("invalid Dropship trust list");
+    }
+    if (keys.empty()) throw std::invalid_argument("empty Dropship trust list");
+    return keys;
+}
+
+Client::Client(Tenant t, Device d, std::function<Ms()> time,
+               const std::vector<std::pair<string, string>>& products)
+    : config(std::move(t)), device(std::move(d)), clock(std::move(time)) {
     auto& p = protocol;
+    p.keys = trustList(config);
+    // Inert in production: the engine never gets this far there, and the
+    // client refuses to exist if it somehow does.
+    if (device.environment != "beta" && device.environment != "development")
+        throw std::logic_error("Dropship is inert in production");
     p.tenant = config.tenant;
     p.app = config.app;
     p.id = installation(device.spki);
     p.environment = device.environment;
     p.platform = device.platform;
-    for (auto& [kid, key] : config.trustedKeys) {
-        auto der = decode(key);
-        if (kid.empty() || der.size() != 91 || !p.keys.emplace(kid, der).second)
-            throw std::invalid_argument("invalid Dropship trust list");
-    }
-    if (p.keys.empty()) throw std::invalid_argument("empty Dropship trust list");
     auto saved = device.read();
     if (!saved.empty()) {
         if (saved.size() <= 64 ||
             !verify(device.spki, "ge.dropship.state\n" + saved.substr(64), saved.substr(0, 64)))
             throw std::runtime_error("invalid Dropship state");
-        data = parse(saved.substr(64));
+        auto parsed = parse(saved.substr(64));
+        if (!parsed || !parsed->is_object()) throw std::runtime_error("invalid Dropship state");
+        data = std::move(*parsed);
         if (data.at("tenant") != p.tenant || data.at("app") != p.app)
             throw std::runtime_error("wrong Dropship state");
         p.seen = data.at("seen").get<decltype(p.seen)>();
@@ -59,6 +72,12 @@ Client::Client(Tenant t, Device d, std::function<Ms()> time,
             save();
             if (paired) config.notice("PAIR AGAIN");
         }
+        if (!paired() && data.contains("grants")) {
+            // An unpaired installation never fetches policy, so nothing could
+            // revoke these. Fall back to the store's answer.
+            data.erase("grants");
+            save();
+        }
     } else {
         data = {{"tenant", p.tenant}, {"app", p.app}, {"decisions", Json::object()}};
         save();
@@ -72,9 +91,7 @@ void Client::save() {
     // A failed write leaves the process unable to guarantee replay protection.
     // Stop accepting commands and overrides until a clean reopen.
     healthy = false;
-#if GE_DS_GRANTS
-    nextCheck = 0;
-#endif
+    ++revision;
     data["seen"] = protocol.seen;
     data["revoked"] = protocol.revoked;
     data["serial"] = protocol.serial;
@@ -85,17 +102,25 @@ void Client::save() {
         throw std::runtime_error("installation key changed");
     device.write(signature + body);
     healthy = true;
+    ++revision;
+}
+
+bool admissible(const Json& spec, const string& tenant) {
+    validate(spec);
+    string name = spec.at("name");
+    if (name.starts_with("entitlement.") ||
+        (name.starts_with("x.") && !name.starts_with("x." + tenant + ".")))
+        throw std::invalid_argument("reserved operation");
+#if !GE_DS_DEVELOPMENT
+    if (spec.value("dev", false)) return false;
+#endif
+    return true;
 }
 
 void Client::add(Json spec, Handler handler) {
-    validate(spec);
+    if (!handler) throw std::invalid_argument("missing handler");
+    if (!admissible(spec, config.tenant)) return;
     string name = spec.at("name");
-    if (name.starts_with("entitlement.") || !handler ||
-        (name.starts_with("x.") && !name.starts_with("x." + config.tenant + ".")))
-        throw std::invalid_argument("reserved operation or missing handler");
-#if !GE_DS_DEVELOPMENT
-    if (spec.value("dev", false)) return;
-#endif
     if (protocol.ops.size() >= 64 ||
         !protocol.ops.emplace(name, Operation{std::move(spec), std::move(handler)}).second)
         throw std::invalid_argument("too many or duplicate operations");
@@ -140,33 +165,6 @@ std::optional<bool> Client::grantFor(const string& product) const {
     return {};
 }
 
-#if GE_DS_GRANTS
-bool Client::grantsChanged() {
-    const Ms at = now();
-    // The pump may run every frame. Recompute only on writes, clock rollback
-    // and the first tick after a grant or its policy ceases to be valid.
-    bool backwards = at < lastCheck;
-    lastCheck = at;
-    if (healthy && !backwards && at < nextCheck) return false;
-    std::map<string, string> activeGrants;
-    Ms deadline = at < protocol.confirmed ? protocol.confirmed : INT64_MAX;
-    if (healthy && data.contains("grants") && protocol.enabled(at)) {
-        for (const auto& [id, jws] : data.at("grants").items()) {
-            if (auto grant = protocol.grant(jws, id, at)) {
-                activeGrants.emplace(id, grant->command);
-                deadline = std::min(deadline, grant->until);
-            }
-        }
-        // Policy age is inclusive, whereas grant.until is exclusive.
-        deadline = std::min(deadline, protocol.confirmed + protocol.policyLifetime() + 1);
-    }
-    nextCheck = deadline;
-    if (announced == activeGrants) return false;
-    announced = std::move(activeGrants);
-    dirty = true;
-    return true;
-}
-#endif
 
 void Client::policy(const string& jws) {
     auto why = protocol.adopt(jws, now());
@@ -297,13 +295,30 @@ void Client::commands(const Json& records) {
     if (retry) throw std::runtime_error("Dropship acknowledgement pending");
 }
 
-Reply Client::request(const string& method, const string& url, Json body) {
-    auto r = config.transport->request(method, url, std::move(body));
+bool Client::allowed(const string& url) const {
+    for (auto* root : {&config.database, &config.firestoreDocuments})
+        if (url.size() > root->size() && url.starts_with(*root) && url[root->size()] == '/') return true;
+    return false;
+}
+// Every response passes through here: one bounded parse, then the
+// document-store decode. Anything malformed is a failure (status 0), never
+// a 2xx with an empty body, so callers cannot mistake it for "no record".
+Response Client::request(const string& method, const string& url, Json body) {
+    if (!allowed(url)) throw std::logic_error("Dropship URL outside the tenant");
+    string text;
+    if (!body.is_null()) text = config.transport->encode(url, body).dump();
+    auto r = config.transport->request(method, url, text);
+    if (r.status < 100 || r.status > 599) return {};
     if (r.serverMs > 0) {
         auto delta = r.serverMs - clock();
         offset = (delta > skew || delta < -skew) ? delta : 0;
     }
-    return r;
+    if (!success(r.status)) return {r.status, nullptr};
+    auto parsed = parse(r.text);
+    if (!parsed) return {};
+    auto decoded = config.transport->decode(url, std::move(*parsed));
+    if (!decoded) return {};
+    return {r.status, std::move(*decoded)};
 }
 string Client::channel() const {
     return config.database + "/t/" + config.tenant + "/channels/" + data.at("channel").get<string>();
@@ -315,7 +330,7 @@ bool Client::link(const string& url) {
         return true;
     };
     auto code = url.substr(config.previewLink.size());
-    if (!std::regex_match(code, codePattern)) return notice("NOT A PAIRING CODE");
+    if (code.size() != 32 || !std::regex_match(code, codePattern)) return notice("NOT A PAIRING CODE");
     if (!healthy) return notice("STORAGE UNAVAILABLE");
     auto base = config.firestoreDocuments + "/tenants/" + config.tenant;
     auto get = request("GET", base + "/codes/" + code);
@@ -355,6 +370,11 @@ bool Client::link(const string& url) {
 
 void Client::pump(bool foreground) {
     if (!healthy) throw std::runtime_error("Dropship storage unavailable");
+    // Unpaired: no network at all. Only a pairing link (link()) starts it.
+    if (!paired()) {
+        active = foreground;
+        return;
+    }
     if (!active && !foreground) return;
     active = foreground;
     auto status = [&] {
@@ -373,13 +393,14 @@ void Client::pump(bool foreground) {
         config.transport->disconnect();
         connected = -1;
         next = 0;
-        if (data.contains("channel")) status();
+        status();
         return;
     }
     if (clock() < next) return;
     try {
         bool refreshed = false;
         auto poll = [&](const string& url) {
+            if (!allowed(url)) throw std::logic_error("Dropship URL outside the tenant");
             auto event = config.transport->poll(url);
             if (event == Transport::Event::Disconnected)
                 throw std::runtime_error("Dropship disconnected");
@@ -402,7 +423,10 @@ void Client::pump(bool foreground) {
         if (data.contains("channel")) {
             follow(channel() + "/control.json", [&](auto& j) {
                 if (j.is_null() && data.value("controlled", false)) {
+                    // A parsed, authentic-transport null: the console removed
+                    // this installation. Failures never reach here.
                     data.erase("channel");
+                    data.erase("grants");
                     data["decisions"] = Json::object();
                     save();
                     config.transport->disconnect();
@@ -420,7 +444,7 @@ void Client::pump(bool foreground) {
                 return;
             }
             // Read both snapshots on each pass, including ack-only events. The heartbeat
-            // covers a missed event without doing a synchronous GET every rendered frame.
+            // covers a missed event without a GET on every worker pass.
             bool repair = poll(channel() + "/acks.json") || refreshed || clock() >= heartbeat;
             follow(channel() + "/commands.json", [&](auto& j) { commands(j); }, repair);
             if (dirty || connected < 0 || clock() >= heartbeat) {

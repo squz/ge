@@ -39,10 +39,12 @@ struct Token {
     string read(const string& jws, const string& type, const Protocol& ctx) {
         auto a = jws.find('.'), b = jws.rfind('.');
         if (jws.size() > maxJws || a == b || jws.find('.', a + 1) != b) return "malformed";
-        auto h = parse(decode(jws.substr(0, a)));
+        auto header = parse(decode(jws.substr(0, a)));
         auto raw = decode(jws.substr(b + 1));
-        if (!h.is_object() || h["alg"] != "ES256" || h["typ"] != type || h.contains("crit") ||
-            h.contains("b64") || raw.size() != 64)
+        if (!header || !header->is_object()) return "malformed";
+        auto& h = *header;
+        if (h["alg"] != "ES256" || h["typ"] != type || h.contains("crit") || h.contains("b64") ||
+            raw.size() != 64)
             return "malformed";
         if (!h["kid"].is_string()) return "unknown-key";
         kid = h["kid"];
@@ -50,7 +52,9 @@ struct Token {
         if (key == ctx.keys.end()) return "unknown-key";
         if (ctx.denied("keys", kid)) return "revoked-key";
         if (!verify(key->second, jws.substr(0, b), raw)) return "bad-signature";
-        payload = parse(decode(jws.substr(a + 1, b - a - 1)));
+        auto body = parse(decode(jws.substr(a + 1, b - a - 1)));
+        if (!body) return "malformed";
+        payload = std::move(*body);
         if (!payload.is_object() || !integer(payload["v"]) || payload["v"] != 1) return "malformed";
         return {};
     }
@@ -108,8 +112,11 @@ bool verify(const string& spki, const string& bytes, const string& raw) {
     return verifyDer(spki, bytes, string{char(48), char(rs.size())} + rs);
 }
 
-Json parse(const string& s) {
-    // Reject duplicate keys and cap nesting before constructing untrusted trees.
+std::optional<Json> parse(std::string_view s) {
+    // Reject oversized input, duplicate keys and deep nesting before
+    // constructing untrusted trees. nlohmann's parser is iterative, so the
+    // depth check runs before any recursion can.
+    if (s.empty() || s.size() > maxBodyBytes) return std::nullopt;
     std::vector<std::set<string>> stack;
     try {
         return Json::parse(s, [&](int depth, Json::parse_event_t e, Json& value) {
@@ -122,9 +129,9 @@ Json parse(const string& s) {
             return true;
         });
     } catch (const Json::exception&) {
-        return nullptr;
+        return std::nullopt;
     } catch (const std::invalid_argument&) {
-        return nullptr;
+        return std::nullopt;
     }
 }
 
@@ -211,6 +218,8 @@ Ms Protocol::policyLifetime() const {
     return policy.is_object() ? std::min(7 * day, policy.at("maxStaleS").get<Ms>() * 1000) : 0;
 }
 bool Protocol::enabled(Ms now) const {
+    // Production installations never take grants, whatever a policy says.
+    if (environment == "production") return false;
     if (!policy.is_object() || confirmed < 0 || now < confirmed || now - confirmed > policyLifetime())
         return false;
     auto& platforms = policy.at("grants");

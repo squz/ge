@@ -58,18 +58,41 @@ bool verifyDer(const string& spki, const string& msg, const string& sig) {
                         27);
     return spki.size() == 91 && spki.starts_with(prefix) && call("verify", "", spki, &msg, &sig) == "\1";
 }
-Device openDevice(const string& app, const string& tenant) {
-    string scope = "ge.dropship." + encode(sha256(app + "/" + tenant));
+namespace {
+string scopeFor(const string& app, const string& tenant) {
+    return "ge.dropship." + encode(sha256(app + "/" + tenant));
+}
+} // namespace
+// Android store builds leave Dropship out entirely (the app compiles it only
+// into beta builds). A build that compiles it without GE_DROPSHIP_BETA is
+// production here, and inert.
+string resolveEnvironment(const string& app) {
+#if GE_DS_DEVELOPMENT
+    (void)app;
+    return "development";
+#elif GE_DROPSHIP_BETA
+    return call("packageName", "", "") == app ? "beta" : "production";
+#else
+    (void)app;
+    return "production";
+#endif
+}
+bool hasState(const string& app, const string& tenant) {
+    return call("exists", scopeFor(app, tenant), "") == "\1";
+}
+bool appForeground() {
+    try {
+        return call("foreground", "", "") == "\1";
+    } catch (const std::exception&) {
+        return false; // unknown: stay quiet
+    }
+}
+Device openDevice(const string& app, const string& tenant, const string& environment) {
+    string scope = scopeFor(app, tenant);
     Device d;
     d.spki = call("open", scope, "");
     d.platform = "android";
-#if GE_DS_DEVELOPMENT
-    d.environment = "development";
-#elif GE_DROPSHIP_BETA
-    d.environment = "beta";
-#else
-    d.environment = "production";
-#endif
+    d.environment = environment;
     d.signDer = [scope](auto& msg) { return call("sign", scope, msg); };
     d.read = [scope] { return call("read", scope, ""); };
     d.write = [scope](auto& s) { call("write", scope, s); };

@@ -423,6 +423,12 @@ module GE
         @app_target.build_configurations.each do |config|
           config.build_settings.merge!(common_settings)
           config.build_settings['ONLY_ACTIVE_ARCH'] = (config.name == 'Debug') ? 'YES' : 'NO'
+          # Keep inherited definitions, and mark Debug as Xcode's own template
+          # does (DEBUG=1). Code that must know it is a development build,
+          # such as Dropship's environment (src/dropship/internal.h), reads it.
+          defs = ['$(inherited)', *common_settings['GCC_PREPROCESSOR_DEFINITIONS'].split(' ')]
+          defs << 'DEBUG=1' if config.name == 'Debug'
+          config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = defs.join(' ')
         end
       end
 

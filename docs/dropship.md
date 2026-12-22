@@ -5,14 +5,38 @@ multiple games never choose a tenant or enable production grants.
 
 - On macOS, set GE_DROPSHIP=1 before including Module.mk.
 - On iOS and Android, compile src/dropship/{api,client,operations,protocol}.cpp
-  and the platform file (apple.mm with ARC and Security, or android.cpp with
-  SDL and the ge.Dropship Java class from android-shared). Use C++20 and
-  include ge/include and ge/vendor/include. Keep ge.Dropship if using R8.
-- For production grants, explicitly set GE_DROPSHIP_GRANTS=1 in Make or
-  define it for those translation units on mobile. Otherwise release builds
-  omit grant handling. Define DEBUG=1 only for development. NDEBUG takes
-  precedence. Android beta flavours define GE_DROPSHIP_BETA=1. On iOS the
-  sandbox receipt indicates beta.
+  and the platform file (apple.mm with ARC and Security plus
+  environment_apple.swift, or android.cpp with SDL and the ge.Dropship Java
+  class from android-shared). Use C++20 and include ge/include and
+  ge/vendor/include. Keep ge.Dropship if using R8.
+- For grants, explicitly set GE_DROPSHIP_GRANTS=1 in Make or define it for
+  those translation units on mobile. Otherwise release builds omit grant
+  handling. Define DEBUG=1 only for development (build_project.rb does so
+  for iOS Debug). NDEBUG takes precedence.
+
+## Environments
+
+Dropship is a staff and tester tool. Public store users must be unaffected,
+so the engine enforces one rule: in production Dropship is inert. It makes
+no network request, creates no key or state file, ignores pairing links
+and never overrides ownership. Protocol::enabled also refuses grants to a
+production installation whatever a policy says, and Client refuses to be
+constructed for one.
+
+- development: DEBUG=1 without NDEBUG.
+- Android beta: the app compiles Dropship only into beta builds and defines
+  GE_DROPSHIP_BETA=1 there; the running package must be Tenant::app.
+  Production store builds leave Dropship (and INTERNET) out entirely.
+- iOS beta: one binary serves TestFlight and the App Store, so the decision
+  is made at run time from a StoreKit 2 AppTransaction that StoreKit
+  verified, for Tenant::app, with environment sandbox, while the running
+  bundle id is also Tenant::app. TestFlight installs qualify. App Review
+  also runs in sandbox, so a reviewer's install is beta and stays idle:
+  with no pairing link from the staff console it makes no request.
+- Anything else, any error and the 10 s decision deadline: production.
+
+The decision is lazy. An install that never receives a Dropship link and
+has no earlier state never decides, opens a key or touches the network.
 - Disclose the staff-only tool in every submission's review notes per
   Dropship protocol v1 §8.4. Describe one-time staff pairing, signed
   installation-specific expiring Full game and Trial overrides, the
@@ -32,18 +56,34 @@ or endpoints are inferred from incoming links.
 
 Register operations with registerOperation(spec, handler). The spec follows
 the v1 capabilities schema. Return a state object or throw to reject.
-Only the built-in operation can write a grant. Pass links to handleLink. On Android, drain takeIncomingLink() on the game
-thread: ge.GeActivity queues VIEW intents (the app declares the scheme's
-intent filter). Links that handleLink declines are the app's own.
-Call pump on the game thread after registration, regularly in the foreground
-and once with false when backgrounding. It re-reads whole records on stream
-events. A failed request raises an exception and schedules reconnect on a
-later pump. A storage failure disables grants and requires reopening.
-Treat control as untrusted preview data. It cannot authorize a purchase.
+Handlers run on the game thread, inside pump. Only the built-in operation
+can write a grant. Pass links to handleLink; it only queues them, and
+nothing longer than 512 bytes is Dropship's. On Android, drain
+takeIncomingLink() on the game thread: ge.GeActivity queues VIEW intents
+(the app declares the scheme's intent filter). Links that handleLink
+declines are the app's own.
 
-Transport is an outbound adapter. The tests provide a fake. The adapter must
-supply fresh records, decoded Firestore fields, HTTP status and server
-time in Unix ms (resolved status timestamp or HTTP Date). The client
+The client, its transport and all network I/O run on one Dropship thread.
+pump only exchanges messages with it: call it every frame on the game
+thread to deliver notices, previews, handler calls and entitlement
+changes, with false while backgrounded. The thread also follows the
+platform's own lifecycle (UIApplication notifications, Android process
+importance), so a background transition the game never sees still takes
+it offline. While paired it re-reads whole records on stream events; a
+failure reconnects after a backoff. Unpaired, it makes no request at all;
+unpairing also drops stored grants. A storage failure disables grants and
+requires reopening. Treat control as untrusted preview data. It cannot
+authorize a purchase.
+
+Transport is an outbound adapter. The tests provide a fake. It returns raw
+bytes with the HTTP status and server time (HTTP Date) and must honour the
+limits in include/ge/dropship.h: a 15 s total deadline per request, no
+redirects, and at most 1 MiB of body. Dropship refuses any URL outside
+Tenant::database and Tenant::firestoreDocuments. Every response goes
+through one bounded parser (1 MiB, depth 32, no duplicate keys, exactly one
+value) and then Transport::decode; anything malformed is a failure, never
+a 2xx with an empty record, so a captive-portal page cannot unpair or
+erase anything. The client
 derives the channel locally from the exact proof submitted in the claim.
 Older code-based pairings display PAIR AGAIN and require a new claim.
 Do not log URLs or claims.
@@ -69,8 +109,9 @@ the override.
 Register ge::iap::onEntitlementsChanged on the game thread and re-read
 owned("base") there. Read once at startup as well. The listener receives
 grant transitions even when a purchase keeps the answer true. Expiry is
-reported on the next pump, including while disconnected. Continue pumping
-on a timer when rendering is idle. Store purchase and restore buttons must
+reported on the next pump, including while disconnected. Ownership
+queries verify against an immutable snapshot the Dropship thread
+publishes; they never wait on it. Store purchase and restore buttons must
 remain accessible under a Full game grant.
 
 The signed state file belongs exclusively to Dropship. Apple uses a

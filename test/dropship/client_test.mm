@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 #include <fstream>
+#include <thread>
 
 using namespace ge::dropship;
 using namespace ge::dropship::detail;
@@ -31,7 +32,7 @@ Device ephemeral() {
     CFRelease(pub);
     Device d;
     d.platform = "macos";
-    d.environment = "production";
+    d.environment = "beta";
     d.spki = decode(vectors().at("pairingProof").at("publicKeySpki")).substr(0, 26) +
              string((const char*)point.bytes, point.length);
     d.signDer = [owner](const string& msg) {
@@ -66,17 +67,21 @@ detail::Protocol context(const Json& c) {
 
 struct Fake : Transport {
     std::map<string, Json> reads, writes;
+    std::map<string, string> raw; // exact response text for a GET
     std::map<string, int> ackStatus;
     std::map<string, int> gets;
     std::set<string> events;
     std::map<string, std::vector<string>> attempts;
     bool failAck = false, changed = false;
-    int closes = 0, polls = 0;
-    Reply request(string method, string url, Json body) override {
+    int closes = 0, polls = 0, requests = 0;
+    Reply request(const string& method, const string& url, const string& text) override {
+        ++requests;
         if (method == "GET") {
             ++gets[url];
-            return {200, reads[url]};
+            if (raw.contains(url)) return {200, raw.at(url)};
+            return {200, reads[url].dump()};
         }
+        auto body = text.empty() ? Json() : Json::parse(text);
         constexpr std::string_view prefix = "/acks/";
         if (auto pos = url.find(prefix); pos != string::npos) {
             attempts[url].push_back(body.at("jws"));
@@ -87,10 +92,10 @@ struct Fake : Transport {
             reads[url.substr(0, pos) + "/acks.json"][id] = body;
         }
         writes[url] = body;
-        if (method == "POST") return {200, {{"channel", string(32, 'f')}}};
-        return {200, Json::object()};
+        if (method == "POST") return {200, Json{{"channel", string(32, 'f')}}.dump()};
+        return {200, body.dump()};
     }
-    Event poll(string url) override {
+    Event poll(const string& url) override {
         ++polls;
         return changed || events.erase(url) ? Event::Changed : Event::Idle;
     }
@@ -126,7 +131,7 @@ struct Fixture {
                 {"tenant", "example"},
                 {"serial", serial},
                 {"iat", now},
-                {"grants", {{"macos", {{"enabled", true}, {"environments", {"production"}}}}}},
+                {"grants", {{"macos", {{"enabled", true}, {"environments", {"beta"}}}}}},
                 {"revoked", Json::object()},
                 {"maxStaleS", 604800}};
     }
@@ -160,7 +165,7 @@ struct Fixture {
         string jws = net->writes.at(root + "/acks/" + id + ".json").at("jws");
         REQUIRE((verifyAck(jws, device.spki, id)));
         auto dot = jws.find('.');
-        return parse(decode(jws.substr(dot + 1, jws.rfind('.') - dot - 1)));
+        return parse(decode(jws.substr(dot + 1, jws.rfind('.') - dot - 1))).value();
     }
 };
 } // namespace
@@ -610,7 +615,7 @@ TEST_CASE("typed operations, order, failed handler, wrong record id and no relea
     CHECK((f.ack(c)["reason"] == "malformed"));
     CHECK((client.protocol.check(first, f.now).reason == "replayed"));
     CHECK_THROWS(client.add(spec, {}));
-    CHECK((parse(R"({"a":1,"a":2})").is_null()));
+    CHECK_FALSE(parse(R"({"a":1,"a":2})").has_value());
 }
 
 #if GE_DS_GRANTS
@@ -664,24 +669,209 @@ TEST_CASE("malformed type, lifetime, signature order and reserved registration")
     CHECK(client.protocol.check(altered, f.now).reason == "revoked-key");
 }
 
+namespace {
+// Counts what the engine asks of the platform.
+struct Probe {
+    int resolves = 0, opens = 0;
+    string environment = "beta";
+    bool stored = false;
+};
+detail::Platform platform(Fixture& f, Probe& probe) {
+    return {[&probe] {
+                ++probe.resolves;
+                return probe.environment;
+            },
+            [&probe] { return probe.stored; },
+            [&f, &probe](const string& env) {
+                ++probe.opens;
+                auto d = f.device;
+                d.environment = env;
+                return d;
+            },
+            [] { return true; },
+            [&f] { return f.now; }};
+}
+void cycle() {
+    detail::step();
+    pump();
+}
+struct Uninstall {
+    ~Uninstall() { detail::uninstall(); }
+};
+} // namespace
+
+TEST_CASE("the client refuses to exist in production") {
+    Fixture f;
+    f.device.environment = "production";
+    CHECK_THROWS_AS(f.open(), std::logic_error);
+    f.device.environment = "";
+    CHECK_THROWS_AS(f.open(), std::logic_error);
+}
+
+TEST_CASE("production is inert: no decision without a link, then no key, state, network or links") {
+    Fixture f;
+    Probe probe;
+    probe.environment = "production";
+    Uninstall stop;
+    detail::installEngine(f.tenant, platform(f, probe), true);
+    cycle();
+    CHECK(probe.resolves == 0);
+    CHECK(environment() == "pending");
+    REQUIRE(handleLink(f.tenant.previewLink + code)); // queued while undecided
+    cycle();
+    CHECK(probe.resolves == 1);
+    CHECK(environment() == "production");
+    CHECK_FALSE(handleLink(f.tenant.previewLink + code));
+    cycle();
+    CHECK(probe.opens == 0);
+    CHECK(f.net->requests == 0);
+    CHECK(f.net->polls == 0);
+    CHECK(f.notice.empty());
+    CHECK(capabilities().is_null());
+    CHECK_FALSE(grantFor("base").has_value());
+}
+
+TEST_CASE("production stays inert even with state on disk; anything unproven is production") {
+    for (string env : {"production", "", "sandbox", "unknown"}) {
+        CAPTURE(env);
+        Fixture f;
+        Probe probe;
+        probe.environment = env;
+        probe.stored = true;
+        Uninstall stop;
+        detail::installEngine(f.tenant, platform(f, probe), true);
+        cycle();
+        cycle();
+        CHECK(environment() == "production");
+        CHECK(probe.opens == 0);
+        CHECK(f.net->requests == 0);
+        CHECK_FALSE(handleLink(f.tenant.previewLink + code));
+    }
+}
+
+TEST_CASE("a beta install never touches the network until a pairing link") {
+    Fixture f;
+    Probe probe;
+    Uninstall stop;
+    detail::installEngine(f.tenant, platform(f, probe), true);
+    for (int i = 0; i < 5; ++i) cycle();
+    CHECK(probe.resolves == 0);
+    CHECK(probe.opens == 0);
+    CHECK(f.net->requests == 0);
+    CHECK(f.net->polls == 0);
+    // Not Dropship's, or longer than any pairing link: the app's, untouched.
+    CHECK_FALSE(handleLink("other://x"));
+    CHECK_FALSE(handleLink(f.tenant.previewLink + string(600, 'a')));
+    cycle();
+    CHECK(probe.resolves == 0);
+    // A bad code costs no network either.
+    REQUIRE(handleLink(f.tenant.previewLink + "nope"));
+    cycle();
+    CHECK(f.notice == "NOT A PAIRING CODE");
+    CHECK(f.net->requests == 0);
+    CHECK(environment() == "beta");
+}
+
+TEST_CASE("an unpaired client makes no requests, and unpairing drops its grants") {
+    Fixture f;
+    auto client = f.open();
+    for (int i = 0; i < 3; ++i) client.pump(true);
+    client.pump(false);
+    CHECK(f.net->requests == 0);
+    CHECK(f.net->polls == 0);
+#if GE_DS_GRANTS
+    f.pair(client);
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+    f.net->reads[f.root + "/control.json"] = {{"mode", "x"}};
+    f.net->reads[f.root + "/commands.json"] = {{a, {{"jws", f.token(f.command(a))}}}};
+    client.pump(true);
+    REQUIRE(client.grantFor("base") == true);
+    f.net->reads[f.root + "/control.json"] = nullptr;
+    f.net->events.insert(f.root + "/control.json");
+    client.pump(true);
+    CHECK(f.notice == "UNPAIRED");
+    CHECK_FALSE(client.paired());
+    CHECK_FALSE(client.grantFor("base").has_value());
+    CHECK_FALSE(f.open().grantFor("base").has_value());
+#endif
+}
+
+TEST_CASE("a captive-portal page or any malformed 200 is a failure, never an empty record") {
+    Fixture f;
+    auto client = f.open();
+    f.pair(client);
+    auto control = f.root + "/control.json", commands = f.root + "/commands.json";
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+    f.net->reads[control] = {{"mode", "x"}};
+    client.pump(true);
+    REQUIRE(client.data.at("controlled") == true);
+    for (string page : std::vector<string>{"<html><body>Sign in to Wi-Fi</body></html>", "", "{\"a\":", "null x",
+                        string(maxBodyBytes + 1, ' ')}) {
+        f.net->raw[control] = page;
+        f.net->events.insert(control);
+        f.now += 60'000;
+        CHECK_THROWS(client.pump(true));
+        CHECK(client.paired());
+    }
+    f.net->raw.erase(control);
+    f.net->raw[commands] = "<html>portal</html>";
+    f.now += 60'000;
+    CHECK_THROWS(client.pump(true));
+    CHECK(client.paired());
+    CHECK(client.data.at("decisions").empty());
+    // A real, parsed null still means the console removed this installation.
+    f.net->raw.erase(commands);
+    f.net->reads[control] = nullptr;
+    f.now += 60'000;
+    client.pump(true);
+    CHECK_FALSE(client.paired());
+    CHECK(f.notice == "UNPAIRED");
+}
+
+TEST_CASE("one bounded parser: size, depth, duplicates, trailing bytes; null is a value") {
+    CHECK(parse("null").has_value());
+    CHECK(parse("null")->is_null());
+    CHECK_FALSE(parse("").has_value());
+    CHECK_FALSE(parse("{} x").has_value());
+    CHECK_FALSE(parse(R"({"a":1,"a":2})").has_value());
+    CHECK(parse(string(32, '[') + string(32, ']')).has_value());
+    CHECK_FALSE(parse(string(40, '[') + string(40, ']')).has_value());
+    CHECK_FALSE(parse(string(100000, '[') + string(100000, ']')).has_value());
+    CHECK_FALSE(parse("\"" + string(maxBodyBytes, 'a') + "\"").has_value());
+}
+
+TEST_CASE("requests and streams stay inside the tenant's two roots") {
+    Fixture f;
+    auto client = f.open();
+    for (string url : {"https://evil.example/x", "https://dbx/t", "https://db", "http://db/x"})
+        CHECK_THROWS_AS(client.request("GET", url), std::logic_error);
+    CHECK(f.net->requests == 0);
+    CHECK(client.request("GET", "https://db/x").status == 200);
+}
+
 TEST_CASE("signed grants overlay owned() without changing purchases or restore") {
     namespace iap = ge::iap;
-    // The public client is installed once for the process. Keep its fake
-    // transport, time source and device storage alive for exactly as long.
-    static Fixture f;
+    // The engine runs the client on its own thread; step() runs one of its
+    // passes and pump() is the game thread's side.
+    Fixture f;
+    Probe probe;
     iap::setCatalogue({{.id = "base", .title = "Countries pack"}, {.id = "extra"}});
     iap::testing::clearAll();
     CHECK_FALSE(iap::owned("base"));
-    detail::installClient(f.tenant, f.device, [] { return f.now; });
+    Uninstall stop;
+    detail::installEngine(f.tenant, platform(f, probe), true);
+    auto& policy = f.net->reads["https://db/t/example/policy.json"];
+    policy = {{"jws", f.token(f.policy())}};
     f.net->reads["https://doc/tenants/example/codes/" + code] = {
         {"label", "test"}, {"createdBy", "staff"}, {"expiresAt", f.now + 60'000}};
     REQUIRE(handleLink(f.tenant.previewLink + code));
+    cycle();
     REQUIRE(f.notice == "PAIRED");
+    CHECK(environment() == "beta");
     f.readClaim();
-    auto& policy = f.net->reads["https://db/t/example/policy.json"];
     auto& commands = f.net->reads[f.root + "/commands.json"];
-    policy = {{"jws", f.token(f.policy())}};
     commands = {{a, {{"jws", f.token(f.command(a))}}}};
+    f.net->events.insert(f.root + "/commands.json");
     std::vector<bool> notices;
     struct ClearListener {
         ~ClearListener() { iap::onEntitlementsChanged({}); }
@@ -707,7 +897,7 @@ TEST_CASE("signed grants overlay owned() without changing purchases or restore")
     CHECK((spec.at("params")[0]["values"][0]["label"] == "Countries pack"));
     // A failed ack PUT cannot hide an already committed grant from the UI.
     f.net->failAck = true;
-    CHECK_THROWS(pump());
+    cycle();
     REQUIRE(iap::owned("base"));
     CHECK_FALSE(iap::owned("extra"));
     CHECK((notices == std::vector<bool>{true}));
@@ -715,23 +905,23 @@ TEST_CASE("signed grants overlay owned() without changing purchases or restore")
     CHECK(grantFor("base") == true);
     f.net->failAck = false;
     f.now += 2'000;
-    pump();
+    cycle();
     CHECK((f.ack(a)["result"] == "applied"));
     CHECK(notices.size() == 1);
     f.net->changed = true;
     auto disabled = f.policy(2);
     disabled["grants"]["macos"]["enabled"] = false;
     policy = {{"jws", f.token(disabled)}};
-    pump();
+    cycle();
     CHECK_FALSE(iap::owned("base")); // grant only, never entered the store
     CHECK((notices == std::vector<bool>{true, false}));
     policy = {{"jws", f.token(f.policy(3))}};
-    pump();
+    cycle();
     CHECK(iap::owned("base"));
     auto revoked = f.policy(4);
     revoked["revoked"]["grants"] = {a};
     policy = {{"jws", f.token(revoked)}};
-    pump();
+    cycle();
     CHECK_FALSE(iap::owned("base"));
     CHECK((notices == std::vector<bool>{true, false, true, false}));
 
@@ -742,7 +932,7 @@ TEST_CASE("signed grants overlay owned() without changing purchases or restore")
     auto full = f.command(b);
     full["args"]["until"] = f.now + 1000;
     commands = {{b, {{"jws", f.token(full)}}}};
-    pump(); // both
+    cycle(); // both
     CHECK(grantFor("base") == true);
     CHECK(iap::owned("base"));
     CHECK((notices == std::vector<bool>{true}));
@@ -750,15 +940,15 @@ TEST_CASE("signed grants overlay owned() without changing purchases or restore")
     f.now += 1000;
     CHECK_FALSE(grantFor("base").has_value());
     CHECK(iap::owned("base")); // full expired while purchased
-    pump();
-    pump();
+    cycle();
+    cycle();
     CHECK((notices == std::vector<bool>{true, true}));
 
     f.net->changed = true;
     auto trial = f.command(c, "trial");
     trial["args"]["until"] = f.now + 1000;
     commands = {{c, {{"jws", f.token(trial)}}}};
-    pump();
+    cycle();
     CHECK_FALSE(iap::owned("base"));
     CHECK(restore() == storeRestore);
     CHECK_FALSE(iap::owned("base"));
@@ -766,22 +956,22 @@ TEST_CASE("signed grants overlay owned() without changing purchases or restore")
     f.now += 1000;
     // Re-verified on query even before pump gets a chance to notify the UI.
     CHECK(iap::owned("base"));
-    pump();
+    cycle();
     CHECK((notices == std::vector<bool>{true, true, false, true}));
 
     iap::testing::clearAll();
     f.net->changed = true;
     const string d(26, 'd'), e(26, 'e');
     commands = {{d, {{"jws", f.token(f.command(d, "trial"))}}}};
-    pump();
+    cycle();
     purchase(); // a real store purchase during a trial remains credited
     CHECK_FALSE(iap::owned("base"));
     commands = {{e, {{"jws", f.token(f.command(e, "store"))}}}};
-    pump();
+    cycle();
     CHECK(iap::owned("base"));
     CHECK_FALSE(grantFor("base").has_value());
 #else
-    pump();
+    cycle();
     CHECK(capabilities().at("operations").empty());
     CHECK((f.ack(a)["reason"] == "unsupported-operation"));
     CHECK_FALSE(iap::owned("base"));
@@ -791,4 +981,33 @@ TEST_CASE("signed grants overlay owned() without changing purchases or restore")
     CHECK(restore() == storeRestore);
     CHECK_FALSE(grantFor("base").has_value());
 #endif
+}
+
+TEST_CASE("operation handlers run on the game thread, from pump") {
+    Fixture f;
+    Probe probe;
+    probe.stored = false;
+    Uninstall stop;
+    detail::installEngine(f.tenant, platform(f, probe), true);
+    auto game = std::this_thread::get_id();
+    int calls = 0;
+    registerOperation(vectors().at("operations")[1], [&](const Json&) {
+        CHECK(std::this_thread::get_id() == game);
+        ++calls;
+        return Json::object();
+    });
+    f.net->reads["https://db/t/example/policy.json"] = {{"jws", f.token(f.policy())}};
+    f.net->reads["https://doc/tenants/example/codes/" + code] = {
+        {"label", "test"}, {"createdBy", "staff"}, {"expiresAt", f.now + 60'000}};
+    REQUIRE(handleLink(f.tenant.previewLink + code));
+    cycle();
+    f.readClaim();
+    auto cmd = f.command(a);
+    cmd["operation"] = "tunable.set";
+    cmd["args"] = {{"name", "gain"}, {"value", 2}};
+    f.net->reads[f.root + "/commands.json"] = {{a, {{"jws", f.token(cmd)}}}};
+    f.net->events.insert(f.root + "/commands.json");
+    cycle();
+    CHECK(calls == 1);
+    CHECK(f.ack(a)["result"] == "applied");
 }
