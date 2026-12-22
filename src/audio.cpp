@@ -40,8 +40,13 @@ struct State {
         // their external tests. Stream servers feed a separate player.
         return false;
 #else
-        const char* channel = std::getenv("SPYDER_APP_CHANNEL");
-        return channel && *channel;
+        // Spyder-driven runs are muted: launched (SPYDER_APP_CHANNEL) or a
+        // dev build that dials in on its own (SPYDER_DIAL).
+        for (const char* name : {"SPYDER_APP_CHANNEL", "SPYDER_DIAL"}) {
+            const char* channel = std::getenv(name);
+            if (channel && *channel) return true;
+        }
+        return false;
 #endif
     }();
     std::unordered_map<SDL_AudioDeviceID, float> gainBeforeMute;

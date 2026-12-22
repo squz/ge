@@ -58,9 +58,14 @@ namespace {
 // native thread starts, so getenv() works the same on every platform. The
 // actual dial + host:port parse live in ge::appchannel; here we only decide
 // whether to attach the structured log sink.
+// A dev build baked with SPYDER_DIAL dials in on its own, without a launch
+// (ge::appchannel::installFromEnv), so either variable attaches the sink.
 bool appChannelConfigured() {
-    const char* env = std::getenv("SPYDER_APP_CHANNEL");
-    return env && *env;
+    for (const char* name : {"SPYDER_APP_CHANNEL", "SPYDER_DIAL"}) {
+        const char* env = std::getenv(name);
+        if (env && *env) return true;
+    }
+    return false;
 }
 
 // 🎯T119 Structured-log sink — the only dev-log path. Each spdlog record becomes
