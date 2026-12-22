@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -27,7 +28,10 @@ import java.util.regex.Pattern;
  * app can aim the app channel at its own listener ({@code
  * SPYDER_APP_CHANNEL}), switch the store backend ({@code GE_IAP_MODE}) or set
  * anything else. A denylist of names alone cannot make that safe: the next
- * variable a library reads is always one it does not list.</li>
+ * variable a library reads is always one it does not list. Below API
+ * {@link #MIN_REFERRER_SDK} the referrer is not trustworthy (an app could
+ * spoof the shell as the caller), so a device older than that honours no
+ * launch extra at all; lab devices that old get no launch channel or env.</li>
  * <li><b>Which names.</b> Of the extras from the shell: only String ones
  * whose name is an upper-case identifier, not engine-owned and not reserved,
  * with a bounded value and no NUL.</li>
@@ -38,6 +42,11 @@ import java.util.regex.Pattern;
  * {@code SPYDER_LAUNCH_ID}, and Android relaunches a task whose process died
  * with its original intent, so the same id coming back means the run it
  * belonged to is over.
+ *
+ * <p>Extras are applied once per process ({@link #claimOnce}): the
+ * environment is process-wide, and after a configuration change Android
+ * recreates the activity with whatever intent {@code onNewIntent} last
+ * stored, which may be another app's.
  */
 final class GeLaunchEnv {
     private GeLaunchEnv() {}
@@ -57,6 +66,20 @@ final class GeLaunchEnv {
      * starts an app. Package name as the system reports it (Activity.getReferrer).
      */
     static final String TRUSTED_LAUNCHER = "com.android.shell";
+
+    /**
+     * The first API level whose {@code Activity.getReferrer()} the engine
+     * trusts to name the real caller. Below it, no launch extra is honoured.
+     */
+    static final int MIN_REFERRER_SDK = 30;
+
+    /**
+     * True the first time it is called with this flag, false after: the
+     * once-per-process guard for applying launch extras.
+     */
+    static boolean claimOnce(AtomicBoolean applied) {
+        return applied.compareAndSet(false, true);
+    }
 
     /** Spyder's per-launch stamp; a launch seen twice is a relaunch. */
     static final String LAUNCH_ID = "SPYDER_LAUNCH_ID";
@@ -85,7 +108,8 @@ final class GeLaunchEnv {
     static final int MAX_EXTRAS = 64;
 
     /** Whether a launch from this package may pass extras at all. */
-    static boolean trustedLauncher(String referrerPackage, boolean referrerOverridden) {
+    static boolean trustedLauncher(String referrerPackage, boolean referrerOverridden, int sdkInt) {
+        if (sdkInt < MIN_REFERRER_SDK) return false;
         // An EXTRA_REFERRER the caller supplied replaces the system's answer
         // in Activity.getReferrer(), so its presence is itself the refusal.
         return !referrerOverridden && TRUSTED_LAUNCHER.equals(referrerPackage);

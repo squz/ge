@@ -88,7 +88,12 @@ launched: `GeActivity` is exported, so any app on the phone can start it with
 extras; only a launch the system attributes to `com.android.shell` (spyder's
 `am start --es`, a person at adb) keeps any, so no other app can aim the app
 channel at its own listener, switch the store backend (`GE_IAP_MODE`) or set
-anything else. Second, which names, from the shell: string extras with
+anything else. Below API 30 the system's referrer can be spoofed, so a device
+older than that honours no launch extra at all (logged once; lab runs that
+need a launch channel or env need API 30+). Launch extras are applied once
+per process: the environment is process-wide, and a configuration-change
+relaunch recreates the activity with whatever intent `onNewIntent` last
+stored, which another app could have sent. Second, which names, from the shell: string extras with
 upper-case names that are not engine-owned and not on the denylist
 (loader/runtime `LD_`, `ANDROID_`, `DEX2OAT`, `JAVA_`, graphics and window
 `SDL_`, `VK_`, `EGL_`, `PATH` and friends); a denylist alone is not the
@@ -99,8 +104,10 @@ brings the same stamp back, so a stale channel neither stalls nor mutes. The
 self-updater talks only to the baked dial-in spyder; after an update it
 reopens the app, and when Android 14+ refuses that from the background (it
 does, without a word) posts "Updated — tap to reopen" (debug manifest
-`POST_NOTIFICATIONS`, asked for once; lab devices: `adb shell pm grant
-<package> android.permission.POST_NOTIFICATIONS`); the run's mute rides the
+`POST_NOTIFICATIONS`, asked for once and never in a process the shell
+launched; spyder grants it to lab devices when it installs or launches a
+debug build, by hand `adb shell pm grant <package>
+android.permission.POST_NOTIFICATIONS`); the run's mute rides the
 reopen in a token only the app can read;
 `ge.GeActivity` finds it by name, so release builds have none of it. iOS and
 Android Debug link the `-debug` cooks; Release links the NDEBUG cook.

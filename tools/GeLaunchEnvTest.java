@@ -29,13 +29,26 @@ public final class GeLaunchEnvTest {
 
     public static void main(String[] args) {
         // ── who launched it ─────────────────────────────────────────────
-        check(GeLaunchEnv.trustedLauncher("com.android.shell", false), "adb's shell may pass extras");
-        check(!GeLaunchEnv.trustedLauncher("com.android.shell", true),
+        check(GeLaunchEnv.trustedLauncher("com.android.shell", false, 34), "adb's shell may pass extras");
+        check(!GeLaunchEnv.trustedLauncher("com.android.shell", true, 34),
               "a supplied EXTRA_REFERRER overrides the system's answer, so it is refused");
-        check(!GeLaunchEnv.trustedLauncher("com.evil.app", false), "another app may not");
-        check(!GeLaunchEnv.trustedLauncher("com.google.android.apps.nexuslauncher", false), "nor the launcher");
-        check(!GeLaunchEnv.trustedLauncher(null, false), "an unknown launcher may not");
-        check(!GeLaunchEnv.trustedLauncher("com.android.shell.evil", false), "the name is matched whole");
+        check(!GeLaunchEnv.trustedLauncher("com.evil.app", false, 34), "another app may not");
+        check(!GeLaunchEnv.trustedLauncher("com.google.android.apps.nexuslauncher", false, 34), "nor the launcher");
+        check(!GeLaunchEnv.trustedLauncher(null, false, 34), "an unknown launcher may not");
+        check(!GeLaunchEnv.trustedLauncher("com.android.shell.evil", false, 34), "the name is matched whole");
+
+        check(GeLaunchEnv.trustedLauncher("com.android.shell", false, GeLaunchEnv.MIN_REFERRER_SDK),
+              "API 30 is the first level whose referrer is trusted");
+        check(!GeLaunchEnv.trustedLauncher("com.android.shell", false, GeLaunchEnv.MIN_REFERRER_SDK - 1),
+              "below API 30 even the shell's referrer may be spoofed, so no extra is honoured");
+        check(!GeLaunchEnv.trustedLauncher("com.android.shell", false, 0), "an unknown SDK level is refused");
+
+        // ── applied once per process ────────────────────────────────────
+        java.util.concurrent.atomic.AtomicBoolean applied = new java.util.concurrent.atomic.AtomicBoolean();
+        check(GeLaunchEnv.claimOnce(applied), "the first activity of a process applies its launch extras");
+        check(!GeLaunchEnv.claimOnce(applied),
+              "a configuration-change relaunch (whose intent onNewIntent may have replaced) does not");
+        check(!GeLaunchEnv.claimOnce(applied), "nor any later one");
 
         List<String> untrustedReports = new ArrayList<>();
         Map<String, String> none = GeLaunchEnv.filter(ordinaryExtras(), false, null, untrustedReports::add);

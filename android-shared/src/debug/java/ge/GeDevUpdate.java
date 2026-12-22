@@ -149,8 +149,11 @@ public final class GeDevUpdate {
     /**
      * Called by ge.GeActivity (by reflection, debuggable builds only) from
      * onCreate. Returns the directory the native follower caches downloads in.
+     * {@code launchedFromShell}: adb's shell started this process (a lab run
+     * or a person at adb); nobody is there to answer a permission dialog, so
+     * it is not shown.
      */
-    public static synchronized String attach(Activity activity) {
+    public static synchronized String attach(Activity activity, boolean launchedFromShell) {
         if (instance == null) {
             String missing = missingDeclarations(activity);
             if (missing != null) {
@@ -166,7 +169,7 @@ public final class GeDevUpdate {
         if (activity.getSystemService(NotificationManager.class) != null) {
             activity.getSystemService(NotificationManager.class).cancel(NOTIFICATION_ID);
         }
-        askForNotifications(activity);
+        if (!launchedFromShell) askForNotifications(activity);
         return instance.dir.getPath();
     }
 
@@ -174,7 +177,8 @@ public final class GeDevUpdate {
      * Android 13+ asks before an app may post notifications. Ask once, ever,
      * so that "tap to reopen" can be shown after an update; a lab device is
      * better given the grant with `adb shell pm grant <package>
-     * android.permission.POST_NOTIFICATIONS`.
+     * android.permission.POST_NOTIFICATIONS` (spyder does that when it installs
+     * or launches a debug build), and a process the shell launched never asks.
      */
     private static void askForNotifications(Activity activity) {
         if (Build.VERSION.SDK_INT < 33) return;
@@ -675,7 +679,7 @@ public final class GeDevUpdate {
         Intent launch = reopenIntent(app, token);
         if (launch == null) return;
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Development build updates",
-                NotificationManager.IMPORTANCE_HIGH);  // peeks on screen, with no sound or vibration
+                NotificationManager.IMPORTANCE_DEFAULT);  // no sound or vibration; HIGH would peek over the game
         channel.setSound(null, null);
         channel.enableVibration(false);
         channel.enableLights(false);

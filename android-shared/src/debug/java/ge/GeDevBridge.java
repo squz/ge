@@ -15,6 +15,7 @@ import android.util.Log;
 import java.io.File;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.libsdl.app.SDLActivity;
 
@@ -46,21 +47,40 @@ public final class GeDevBridge {
 
     private static final String TAG = "ge";
 
+    /**
+     * Launch extras are applied once per process. The environment is
+     * process-wide, but apply() runs for every activity creation, and after a
+     * configuration change Android recreates the activity with whatever
+     * intent onNewIntent last stored (setIntent), which can be another app's
+     * or an old one: re-reading it would re-apply or replace the first
+     * launch's environment.
+     */
+    private static final AtomicBoolean LAUNCH_APPLIED = new AtomicBoolean();
+
+    /**
+     * Whether this process was started by adb's shell (spyder, a person at
+     * adb): the launch extras were honoured. A lab run is not at the screen
+     * to answer a permission dialog.
+     */
+    private static volatile boolean launchedFromShell;
+
     public static void apply(Activity activity) {
         // Defence in depth: a debug source set compiled into a build that is
         // not debuggable still does nothing.
         if ((activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
-        Intent intent = activity.getIntent();
-        // The update's own reopen is the one launch that does not come from
-        // the shell: it proves itself with a token only this app can read,
-        // and may carry the mute the run had.
-        String reopenMuted = GeDevUpdate.consumeReopen(activity, intent);
-        // Launch extras first, through the one gate (GeLaunchEnv), so that
-        // even were a name to slip past it the engine's own value lands last.
-        for (Map.Entry<String, String> e : launchEnv(activity, intent).entrySet()) {
-            SDLActivity.nativeSetenv(e.getKey(), e.getValue());
+        if (GeLaunchEnv.claimOnce(LAUNCH_APPLIED)) {
+            Intent intent = activity.getIntent();
+            // The update's own reopen is the one launch that does not come
+            // from the shell: it proves itself with a token only this app can
+            // read, and may carry the mute the run had.
+            String reopenMuted = GeDevUpdate.consumeReopen(activity, intent);
+            // Launch extras first, through the one gate (GeLaunchEnv), so that
+            // even were a name to slip past it the engine's own value lands last.
+            for (Map.Entry<String, String> e : launchEnv(activity, intent).entrySet()) {
+                SDLActivity.nativeSetenv(e.getKey(), e.getValue());
+            }
+            if (reopenMuted != null) SDLActivity.nativeSetenv("GE_AUDIO_MUTED", reopenMuted);
         }
-        if (reopenMuted != null) SDLActivity.nativeSetenv("GE_AUDIO_MUTED", reopenMuted);
         SDLActivity.nativeSetenv("GE_BUNDLE_ID", activity.getPackageName());
         SDLActivity.nativeSetenv("GE_DEVICE_MODEL", Build.MODEL);
         SDLActivity.nativeSetenv("GE_DEVICE_MANUFACTURER", Build.MANUFACTURER);
@@ -108,9 +128,17 @@ public final class GeDevBridge {
         } catch (RuntimeException e) {
             Log.w(TAG, "cannot tell who launched this", e);
         }
-        boolean trusted = GeLaunchEnv.trustedLauncher(referrer, overridden);
-        Log.i(TAG, "launched by " + referrer + (overridden ? " (referrer supplied by the caller)" : "")
-                + " with " + raw.size() + " extra(s): " + (trusted ? "extras honoured" : "extras ignored"));
+        boolean trusted = GeLaunchEnv.trustedLauncher(referrer, overridden, Build.VERSION.SDK_INT);
+        launchedFromShell = trusted;
+        if (Build.VERSION.SDK_INT < GeLaunchEnv.MIN_REFERRER_SDK) {
+            // Logged once: this runs once per process.
+            Log.w(TAG, "API " + Build.VERSION.SDK_INT + " < " + GeLaunchEnv.MIN_REFERRER_SDK
+                    + ": the launcher cannot be trusted, so no launch extra is honoured (" + raw.size()
+                    + " ignored); lab launch channels and env need API " + GeLaunchEnv.MIN_REFERRER_SDK + "+");
+        } else {
+            Log.i(TAG, "launched by " + referrer + (overridden ? " (referrer supplied by the caller)" : "")
+                    + " with " + raw.size() + " extra(s): " + (trusted ? "extras honoured" : "extras ignored"));
+        }
         File seen = new File(activity.getFilesDir(), "ge-launch-id");
         String last = GeDevUpdate.read(seen.getPath()).trim();
         Map<String, String> env = GeLaunchEnv.filter(raw, trusted, last.isEmpty() ? null : last,
@@ -129,7 +157,7 @@ public final class GeDevBridge {
             PackageInfo self = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
             SDLActivity.nativeSetenv("GE_VERSION_CODE", Long.toString(
                     Build.VERSION.SDK_INT >= 28 ? self.getLongVersionCode() : self.versionCode));
-            String dir = GeDevUpdate.attach(activity);
+            String dir = GeDevUpdate.attach(activity, launchedFromShell);
             if (dir != null) SDLActivity.nativeSetenv("GE_UPDATE_DIR", dir);
         } catch (Exception e) {
             Log.w("ge.devupdate", "self-updater unavailable", e);
