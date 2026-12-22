@@ -159,6 +159,7 @@ void Engine::run() {
                 log("environment", e);
             }
             if (env != "beta" && env != "development") env = "production";
+            SPDLOG_INFO("dropship: environment {}{}", env, env == "production" ? " (inert)" : "");
             std::lock_guard lock(m);
             environment = env;
             inert = env == "production";
