@@ -30,6 +30,7 @@
 // GeActivity; the supported default is zero-customisation.
 package ge;
 
+import android.app.Activity;
 import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.Intent;
@@ -433,57 +434,18 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
         queueLink(intent);
     }
 
-    // 🎯T119: lift spyder's launch-Intent string-extras (SPYDER_APP_CHANNEL,
-    // IAP_MODE, …) into the process environment, so native getenv() sees them
-    // on Android the same way iOS receives the process env. spyder switches from
-    // `monkey` to `am start --es KEY VALUE` when env is supplied; Intent extras
-    // aren't environment variables, so the app bridges them before the native
-    // thread reads getenv(). Uses SDL's own nativeSetenv (public, exported from
-    // libSDL3.so). Debug-only: a release build ignores launch extras, so a
-    // shipped app can't be coerced via `am start --es IAP_MODE …`.
-    //
-    // Dial-in: a debug build made with GE_SPYDER_DIAL carries spyder's address
-    // as the generated string resource ge_spyder_dial (android-shared/
-    // ge-dev.init.gradle adds it to the debug build type only). The app then
-    // opens its app channel to spyder on every start, no launch needed. A
-    // spyder launch's SPYDER_APP_CHANNEL extra still takes precedence. The
-    // identity spyder keys a dial-in session by rides along as GE_BUNDLE_ID /
-    // GE_DEVICE_MODEL / GE_DEVICE_MANUFACTURER.
+    // 🎯T119 / dial-in: development builds bridge spyder's launch extras and
+    // baked dial-in address into the process environment. That code is
+    // ge.GeDevBridge in the debug source set (android-shared/src/debug/java),
+    // so a release build carries none of it; here it is found by name.
     private void passLaunchEnv() {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
-        nativeSetenv("GE_BUNDLE_ID", getPackageName());
-        nativeSetenv("GE_DEVICE_MODEL", Build.MODEL);
-        nativeSetenv("GE_DEVICE_MANUFACTURER", Build.MANUFACTURER);
-        int dial = getResources().getIdentifier("ge_spyder_dial", "string", getPackageName());
-        if (dial != 0) nativeSetenv("SPYDER_DIAL", getString(dial));
-        attachDevUpdate();
-        if (getIntent() == null) return;
-        Bundle extras = getIntent().getExtras();
-        if (extras == null) return;
-        for (String key : extras.keySet()) {
-            Object v = extras.get(key);
-            if (key != null && v != null) nativeSetenv(key, String.valueOf(v));
-        }
-    }
-
-    // 🎯T254 Dev builds update themselves: ge.GeDevUpdate is in the debug
-    // source set only (android-shared/ge-dev.init.gradle), so main code reaches
-    // it by name. It returns the directory the native follower (src/
-    // devupdate.cpp) caches downloads in; with GE_VERSION_CODE that switches
-    // the follower on. A build without the class (release, or a game whose own
-    // src/debug manifest kept the init script out) has no self-update.
-    private void attachDevUpdate() {
         try {
-            android.content.pm.PackageInfo self = getPackageManager().getPackageInfo(getPackageName(), 0);
-            nativeSetenv("GE_VERSION_CODE", Long.toString(
-                    Build.VERSION.SDK_INT >= 28 ? self.getLongVersionCode() : self.versionCode));
-            Object dir = Class.forName("ge.GeDevUpdate")
-                    .getMethod("attach", android.app.Activity.class).invoke(null, this);
-            if (dir instanceof String) nativeSetenv("GE_UPDATE_DIR", (String) dir);
-        } catch (ClassNotFoundException absent) {
-            android.util.Log.i("ge.devupdate", "no self-updater in this build");
-        } catch (Exception e) {
-            android.util.Log.w("ge.devupdate", "self-updater unavailable", e);
+            Class.forName("ge.GeDevBridge").getMethod("apply", Activity.class).invoke(null, this);
+        } catch (ClassNotFoundException e) {
+            // A debuggable build without ge's debug source set: no dev bridge.
+        } catch (ReflectiveOperationException e) {
+            android.util.Log.w("ge", "dev bridge failed", e);
         }
     }
 

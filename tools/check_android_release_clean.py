@@ -3,64 +3,304 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fail a release APK or AAB that carries ge's development-only machinery.
 
-A release or Play build must not contain:
-  - the baked spyder dial-in address (resource ge_spyder_dial),
-  - the app channel itself (native code compiled without NDEBUG),
-  - the self-updater (class ge.GeDevUpdate) or the
-    REQUEST_INSTALL_PACKAGES permission it needs, which Play policy rejects.
-
 It reads the bytes that ship, not the build scripts that should have left
-them out: each marker is searched in its file class (manifest, resource
-table, dex, native libraries) in both UTF-8 and UTF-16LE, the encodings
-Android's binary XML and resource string pools use.
+things out. A release or Play build must not:
+
+  - be debuggable (android:debuggable in the manifest);
+  - hold INTERNET unless the game's own manifest declares it
+    (--source-manifest; ge adds INTERNET to debug builds only);
+  - hold REQUEST_INSTALL_PACKAGES, which the dev self-updater needs and
+    Play policy rejects;
+  - carry the baked spyder dial-in address (resource ge_spyder_dial);
+  - carry ge's dev bridge or self-updater in dex: the class names and the
+    string constants they use (R8 renames classes, never these strings);
+  - carry native code compiled without NDEBUG: the app channel, its
+    environment switches and the store test switch, found by several
+    independent strings so one renamed log line cannot blind the check.
+
+Every section the check reads must be present (manifest, dex, resource
+table, arm64 native libraries); an artifact missing one fails rather than
+passing unread. The manifest is decoded (binary XML in an APK, protobuf XML
+in an AAB), not searched as bytes.
 """
 
 import argparse
+import os
+import re
+import struct
 import sys
 import zipfile
 
-# (what, file-name predicate, marker)
-MARKERS = [
-    ('spyder dial-in address resource',
-     lambda n: n.endswith('resources.arsc') or n.endswith('resources.pb'),
-     'ge_spyder_dial'),
-    ('REQUEST_INSTALL_PACKAGES permission',
-     lambda n: n.endswith('AndroidManifest.xml'),
-     'android.permission.REQUEST_INSTALL_PACKAGES'),
-    ('self-updater class ge.GeDevUpdate',
-     lambda n: n.endswith('.dex'),
-     'Lge/GeDevUpdate'),
-    ('app channel native code (built without NDEBUG)',
-     lambda n: n.endswith('.so'),
-     'appchannel: dialing spyder'),
+ATTR_DEBUGGABLE = 0x0101000F
+ATTR_NAME = 0x01010003
+INTERNET = 'android.permission.INTERNET'
+INSTALL_PACKAGES = 'android.permission.REQUEST_INSTALL_PACKAGES'
+
+# (what, marker) per file class. Markers are searched as UTF-8 and UTF-16LE.
+RESOURCE_MARKERS = [
+    ('spyder dial-in address resource', 'ge_spyder_dial'),
+]
+DEX_MARKERS = [
+    ('dev bridge class ge.GeDevBridge', 'Lge/GeDevBridge;'),
+    ('self-updater class ge.GeDevUpdate', 'Lge/GeDevUpdate;'),
+    ('dial-in resource lookup', 'ge_spyder_dial'),
+    ('app channel launch extra', 'SPYDER_APP_CHANNEL'),
+    ('dial-in environment', 'SPYDER_DIAL'),
+]
+NATIVE_MARKERS = [
+    ('app channel dial log', 'appchannel: dialing spyder'),
+    ('app channel environment switch', 'SPYDER_APP_CHANNEL'),
+    ('dial-in environment switch', 'SPYDER_DIAL'),
+    ('dial-in identity environment', 'GE_BUNDLE_ID'),
+    ('store test switch', 'GE_IAP_MODE'),
 ]
 
 
-def findings(path):
+class Malformed(Exception):
+    pass
+
+
+# ── APK binary XML (AXML) ─────────────────────────────────────────────
+
+def _axml_strings(data, off):
+    _, hsize, _size, count, _styles, flags, str_start, _style_start = struct.unpack_from('<HHIIIIII', data, off)
+    utf8 = bool(flags & 0x100)
+    offsets = struct.unpack_from(f'<{count}I', data, off + hsize)
+    base = off + str_start
+    out = []
+    for o in offsets:
+        p = base + o
+        if utf8:
+            n = data[p]
+            p += 2 if n & 0x80 else 1
+            n = data[p]
+            if n & 0x80:
+                n = ((n & 0x7F) << 8) | data[p + 1]
+                p += 2
+            else:
+                p += 1
+            out.append(data[p:p + n].decode('utf-8', 'replace'))
+        else:
+            n = struct.unpack_from('<H', data, p)[0]
+            p += 2
+            if n & 0x8000:
+                n = ((n & 0x7FFF) << 16) | struct.unpack_from('<H', data, p)[0]
+                p += 2
+            out.append(data[p:p + 2 * n].decode('utf-16-le', 'replace'))
+    return out
+
+
+def axml_elements(data):
+    """Yield (element name, [(attr name, res id, string value, typed data, typed type)])."""
+    if len(data) < 8 or struct.unpack_from('<H', data, 0)[0] != 0x0003:
+        raise Malformed('not binary XML')
+    strings, resmap = [], []
+    off = struct.unpack_from('<H', data, 2)[0]
+    while off + 8 <= len(data):
+        ctype, hsize, size = struct.unpack_from('<HHI', data, off)
+        if size < 8:
+            raise Malformed('bad chunk size')
+        if ctype == 0x0001:
+            strings = _axml_strings(data, off)
+        elif ctype == 0x0180:
+            resmap = list(struct.unpack_from(f'<{(size - hsize) // 4}I', data, off + hsize))
+        elif ctype == 0x0102:
+            _ns, name, astart, asize, acount = struct.unpack_from('<IIHHH', data, off + hsize)
+            attrs = []
+            for i in range(acount):
+                a = off + hsize + astart + i * asize
+                _ans, aname, raw, _vsize, _res0, vtype, vdata = struct.unpack_from('<IIIHBBI', data, a)
+                rid = resmap[aname] if aname < len(resmap) else 0
+                sval = strings[raw] if raw != 0xFFFFFFFF and raw < len(strings) else None
+                if sval is None and vtype == 0x03 and vdata < len(strings):
+                    sval = strings[vdata]
+                attrs.append((strings[aname] if aname < len(strings) else '', rid, sval, vdata, vtype))
+            yield (strings[name] if name < len(strings) else ''), attrs
+        off += size
+
+
+def axml_facts(data):
+    debuggable, perms = False, set()
+    for name, attrs in axml_elements(data):
+        for aname, rid, sval, vdata, vtype in attrs:
+            if name == 'application' and (rid == ATTR_DEBUGGABLE or aname == 'debuggable'):
+                if (vtype == 0x12 and vdata != 0) or (sval or '').lower() == 'true':
+                    debuggable = True
+            if name.startswith('uses-permission') and (rid == ATTR_NAME or aname == 'name') and sval:
+                perms.add(sval)
+    return debuggable, perms
+
+
+# ── AAB protobuf XML (aapt2 Resources.proto XmlNode) ─────────────────
+
+def _varint(b, i):
+    shift = val = 0
+    while True:
+        if i >= len(b):
+            raise Malformed('truncated varint')
+        c = b[i]
+        i += 1
+        val |= (c & 0x7F) << shift
+        if not c & 0x80:
+            return val, i
+        shift += 7
+
+
+def pb_fields(b):
+    """Yield (field number, wire type, value) for one protobuf message."""
+    i = 0
+    while i < len(b):
+        key, i = _varint(b, i)
+        f, wt = key >> 3, key & 7
+        if wt == 0:
+            v, i = _varint(b, i)
+        elif wt == 2:
+            n, i = _varint(b, i)
+            v = b[i:i + n]
+            if len(v) != n:
+                raise Malformed('truncated field')
+            i += n
+        elif wt == 1:
+            v = b[i:i + 8]
+            i += 8
+        elif wt == 5:
+            v = b[i:i + 4]
+            i += 4
+        else:
+            raise Malformed(f'wire type {wt}')
+        yield f, wt, v
+
+
+def pb_elements(node):
+    """Walk XmlNode → yield (element name, [(attr name, res id, value, bool or None)])."""
+    for f, _wt, v in pb_fields(node):
+        if f != 1:  # XmlNode.element
+            continue
+        name, attrs, children = '', [], []
+        for ef, _ewt, ev in pb_fields(v):
+            if ef == 3:
+                name = ev.decode('utf-8', 'replace')
+            elif ef == 4:
+                aname, rid, val, boolean = '', 0, None, None
+                for af, _awt, av in pb_fields(ev):
+                    if af == 2:
+                        aname = av.decode('utf-8', 'replace')
+                    elif af == 3:
+                        val = av.decode('utf-8', 'replace')
+                    elif af == 5:
+                        rid = av
+                    elif af == 6:  # compiled_item: Item
+                        for itf, _itwt, itv in pb_fields(av):
+                            if itf == 7:  # Primitive
+                                for pf, _pwt, pv in pb_fields(itv):
+                                    if pf == 8:
+                                        boolean = bool(pv)
+                            elif itf in (2, 3):  # String / RawString {value=1}
+                                for sf, _swt, sv in pb_fields(itv):
+                                    if sf == 1:
+                                        val = sv.decode('utf-8', 'replace')
+                attrs.append((aname, rid, val, boolean))
+            elif ef == 5:
+                children.append(ev)
+        yield name, attrs
+        for c in children:
+            yield from pb_elements(c)
+
+
+def pb_facts(data):
+    debuggable, perms = False, set()
+    for name, attrs in pb_elements(data):
+        for aname, rid, val, boolean in attrs:
+            if name == 'application' and (rid == ATTR_DEBUGGABLE or aname == 'debuggable'):
+                if boolean or (val or '').lower() == 'true':
+                    debuggable = True
+            if name == 'uses-permission' and (rid == ATTR_NAME or aname == 'name') and val:
+                perms.add(val)
+    return debuggable, perms
+
+
+# ── source manifests (text XML) ──────────────────────────────────────
+
+def declares(manifest_path, perm):
+    with open(manifest_path, encoding='utf-8') as f:
+        text = re.sub(r'<!--.*?-->', '', f.read(), flags=re.S)
+    return re.search(r'<uses-permission[^>]*android:name\s*=\s*"' + re.escape(perm) + '"', text) is not None
+
+
+# ── the check ─────────────────────────────────────────────────────────
+
+def _has(data, marker):
+    return marker.encode('utf-8') in data or marker.encode('utf-16-le') in data
+
+
+def findings(path, source_manifests=()):
     out = []
     with zipfile.ZipFile(path) as z:
-        names = z.namelist()
-        if not any(n.endswith('AndroidManifest.xml') for n in names):
-            raise SystemExit(f'android-release-clean: {path} has no AndroidManifest.xml; not an APK/AAB')
-        for what, wanted, marker in MARKERS:
-            needles = (marker.encode('utf-8'), marker.encode('utf-16-le'))
-            for name in names:
-                if not wanted(name):
-                    continue
+        names = [n for n in z.namelist() if not n.startswith('BUNDLE-METADATA/')]
+        if 'base/manifest/AndroidManifest.xml' in names:
+            kind, manifest = 'aab', 'base/manifest/AndroidManifest.xml'
+            resources = [n for n in names if n.endswith('/resources.pb')]
+        elif 'AndroidManifest.xml' in names:
+            kind, manifest = 'apk', 'AndroidManifest.xml'
+            resources = [n for n in names if n == 'resources.arsc']
+        else:
+            return ['no AndroidManifest.xml; not an APK or AAB']
+        dex = [n for n in names if n.endswith('.dex')]
+        native = [n for n in names if n.endswith('.so') and '/arm64-v8a/' in '/' + n]
+        for what, found in (('resource table', resources), ('dex', dex), ('arm64 native libraries', native)):
+            if not found:
+                out.append(f'missing section: {what} (cannot check what is not there)')
+
+        try:
+            data = z.read(manifest)
+            debuggable, perms = (pb_facts if kind == 'aab' else axml_facts)(data)
+        except (Malformed, struct.error, IndexError, UnicodeError) as e:
+            return out + [f'{manifest}: cannot decode manifest ({e})']
+        if debuggable:
+            out.append('manifest: android:debuggable="true"')
+        if INSTALL_PACKAGES in perms:
+            out.append(f'manifest: {INSTALL_PACKAGES}')
+        if INTERNET in perms and not any(declares(m, INTERNET) for m in source_manifests):
+            out.append(f'manifest: {INTERNET}, which the game\'s own manifest does not declare'
+                       + ('' if source_manifests else ' (no --source-manifest given)'))
+
+        for group, markers in ((resources, RESOURCE_MARKERS), (dex, DEX_MARKERS), (native, NATIVE_MARKERS)):
+            for name in group:
                 data = z.read(name)
-                if any(n in data for n in needles):
-                    out.append(f'{what} in {name}')
-                    break
+                for what, marker in markers:
+                    if _has(data, marker):
+                        out.append(f'{what} ({marker!r}) in {name}')
     return out
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('artifact', nargs='+', help='release .apk or .aab')
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('artifact', nargs='*', help='release .apk or .aab')
+    parser.add_argument('--bundle-dir', action='append', default=[],
+                        help='check every .aab in this directory; fails when it has none (repeatable)')
+    parser.add_argument('--fail', action='append', default=[], metavar='REASON',
+                        help='fail with this reason (the build found a release-unsafe setting)')
+    parser.add_argument('--source-manifest', action='append', default=[],
+                        help="the game's own AndroidManifest.xml (repeatable); INTERNET passes only if one declares it")
     args = parser.parse_args(argv)
     bad = False
-    for path in args.artifact:
-        found = findings(path)
+    for reason in args.fail:
+        print(f'android-release-clean: {reason}', file=sys.stderr)
+        bad = True
+    artifacts = list(args.artifact)
+    for d in args.bundle_dir:
+        aabs = sorted(os.path.join(d, n) for n in os.listdir(d) if n.endswith('.aab')) if os.path.isdir(d) else []
+        if not aabs:
+            print(f'android-release-clean: {d}: no .aab produced', file=sys.stderr)
+            bad = True
+        artifacts += aabs
+    if not artifacts and not bad:
+        parser.error('nothing to check: give an artifact or --bundle-dir')
+    for path in artifacts:
+        try:
+            found = findings(path, args.source_manifest)
+        except (OSError, zipfile.BadZipFile) as e:
+            found = [f'cannot read: {e}']
         if found:
             bad = True
             for f in found:

@@ -394,18 +394,9 @@ module GE
             *@extra_defines,
           ].join(' '),
 
-          # Library search paths — SDL3 prebuilt + ge/vendor prebuilt
-          # static libs per SDK slice. Both SDK variants pick from the
-          # parallel directory tree produced by `make prebuild`
-          # (🎯T73.1 / 🎯T73.2).
-          'LIBRARY_SEARCH_PATHS[sdk=iphoneos*]' => [
-            File.join(relative_to_ios(@ge_root), 'vendor/sdl3/lib/ios-arm64'),
-            File.join(relative_to_ios(@ge_root), 'prebuilt/ios-arm64'),
-          ].map { |p| "\"$(SRCROOT)/#{p}\"" }.join(' '),
-          'LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]' => [
-            File.join(relative_to_ios(@ge_root), 'vendor/sdl3/lib/ios-arm64-simulator'),
-            File.join(relative_to_ios(@ge_root), 'prebuilt/ios-arm64-simulator'),
-          ].map { |p| "\"$(SRCROOT)/#{p}\"" }.join(' '),
+          # Library search paths (SDL3 + ge/vendor prebuilt per SDK slice)
+          # are set per configuration below: Debug and Release link
+          # different cooks (🎯T73.1 / 🎯T73.2).
 
           # iOS Simulator on Apple Silicon defaults to dual-arch
           # (arm64 + x86_64); ge's sim prebuilts ship arm64 only, so
@@ -428,7 +419,22 @@ module GE
           # such as Dropship's environment (src/dropship/internal.h), reads it.
           defs = ['$(inherited)', *common_settings['GCC_PREPROCESSOR_DEFINITIONS'].split(' ')]
           defs << 'DEBUG=1' if config.name == 'Debug'
+          # Release TUs see NDEBUG like the cook they link, so headers that
+          # gate on it (box2d's B2_ASSERT hook, ge's dev surfaces) agree
+          # with the archives.
+          defs << 'NDEBUG=1' if config.name != 'Debug'
           config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = defs.join(' ')
+          # Debug links prebuilt/<slice>-debug (cooked without NDEBUG: app
+          # channel, log push, box2d's assert hook), parity with
+          # cmake/android-arm64.cmake. Release links the NDEBUG cook.
+          suffix = (config.name == 'Debug') ? '-debug' : ''
+          %w[ios-arm64 ios-arm64-simulator].each do |slice|
+            sdk = (slice == 'ios-arm64') ? 'iphoneos' : 'iphonesimulator'
+            config.build_settings["LIBRARY_SEARCH_PATHS[sdk=#{sdk}*]"] = [
+              File.join(relative_to_ios(@ge_root), "vendor/sdl3/lib/#{slice}"),
+              File.join(relative_to_ios(@ge_root), "prebuilt/#{slice}#{suffix}"),
+            ].map { |p| "\"$(SRCROOT)/#{p}\"" }.join(' ')
+          end
         end
       end
 
@@ -768,19 +774,28 @@ module GE
             iphonesimulator) KEY=ios-arm64-simulator ;;
             iphoneos|*)      KEY=ios-arm64 ;;
           esac
-          PREBUILT="${GE_ROOT}/prebuilt/${KEY}"
+          # Debug links the -debug cook (LIBRARY_SEARCH_PATHS above);
+          # Release the NDEBUG cook. SDL has one tree per slice.
+          if [ "${CONFIGURATION:-}" = "Debug" ]; then
+            COOK_ARGS=(--debug "$KEY")
+            PREBUILT="${GE_ROOT}/prebuilt/${KEY}-debug"
+          else
+            COOK_ARGS=("$KEY")
+            PREBUILT="${GE_ROOT}/prebuilt/${KEY}"
+          fi
 
           if [ "${GE_SKIP_ENSURE_PREBUILT:-}" = "1" ]; then
             echo "ge: GE_SKIP_ENSURE_PREBUILT=1 — not cooking ${KEY}; verifying only"
           else
             # Xcode exports every build setting to this phase. These three
             # steer clang away from the explicit flags prebuild.sh passes.
-            CLEAN_ENV=(env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET -u MACOSX_DEPLOYMENT_TARGET)
-            echo "ge: ensuring prebuilt cook for ${KEY} (cooks only when stale)…"
-            if ! "${CLEAN_ENV[@]}" "$ENSURE" "$KEY"; then
+            # GE_PREBUILD_DEBUG would cook the debug tree; COOK_ARGS chooses.
+            CLEAN_ENV=(env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET -u MACOSX_DEPLOYMENT_TARGET -u GE_PREBUILD_DEBUG)
+            echo "ge: ensuring prebuilt cook for ${PREBUILT} (cooks only when stale)…"
+            if ! "${CLEAN_ENV[@]}" "$ENSURE" "${COOK_ARGS[@]}"; then
               echo "error: could not cook ${PREBUILT}." >&2
               echo "  Run it by hand to see the full output:" >&2
-              echo "    ${ENSURE} ${KEY}" >&2
+              echo "    ${ENSURE} ${COOK_ARGS[*]}" >&2
               exit 1
             fi
             if ! "${CLEAN_ENV[@]}" "$ENSURE_SDL" "$KEY"; then
@@ -794,8 +809,21 @@ module GE
           echo "ge: verifying prebuilt cook for ${KEY}…"
           if ! python3 "$VERIFY" "$PREBUILT"; then
             echo "error: ${PREBUILT} is not a valid cook." >&2
-            echo "  Cook it with:  ${ENSURE} ${KEY}" >&2
+            echo "  Cook it with:  ${ENSURE} ${COOK_ARGS[*]}" >&2
             exit 1
+          fi
+
+          # A non-Debug configuration must link the NDEBUG cook: no spyder app
+          # channel, dial-in or store test switch in libge.a. This is the iOS
+          # counterpart of the Android release-clean check, and it runs for
+          # every Release build and archive, GE_SKIP_ENSURE_PREBUILT or not.
+          if [ "${CONFIGURATION:-}" != "Debug" ]; then
+            DEV_MARKERS='SPYDER_APP_CHANNEL|SPYDER_DIAL|appchannel: dialing spyder|GE_IAP_MODE'
+            if LC_ALL=C grep -aqE "$DEV_MARKERS" "${PREBUILT}/libge.a"; then
+              echo "error: ${PREBUILT}/libge.a carries development code (${DEV_MARKERS})." >&2
+              echo "  A ${CONFIGURATION} build needs the NDEBUG cook: ${ENSURE} ${KEY}" >&2
+              exit 1
+            fi
           fi
         SH
 

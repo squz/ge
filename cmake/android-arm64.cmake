@@ -76,6 +76,20 @@ if(NOT DEFINED GE_ANDROID_DEBUG_PREBUILT)
         set(GE_ANDROID_DEBUG_PREBUILT OFF)
     endif()
 endif()
+# A release-type variant (AGP passes Debug only for debuggable build types)
+# links the NDEBUG cook, cooked from the current sources: no override may
+# put development code (the spyder app channel, test stores) into it.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(_GE_RELEASE_TYPE OFF)
+else()
+    set(_GE_RELEASE_TYPE ON)
+endif()
+if(_GE_RELEASE_TYPE AND GE_ANDROID_DEBUG_PREBUILT)
+    message(FATAL_ERROR
+        "cmake/android-arm64.cmake: GE_ANDROID_DEBUG_PREBUILT=ON in a ${CMAKE_BUILD_TYPE} build.\n"
+        "A release-type build must link prebuilt/android-arm64 (NDEBUG); the debug cook\n"
+        "carries the spyder app channel. Use a debuggable build type for debug engine code.")
+endif()
 if(GE_ANDROID_DEBUG_PREBUILT)
     set(GE_PREBUILT_DIR "${GE_ROOT}/prebuilt/android-arm64-debug")
 else()
@@ -107,7 +121,12 @@ else()
     set(_GE_MAKE_TARGET "make ge/android-release   (or ge/android-bundle)")
 endif()
 string(REPLACE ";" " " _GE_ENSURE_CMDLINE "${GE_ROOT}/tools/ensure-prebuilt.sh ${_GE_ENSURE_ARGS}")
-if(GE_SKIP_ENSURE_PREBUILT OR "$ENV{GE_SKIP_ENSURE_PREBUILT}" STREQUAL "1")
+if(_GE_RELEASE_TYPE AND (GE_SKIP_ENSURE_PREBUILT OR "$ENV{GE_SKIP_ENSURE_PREBUILT}" STREQUAL "1"))
+    message(FATAL_ERROR
+        "cmake/android-arm64.cmake: GE_SKIP_ENSURE_PREBUILT in a ${CMAKE_BUILD_TYPE} build.\n"
+        "A release-type build links only a cook made from the current ge sources;\n"
+        "a stale cook can predate NDEBUG and carry development code. Unset it.")
+elseif(GE_SKIP_ENSURE_PREBUILT OR "$ENV{GE_SKIP_ENSURE_PREBUILT}" STREQUAL "1")
     message(WARNING
         "ge: GE_SKIP_ENSURE_PREBUILT is set -- NOT checking that\n"
         "  ${GE_PREBUILT_DIR}\n"
@@ -116,8 +135,11 @@ if(GE_SKIP_ENSURE_PREBUILT OR "$ENV{GE_SKIP_ENSURE_PREBUILT}" STREQUAL "1")
 else()
     find_program(_GE_BASH NAMES bash REQUIRED)
     message(STATUS "ge: ensuring prebuilt cook (cooks only when stale): ${_GE_ENSURE_CMDLINE}")
+    # GE_PREBUILD_DEBUG in the environment would turn the release cook into
+    # a debug one (tools/ensure-prebuilt.sh); the build type decides here.
     execute_process(
-        COMMAND "${_GE_BASH}" "${GE_ROOT}/tools/ensure-prebuilt.sh" ${_GE_ENSURE_ARGS}
+        COMMAND "${CMAKE_COMMAND}" -E env --unset=GE_PREBUILD_DEBUG
+                "${_GE_BASH}" "${GE_ROOT}/tools/ensure-prebuilt.sh" ${_GE_ENSURE_ARGS}
         WORKING_DIRECTORY "${GE_ROOT}"
         RESULT_VARIABLE _GE_ENSURE_RC
     )
@@ -175,6 +197,20 @@ if(NOT _GE_COOK_RC EQUAL 0)
         "Run: ${_GE_PREBUILD_HINT}")
 endif()
 set(_GE_PREBUILT_LIBS ge box2d lunasvg_ge plutovg_ge sqlite3_ge lz4_ge liteparser)
+# The release cook must be the NDEBUG one: no app channel, dial-in or store
+# test switch strings in libge.a (tools/check_android_release_clean.py checks
+# the finished APK/AAB for the same).
+if(_GE_RELEASE_TYPE)
+    file(STRINGS "${GE_PREBUILT_DIR}/libge.a" _GE_DEV_STRINGS
+        REGEX "SPYDER_APP_CHANNEL|SPYDER_DIAL|appchannel: dialing spyder|GE_IAP_MODE"
+        LIMIT_COUNT 1)
+    if(_GE_DEV_STRINGS)
+        message(FATAL_ERROR
+            "cmake/android-arm64.cmake: ${GE_PREBUILT_DIR}/libge.a carries development code\n"
+            "  (found: ${_GE_DEV_STRINGS}). A release-type build needs the NDEBUG cook.\n"
+            "Recook: ${GE_ROOT}/tools/prebuild.sh android-arm64")
+    endif()
+endif()
 message(STATUS "ge: prebuilts from ${GE_PREBUILT_DIR}"
     " (debug=${GE_ANDROID_DEBUG_PREBUILT}, cook verified)")
 

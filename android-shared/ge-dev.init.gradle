@@ -16,11 +16,18 @@
 // build type also gets INTERNET from android-shared/src/debug's manifest. A
 // game with its own src/debug/AndroidManifest.xml keeps it and must declare
 // INTERNET there.
+//
+// The dev bridge (ge.GeDevBridge: launch extras and the dial-in address into
+// the process environment) is the debug source set's java, so release
+// builds have none of it. Every build also gets ge-release-check.gradle:
+// release-type variants fail when their APK/AAB carries development
+// machinery.
 def geSpyderDial = (System.getenv('GE_SPYDER_DIAL') ?: '').trim()
-def geDebugManifest = new File(initscript.sourceFile.parentFile, 'src/debug/AndroidManifest.xml')
-// 🎯T254 Dev builds update themselves: ge.GeDevUpdate lives here, in the
-// debug source set only, with REQUEST_INSTALL_PACKAGES in the debug manifest.
-def geDebugJava = new File(initscript.sourceFile.parentFile, 'src/debug/java')
+def geShared = initscript.sourceFile.parentFile
+def geDebugManifest = new File(geShared, 'src/debug/AndroidManifest.xml')
+// 🎯T254 Dev builds update themselves: ge.GeDevUpdate lives in the debug
+// source set (with ge.GeDevBridge), with REQUEST_INSTALL_PACKAGES in the
+// debug manifest.
 // GE_DEV_VERSION_CODE (Module.mk: seconds since 2024-01-01 UTC) is the debug
 // build's versionCode, so every dev build is newer than the one before it and
 // a published build is always an upgrade of what a phone runs. Release and
@@ -29,6 +36,8 @@ def geDevVersionCode = (System.getenv('GE_DEV_VERSION_CODE') ?: '').trim()
 
 allprojects {
     pluginManager.withPlugin('com.android.application') {
+        project.apply from: new File(geShared, 'ge-release-check.gradle')
+        android.sourceSets.debug.java.srcDir(new File(geShared, 'src/debug/java'))
         def own = project.file('src/debug/AndroidManifest.xml')
         if (own.exists()) {
             logger.warn("ge: ${own} exists; the debug build needs INTERNET for the spyder app channel, " +
@@ -37,7 +46,6 @@ allprojects {
         } else {
             android.sourceSets.debug.manifest.srcFile(geDebugManifest)
         }
-        android.sourceSets.debug.java.srcDir(geDebugJava)
         if (!geDevVersionCode.isEmpty()) {
             if (!(geDevVersionCode ==~ /[1-9][0-9]{0,9}/) || geDevVersionCode.toLong() > 2100000000L) {
                 throw new GradleException("GE_DEV_VERSION_CODE must be a positive versionCode, got '${geDevVersionCode}'")

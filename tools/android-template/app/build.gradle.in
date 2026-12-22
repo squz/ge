@@ -120,12 +120,21 @@ android {
                 java.exclude 'ge/IapBridge.java'
             }
         }
+        // Development-only bridge (spyder launch extras, dial-in address):
+        // debug builds only, so a release build carries none of it.
+        debug {
+            java.srcDirs += ["${rootDir}/__GE_REL__/android-shared/src/debug/java"]
+        }
     }
 
     lint {
         abortOnError = false
     }
 }
+
+// Release-type variants fail when their APK/AAB carries ge development
+// machinery (debuggable, dial-in address, dev bridge, app channel, …).
+apply from: "${rootDir}/__GE_REL__/android-shared/ge-release-check.gradle"
 
 // Sync game data into APK assets before building.
 //

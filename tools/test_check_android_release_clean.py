@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 # Copyright 2026 Marcelo Cantos
 # SPDX-License-Identifier: Apache-2.0
-"""A release artifact carrying any development marker fails the check."""
+"""A release artifact carrying any development marker fails the check.
+
+Manifests are encoded here the way Android tooling writes them (binary XML
+for an APK, aapt2 protobuf XML for an AAB) so the decoders are exercised,
+not a byte search.
+"""
 
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -12,16 +18,118 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_android_release_clean as clean  # noqa: E402
 
-CLEAN_APK = {
-    'AndroidManifest.xml': 'android.permission.INTERNET'.encode('utf-16-le'),
-    'resources.arsc': 'app_name'.encode('utf-16-le'),
-    'classes.dex': b'Lge/GeActivity;',
-    'lib/arm64-v8a/libmain.so': b'\x7fELF release',
-}
+INTERNET = 'android.permission.INTERNET'
+INSTALL = 'android.permission.REQUEST_INSTALL_PACKAGES'
 
 
-def artifact(files):
-    fd, path = tempfile.mkstemp(suffix='.apk')
+# ── encoders ──────────────────────────────────────────────────────────
+
+def axml(debuggable=None, perms=()):
+    """Binary XML: <manifest><application [debuggable]/><uses-permission name=…/>…</manifest>."""
+    strings = ['manifest', 'application', 'uses-permission', 'debuggable', 'name'] + list(perms)
+    idx = {s: i for i, s in enumerate(strings)}
+    # String pool, UTF-16.
+    body = b''
+    offs = []
+    for s in strings:
+        offs.append(len(body))
+        enc = s.encode('utf-16-le')
+        body += struct.pack('<H', len(s)) + enc + b'\0\0'
+    while len(body) % 4:
+        body += b'\0'
+    hsize = 28
+    str_start = hsize + 4 * len(strings)
+    pool = struct.pack('<HHIIIIII', 0x0001, hsize, str_start + len(body), len(strings), 0, 0, str_start, 0)
+    pool += struct.pack(f'<{len(strings)}I', *offs) + body
+    # Resource map: indices 0..4 → ids for 'debuggable' (3) and 'name' (4).
+    ids = [0, 0, 0, clean.ATTR_DEBUGGABLE, clean.ATTR_NAME]
+    resmap = struct.pack('<HHI', 0x0180, 8, 8 + 4 * len(ids)) + struct.pack(f'<{len(ids)}I', *ids)
+
+    def start(name, attrs):
+        ext = struct.pack('<IIHHHHHH', 0xFFFFFFFF, idx[name], 20, 20, len(attrs), 0, 0, 0)
+        a = b''
+        for aname, raw, vtype, vdata in attrs:
+            a += struct.pack('<IIIHBBI', 0xFFFFFFFF, idx[aname], raw, 8, 0, vtype, vdata)
+        chunk = ext + a
+        return struct.pack('<HHIII', 0x0102, 16, 16 + len(chunk), 1, 0xFFFFFFFF) + chunk
+
+    def end(name):
+        return struct.pack('<HHIIIII', 0x0103, 16, 24, 1, 0xFFFFFFFF, 0xFFFFFFFF, idx[name])
+
+    xml = start('manifest', [])
+    app_attrs = [] if debuggable is None else [('debuggable', 0xFFFFFFFF, 0x12, 0xFFFFFFFF if debuggable else 0)]
+    xml += start('application', app_attrs) + end('application')
+    for p in perms:
+        xml += start('uses-permission', [('name', idx[p], 0x03, idx[p])]) + end('uses-permission')
+    xml += end('manifest')
+    rest = pool + resmap + xml
+    return struct.pack('<HHI', 0x0003, 8, 8 + len(rest)) + rest
+
+
+def _v(n):
+    out = b''
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out += bytes([b | 0x80])
+        else:
+            return out + bytes([b])
+
+
+def _f(num, payload):
+    return _v(num << 3 | 2) + _v(len(payload)) + payload
+
+
+def _fv(num, value):
+    return _v(num << 3) + _v(value)
+
+
+def pbxml(debuggable=None, perms=()):
+    """aapt2 XmlNode: same tree as axml()."""
+    def element(name, attrs=b'', children=()):
+        e = _f(3, name.encode()) + attrs
+        for c in children:
+            e += _f(5, c)
+        return _f(1, e)  # XmlNode.element
+
+    app_attrs = b''
+    if debuggable is not None:
+        prim = _fv(8, 1 if debuggable else 0)
+        item = _f(7, prim)
+        app_attrs = _f(4, _f(2, b'debuggable') + _fv(5, clean.ATTR_DEBUGGABLE) + _f(6, item))
+    children = [element('application', app_attrs)]
+    for p in perms:
+        children.append(element('uses-permission',
+                                _f(4, _f(2, b'name') + _fv(5, clean.ATTR_NAME) + _f(3, p.encode()))))
+    return element('manifest', b'', children)
+
+
+def apk(debuggable=None, perms=(), extra=None):
+    files = {
+        'AndroidManifest.xml': axml(debuggable, perms),
+        'resources.arsc': 'app_name'.encode('utf-16-le'),
+        'classes.dex': b'Lge/GeActivity; ge.GeDevBridge',
+        'lib/arm64-v8a/libmain.so': b'\x7fELF release _ZN2ge10appchannel6activeEv',
+    }
+    files.update(extra or {})
+    return files
+
+
+def aab(debuggable=None, perms=(), extra=None):
+    files = {
+        'base/manifest/AndroidManifest.xml': pbxml(debuggable, perms),
+        'base/resources.pb': b'app_name',
+        'base/dex/classes.dex': b'Lge/GeActivity;',
+        'base/lib/arm64-v8a/libmain.so': b'\x7fELF release',
+        'BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/libmain.so.sym': b'SPYDER_APP_CHANNEL',
+    }
+    files.update(extra or {})
+    return files
+
+
+def artifact(files, suffix):
+    fd, path = tempfile.mkstemp(suffix=suffix)
     os.close(fd)
     with zipfile.ZipFile(path, 'w') as z:
         for name, data in files.items():
@@ -30,38 +138,111 @@ def artifact(files):
 
 
 class ReleaseCleanTest(unittest.TestCase):
-    def check(self, files):
-        path = artifact(files)
+    def check(self, files, suffix='.apk', manifests=()):
+        path = artifact(files, suffix)
         try:
-            return clean.main([path])
+            argv = [path]
+            for m in manifests:
+                argv += ['--source-manifest', m]
+            return clean.main(argv)
         finally:
             os.unlink(path)
 
+    def source_manifest(self, perms=()):
+        fd, path = tempfile.mkstemp(suffix='.xml')
+        with os.fdopen(fd, 'w') as f:
+            f.write('<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                    '<!-- <uses-permission android:name="android.permission.INTERNET"/> -->\n')
+            for p in perms:
+                f.write(f'  <uses-permission android:name="{p}" />\n')
+            f.write('</manifest>\n')
+        self.addCleanup(os.unlink, path)
+        return path
+
+    def test_decoders_read_what_the_encoders_wrote(self):
+        for dbg in (None, False, True):
+            self.assertEqual(clean.axml_facts(axml(dbg, [INTERNET])), (bool(dbg), {INTERNET}))
+            self.assertEqual(clean.pb_facts(pbxml(dbg, [INTERNET])), (bool(dbg), {INTERNET}))
+
     def test_clean_release_passes(self):
-        self.assertEqual(self.check(CLEAN_APK), 0)
+        self.assertEqual(self.check(apk(debuggable=False)), 0)
+        self.assertEqual(self.check(aab(), '.aab'), 0)
+
+    def test_bundle_dir_checks_every_aab_and_needs_one(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: [os.unlink(os.path.join(d, n)) for n in os.listdir(d)] and None or os.rmdir(d))
+        self.assertEqual(clean.main(['--bundle-dir', d]), 1)
+        good = artifact(aab(), '.aab')
+        os.replace(good, os.path.join(d, 'app-release.aab'))
+        self.assertEqual(clean.main(['--bundle-dir', d]), 0)
+        bad = artifact(aab(debuggable=True), '.aab')
+        os.replace(bad, os.path.join(d, 'other.aab'))
+        self.assertEqual(clean.main(['--bundle-dir', d]), 1)
+        self.assertEqual(clean.main(['--bundle-dir', os.path.join(d, 'absent')]), 1)
+
+    def test_fail_reason_fails_a_clean_artifact(self):
+        path = artifact(apk(debuggable=False), '.apk')
+        self.addCleanup(os.unlink, path)
+        self.assertEqual(clean.main([path]), 0)
+        self.assertEqual(clean.main(['--fail', 'GE_SKIP_ENSURE_PREBUILT=1 is set', path]), 1)
+
+    def test_missing_artifact_fails(self):
+        self.assertEqual(clean.main(['/nonexistent/app-release.apk']), 1)
+
+    def test_debuggable_fails(self):
+        self.assertEqual(self.check(apk(debuggable=True)), 1)
+        self.assertEqual(self.check(aab(debuggable=True), '.aab'), 1)
+
+    def test_internet_only_when_the_game_declares_it(self):
+        self.assertEqual(self.check(apk(perms=[INTERNET])), 1)
+        self.assertEqual(self.check(aab(perms=[INTERNET]), '.aab'), 1)
+        commented = self.source_manifest()
+        self.assertEqual(self.check(apk(perms=[INTERNET]), manifests=[commented]), 1)
+        own = self.source_manifest([INTERNET])
+        self.assertEqual(self.check(apk(perms=[INTERNET]), manifests=[commented, own]), 0)
+        self.assertEqual(self.check(aab(perms=[INTERNET]), '.aab', manifests=[own]), 0)
+
+    def test_install_permission_fails(self):
+        self.assertEqual(self.check(apk(perms=[INSTALL])), 1)
+        self.assertEqual(self.check(aab(perms=[INSTALL]), '.aab'), 1)
 
     def test_each_marker_fails(self):
         cases = {
             'dial resource (APK, UTF-16)': ('resources.arsc', 'ge_spyder_dial'.encode('utf-16-le')),
-            'dial resource (AAB, UTF-8)': ('base/resources.pb', b'ge_spyder_dial'),
-            'install permission (APK)': ('AndroidManifest.xml',
-                                         'android.permission.REQUEST_INSTALL_PACKAGES'.encode('utf-16-le')),
-            'install permission (AAB)': ('base/manifest/AndroidManifest.xml',
-                                         b'android.permission.REQUEST_INSTALL_PACKAGES'),
+            'dev bridge class': ('classes2.dex', b'Lge/GeDevBridge;'),
             'updater class': ('classes2.dex', b'Lge/GeDevUpdate;'),
-            'app channel native code': ('lib/arm64-v8a/libmain.so',
-                                        b'appchannel: dialing spyder app-channel {}:{}'),
+            'launch extra constant (R8-renamed class)': ('classes.dex', b'Lb/a; SPYDER_APP_CHANNEL'),
+            'dial constant': ('classes.dex', b'SPYDER_DIAL'),
+            'channel log line': ('lib/arm64-v8a/libmain.so', b'appchannel: dialing spyder app-channel {}:{}'),
+            'channel env, log line renamed': ('lib/arm64-v8a/libmain.so', b'SPYDER_APP_CHANNEL'),
+            'store test switch': ('lib/arm64-v8a/libmain.so', b'GE_IAP_MODE'),
+            'dial identity env': ('lib/arm64-v8a/libgame.so', b'GE_BUNDLE_ID'),
         }
         for label, (name, data) in cases.items():
             with self.subTest(label):
-                files = dict(CLEAN_APK)
+                files = apk()
                 files[name] = files.get(name, b'') + data
                 self.assertEqual(self.check(files), 1, label)
+        with self.subTest('dial resource (AAB)'):
+            self.assertEqual(self.check(aab(extra={'base/resources.pb': b'ge_spyder_dial'}), '.aab'), 1)
+
+    def test_missing_sections_fail(self):
+        for drop in ('resources.arsc', 'classes.dex', 'lib/arm64-v8a/libmain.so'):
+            with self.subTest(drop):
+                files = apk()
+                del files[drop]
+                self.assertEqual(self.check(files), 1, drop)
+        files = apk()
+        files['AndroidManifest.xml'] = b'not xml'
+        self.assertEqual(self.check(files), 1)
+        files = apk()
+        del files['AndroidManifest.xml']
+        self.assertEqual(self.check(files), 1)
 
     def test_marker_outside_its_file_class_is_ignored(self):
-        # A game's own asset that happens to mention the name is not a leak.
-        files = dict(CLEAN_APK)
-        files['assets/data/notes.txt'] = b'ge_spyder_dial REQUEST_INSTALL_PACKAGES'
+        # A game's own asset that happens to mention the name is not a leak,
+        # nor are Play's debug-symbol uploads.
+        files = apk(extra={'assets/data/notes.txt': b'ge_spyder_dial SPYDER_APP_CHANNEL'})
         self.assertEqual(self.check(files), 0)
 
 

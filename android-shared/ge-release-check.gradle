@@ -1,0 +1,66 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+//
+// Release cleanliness, enforced by Gradle itself (🎯T253). Applied to a ge
+// Android application project, from its app/build.gradle (template) and from
+// ge-dev.init.gradle (every make-driven build), so it runs whatever started
+// the build: make, ./gradlew, Android Studio or CI.
+//
+// Every variant whose build type is `release` or not debuggable -- any custom
+// release-like type, every flavour -- gets geReleaseClean<Variant>, which runs
+// tools/check_android_release_clean.py on the exact APK and AAB that variant
+// produced, and assemble<Variant> / bundle<Variant> fail when it fails. The
+// game's own manifests for the variant are passed so INTERNET passes only
+// when the game declares it.
+
+def geRoot = buildscript.sourceFile.parentFile.parentFile
+def geCheck = new File(geRoot, 'tools/check_android_release_clean.py')
+
+if (project.extensions.extraProperties.has('geReleaseCheckApplied')) {
+    return
+}
+project.extensions.extraProperties.set('geReleaseCheckApplied', true)
+
+// Configuration-cache safe: the Exec tasks get plain strings and files at
+// configuration time, and no closure runs at execution time (a closure would
+// capture the project). A missing APK fails the checker ("cannot read"); a
+// bundle directory without an .aab fails it too (--bundle-dir).
+// GE_SKIP_ENSURE_PREBUILT=1 lets a stale cook link. cmake/android-arm64.cmake
+// refuses it in a release type, but only when CMake reconfigures; Gradle
+// reads it on every build (a tracked input of the configuration cache).
+def geUnsafeEnv = ['GE_SKIP_ENSURE_PREBUILT'].findAll {
+    providers.environmentVariable(it).getOrElse('').trim() == '1'
+}.collectMany { ['--fail', "${it}=1 is set; a release build links only a cook checked against the ge sources".toString()] }
+
+android.applicationVariants.all { variant ->
+    // A debuggable build type is a dev build, except `release`: a release
+    // made debuggable is still checked, and fails on android:debuggable.
+    if (variant.buildType.debuggable && variant.buildType.name != 'release') {
+        return
+    }
+    def cap = variant.name.capitalize()
+    def manifestArgs = variant.sourceSets.collect { it.manifestFile }
+            .findAll { it.exists() }
+            .collectMany { ['--source-manifest', it.absolutePath] }
+    def apks = variant.outputs.collect { it.outputFile.absolutePath }
+
+    def apkCheck = tasks.register("geReleaseClean${cap}Apk", Exec) {
+        group = 'verification'
+        description = "Fails when the ${variant.name} APK carries ge development machinery"
+        dependsOn variant.packageApplicationProvider
+        commandLine(['python3', geCheck.absolutePath] + geUnsafeEnv + apks + manifestArgs)
+    }
+    variant.assembleProvider.configure { dependsOn apkCheck }
+
+    // The AAB comes from sign<Variant>Bundle (FinalizeBundleTask) whether or
+    // not a key is set, into build/outputs/bundle/<variant>/; bundle<Variant>
+    // is the lifecycle task users run.
+    def bundleDir = new File(project.buildDir, "outputs/bundle/${variant.name}").absolutePath
+    def aabCheck = tasks.register("geReleaseClean${cap}Bundle", Exec) {
+        group = 'verification'
+        description = "Fails when the ${variant.name} AAB carries ge development machinery"
+        dependsOn "sign${cap}Bundle"
+        commandLine(['python3', geCheck.absolutePath, '--bundle-dir', bundleDir] + geUnsafeEnv + manifestArgs)
+    }
+    tasks.matching { it.name == "bundle${cap}" }.configureEach { dependsOn aabCheck }
+}

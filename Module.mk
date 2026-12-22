@@ -900,6 +900,12 @@ else \
 fi
 endef
 
+# Release lanes always cook-check the NDEBUG tree: neither skipping the check
+# nor GE_PREBUILD_DEBUG (which would cook the debug tree instead) applies.
+define ge/ensure-prebuilt-release
+env -u GE_PREBUILD_DEBUG $(ge)/tools/ensure-prebuilt.sh $(1)
+endef
+
 # The iOS lanes link vendor/sdl3/lib/<platform> through xcodebuild's
 # LIBRARY_SEARCH_PATHS (tools/ios-build/build_project.rb), not through make
 # prerequisites, so they ask for the cook explicitly — same shape as
@@ -939,7 +945,7 @@ ge/ios: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
-	$(call ge/ensure-prebuilt,ios-arm64-simulator)
+	$(call ge/ensure-prebuilt,--debug ios-arm64-simulator)
 	$(call ge/ensure-sdl,ios-arm64-simulator)
 	bundle exec ruby ios/project.rb --simulator
 	cd ios && xcodebuild \
@@ -1155,7 +1161,7 @@ ge/ios-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
-	$(call ge/ensure-prebuilt,ios-arm64-simulator)
+	$(call ge/ensure-prebuilt-release,ios-arm64-simulator)
 	$(call ge/ensure-sdl,ios-arm64-simulator)
 	bundle exec ruby ios/project.rb --simulator
 	cd ios && xcodebuild \
@@ -1177,7 +1183,7 @@ ge/ios-project: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
-	$(call ge/ensure-prebuilt,ios-arm64)
+	$(call ge/ensure-prebuilt-release,ios-arm64)
 	$(call ge/ensure-sdl,ios-arm64)
 	bundle exec ruby ios/project.rb
 
@@ -1193,7 +1199,7 @@ ge/ios-device-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
-	$(call ge/ensure-prebuilt,ios-arm64)
+	$(call ge/ensure-prebuilt-release,ios-arm64)
 	$(call ge/ensure-sdl,ios-arm64)
 	bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
@@ -1218,7 +1224,7 @@ ge/ios-device: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
-	$(call ge/ensure-prebuilt,ios-arm64)
+	$(call ge/ensure-prebuilt,--debug ios-arm64)
 	$(call ge/ensure-sdl,ios-arm64)
 	@if [ "$(REGISTER_DEVICES)" = "1" ]; then \
 	    $(MAKE) ge/ios-register-devices; \
@@ -1242,7 +1248,7 @@ ge/ios-device-release-dev: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
-	$(call ge/ensure-prebuilt,ios-arm64)
+	$(call ge/ensure-prebuilt-release,ios-arm64)
 	$(call ge/ensure-sdl,ios-arm64)
 	GE_IOS_SIGNING=development bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
@@ -1283,13 +1289,12 @@ ge/android-release: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_
 	    echo "android/ not found — run 'make ge/android-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
-	$(call ge/ensure-prebuilt,android-arm64)
+	$(call ge/ensure-prebuilt-release,android-arm64)
 	@rm -f android/app/build/outputs/apk/release/app-release.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
-	cd android && ./gradlew assembleRelease
+	cd android && env -u GE_PREBUILD_DEBUG -u GE_SKIP_ENSURE_PREBUILT ./gradlew $(ge/GRADLE_INIT) assembleRelease
 	@apk=android/app/build/outputs/apk/release/app-release.apk; \
 	[ -f "$$apk" ] || apk=android/app/build/outputs/apk/release/app-release-unsigned.apk; \
 	$(ge/check-identity) --lane store android-apk "$$apk"
-	@python3 $(ge)/tools/check_android_release_clean.py android/app/build/outputs/apk/release/app-release*.apk
 	@echo "APK: android/app/build/outputs/apk/release/app-release-unsigned.apk"
 
 # Release flags, dev identity (🎯T252): what lab and matrix cells install when
@@ -1302,8 +1307,8 @@ ge/android-release-dev: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/
 	    echo "android/ not found — run 'make ge/android-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
-	$(call ge/ensure-prebuilt,android-arm64)
-	cd android && ./gradlew assembleReleaseDev
+	$(call ge/ensure-prebuilt-release,android-arm64)
+	cd android && env -u GE_PREBUILD_DEBUG -u GE_SKIP_ENSURE_PREBUILT ./gradlew $(ge/GRADLE_INIT) assembleReleaseDev
 	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/releaseDev/app-releaseDev.apk
 	@echo "APK: android/app/build/outputs/apk/releaseDev/app-releaseDev.apk ($(APP_ID).dev)"
 
@@ -1313,11 +1318,10 @@ ge/android-release-dev: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/
 # See docs/android-release.md.
 .PHONY: ge/android-bundle
 ge/android-bundle: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES)
-	$(call ge/ensure-prebuilt,android-arm64)
-	@$(ge)/tools/android-with-upload-key.sh --require ./gradlew :app:bundleRelease
+	$(call ge/ensure-prebuilt-release,android-arm64)
+	@env -u GE_PREBUILD_DEBUG -u GE_SKIP_ENSURE_PREBUILT $(ge)/tools/android-with-upload-key.sh --require ./gradlew $(ge/GRADLE_INIT) :app:bundleRelease
 	@python3 $(ge)/tools/check_android_config.py android/app/build/outputs/bundle/release/app-release.aab
 	@$(ge/check-identity) --lane store android-aab android/app/build/outputs/bundle/release/app-release.aab
-	@python3 $(ge)/tools/check_android_release_clean.py android/app/build/outputs/bundle/release/app-release.aab
 	@echo "AAB: android/app/build/outputs/bundle/release/app-release.aab"
 
 # ────────────────────────────────────────────────
