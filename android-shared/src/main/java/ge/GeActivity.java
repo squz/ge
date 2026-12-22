@@ -407,11 +407,13 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // onNewIntent. The queue is bounded so a flood of intents cannot grow it.
     private static final java.util.ArrayDeque<String> incomingLinks = new java.util.ArrayDeque<>();
     private static final int MAX_QUEUED_LINKS = 8;
+    // Any other app can send a VIEW intent; no link a game handles is longer.
+    private static final int MAX_LINK_CHARS = 2048;
 
     private static void queueLink(Intent intent) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
         String link = intent.getDataString();
-        if (link == null) return;
+        if (link == null || link.length() > MAX_LINK_CHARS) return;
         synchronized (incomingLinks) {
             if (incomingLinks.size() < MAX_QUEUED_LINKS) incomingLinks.add(link);
         }
