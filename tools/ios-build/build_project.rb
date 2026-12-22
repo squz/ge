@@ -288,7 +288,8 @@ module GE
           raise ArgumentError,
                 "development signing does not say what the build is for. Set GE_IOS_PURPOSE=dev for an install " \
                 "on your own devices (id #{@store_bundle_id}#{DEV_BUNDLE_SUFFIX}), or GE_IOS_PURPOSE=store for an " \
-                "archive or export (id #{@store_bundle_id}). Signing alone cannot tell them apart."
+                "archive or export (id #{@store_bundle_id}). Signing alone cannot tell them apart. If " \
+                "GE_IOS_SIGNING=development is only left over in your shell, unset it."
         end
         sym = raw.to_sym
         unless %i[store dev].include?(sym)

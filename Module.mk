@@ -1230,6 +1230,9 @@ ge/ios-device-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 # fails here, naming the cause, not in Xcode's export ("App record with bundle
 # identifier ....dev not found"). Build number: whatever ios/project.rb sets.
 ge/IOS_ARCHIVE ?= ios/archive/$(APP_BIN_NAME).xcarchive
+# project.rb writes GE_IOS_XCODEPROJ when set (a game keeps a store project apart
+# from the dev one so parallel targets cannot clobber each other); archive that file.
+ge/IOS_STORE_XCODEPROJ = $(if $(strip $(GE_IOS_XCODEPROJ)),$(strip $(GE_IOS_XCODEPROJ)),$(APP_BIN_NAME).xcodeproj)
 .PHONY: ge/ios-archive
 ge/ios-archive: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	@if [ ! -d ios ]; then \
@@ -1241,13 +1244,33 @@ ge/ios-archive: $(APP_SHADERS) $(ge/RENDER_SHADERS)
 	rm -rf "$(ge/IOS_ARCHIVE)"
 	GE_IOS_PURPOSE=store bundle exec ruby ios/project.rb
 	cd ios && xcodebuild \
-	    -project $(APP_BIN_NAME).xcodeproj -scheme $(APP_BIN_NAME) \
+	    -project $(ge/IOS_STORE_XCODEPROJ) -scheme $(APP_BIN_NAME) \
 	    -configuration Release -destination "generic/platform=iOS" \
 	    -derivedDataPath build-archive \
-	    -allowProvisioningUpdates \
+	    -allowProvisioningUpdates $(ge/IOS_XCODEBUILD_EXTRA) \
 	    -archivePath "$(abspath $(ge/IOS_ARCHIVE))" \
 	    archive
 	@$(ge/check-identity) --lane store ios-xcarchive "$(ge/IOS_ARCHIVE)"
+
+# ── iOS store export (🎯T252) ─────────────────────────────────────────
+# `make ge/ios-export` archives the store app and exports it, through
+# tools/ios-export.sh: the archive's id is read back before xcodebuild
+# -exportArchive runs and any .ipa it writes is read back after. The options
+# plist decides whether that uploads (`destination upload`) or only exports.
+# This is the only way a game exports: tools/check_ios_upload_paths.py fails a
+# repo that calls -exportArchive anywhere else.
+ge/IOS_EXPORT_OPTIONS ?= ios/export-options.plist
+ge/IOS_EXPORT_PATH    ?= ios/export
+# Extra xcodebuild arguments for the archive and the export (an App Store
+# Connect API key's -authenticationKey* flags). Set it on the command line of
+# the one invocation that needs it, not in the Makefile: a cv lane that runs
+# `make ge/ios-archive` would pick it up too.
+ge/IOS_XCODEBUILD_EXTRA ?=
+.PHONY: ge/ios-export
+ge/ios-export: ge/ios-archive
+	$(ge)/tools/ios-export.sh --app-id "$(APP_ID)" --archive "$(abspath $(ge/IOS_ARCHIVE))" \
+	    --export-path "$(ge/IOS_EXPORT_PATH)" --options "$(ge/IOS_EXPORT_OPTIONS)" \
+	    -- $(ge/IOS_XCODEBUILD_EXTRA)
 
 # ── iOS physical-device DEVELOPMENT build (deploy to your own devices) ─
 # `make ge/ios-device` builds a Debug, development-signed .app for installing
