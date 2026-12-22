@@ -130,15 +130,35 @@ module GE
         display_name: nil,
         team_id: ENV.fetch('APPLE_TEAM_ID'),
         signing_profile: nil,
-        # Device signing mode:
+        # Device signing mode — how the build is signed, nothing more:
         #   :appstore (default) — Manual + match AppStore profile + Apple
         #     Distribution (Squz). For release/TestFlight via gym.
-        #   :development — Automatic + Apple Development. For installing on a
-        #     developer's own registered test devices; pair the build with
-        #     `xcodebuild -allowProvisioningUpdates`. Per-developer cert, no
-        #     match. Resolved from GE_IOS_SIGNING when not passed explicitly,
-        #     so the dev make-lane just sets the env (no consumer edit).
+        #   :development — Automatic + Apple Development. Per-developer cert,
+        #     no match; pair the build with `xcodebuild
+        #     -allowProvisioningUpdates`. Used to install on a developer's own
+        #     registered test devices, and to archive for the store on a
+        #     machine with no match profile (the export re-signs it).
+        #     Resolved from GE_IOS_SIGNING when not passed explicitly.
         signing: nil,
+        # What the build is FOR (🎯T252). The app's identity (bundle id, name,
+        # icon, entitlements) follows this and never the signing mode, because
+        # both purposes can be development-signed:
+        #   :store — a build that is archived, exported or shipped. Store id,
+        #     name, icon and the game's full entitlements. Default whenever
+        #     signing is :appstore.
+        #   :dev   — a dev install beside the store app: `<id>.dev`, "<name>
+        #     Dev", the badged icon, identity-bound entitlements dropped.
+        #     Needs :development signing.
+        # Resolved from GE_IOS_PURPOSE (store | dev) when not passed. A lane
+        # that signs for development must state it: development signing alone
+        # says nothing about what the build is for, and guessing wrong either
+        # way ships the wrong app (a dev id to the store, or a store id over
+        # the owner's installed app).
+        purpose: nil,
+        # Optional: the xcodeproj file name, relative to ios/ (default
+        # "<app_name>.xcodeproj", or GE_IOS_XCODEPROJ). A lane that needs a dev
+        # and a store project side by side names one of them.
+        xcodeproj: nil,
         # The game's entitlements file, path relative to ios/ (or absolute).
         # Wired to CODE_SIGN_ENTITLEMENTS on every configuration. Development
         # signing (🎯T252) wires a derived copy instead, with the store app's
@@ -175,18 +195,20 @@ module GE
         unless %i[appstore development].include?(@signing)
           raise ArgumentError, "signing must be :appstore or :development (got #{@signing})"
         end
-        # 🎯T252 Dev identity. A development-signed build is installed from a
-        # developer machine, so it gets its own id, name and icon and sits
-        # beside the App Store app instead of replacing it. App Store signing
-        # keeps the store values. Derived here so no game configures it.
-        @bundle_id = @signing == :development ? "#{bundle_id}#{DEV_BUNDLE_SUFFIX}" : bundle_id
-        @display_name = @signing == :development ? "#{@store_display_name}#{DEV_NAME_SUFFIX}" : @store_display_name
+        @purpose = resolve_purpose(purpose)
+        # 🎯T252 Identity follows the build's purpose, stated by the lane. A
+        # dev install gets its own id, name and icon and sits beside the App
+        # Store app instead of replacing it; a store build (archive, export,
+        # ship) keeps the store values whatever it is signed with. Derived
+        # here so no game configures it.
+        @bundle_id = dev? ? "#{bundle_id}#{DEV_BUNDLE_SUFFIX}" : bundle_id
+        @display_name = dev? ? "#{@store_display_name}#{DEV_NAME_SUFFIX}" : @store_display_name
         @app_icon_name = STORE_APP_ICON_NAME
-        if @signing == :development && !@bundle_id.end_with?(DEV_BUNDLE_SUFFIX)
-          raise ArgumentError, "development signing must produce a #{DEV_BUNDLE_SUFFIX} bundle id (got #{@bundle_id})"
+        if dev? && !@bundle_id.end_with?(DEV_BUNDLE_SUFFIX)
+          raise ArgumentError, "a dev build must produce a #{DEV_BUNDLE_SUFFIX} bundle id (got #{@bundle_id})"
         end
-        if @signing == :appstore && @bundle_id != bundle_id
-          raise ArgumentError, "App Store signing must keep the store bundle id #{bundle_id} (got #{@bundle_id})"
+        if !dev? && @bundle_id != bundle_id
+          raise ArgumentError, "a store build must keep the store bundle id #{bundle_id} (got #{@bundle_id})"
         end
         @deployment_target = deployment_target
         @device_family = device_family
@@ -212,9 +234,14 @@ module GE
         @game_sources_abs = game_sources.map { |p| File.expand_path(p, @project_root) }
         @resources = resources # array of relative-to-project_root paths (files or dirs)
 
-        @xcodeproj_path = File.join(@ios_dir, "#{@app_name}.xcodeproj")
+        xcodeproj ||= ENV['GE_IOS_XCODEPROJ'].to_s.strip
+        xcodeproj = "#{@app_name}.xcodeproj" if xcodeproj.empty?
+        @xcodeproj_path = File.expand_path(xcodeproj, @ios_dir)
+        unless File.dirname(@xcodeproj_path) == @ios_dir
+          raise ArgumentError, "the xcodeproj sits in #{@ios_dir} so SRCROOT stays there (got #{@xcodeproj_path})"
+        end
 
-        if @signing == :development
+        if dev?
           # The badged icon is generated by `make ge/app-icons` (icon-gen
           # --badge). A game with no icons/icon.svg has none, and keeps the
           # store icon; the name still tells the two apps apart.
@@ -242,7 +269,37 @@ module GE
         puts "Generated #{@xcodeproj_path}"
       end
 
+      def purpose
+        @purpose
+      end
+
       private
+
+      def dev?
+        @purpose == :dev
+      end
+
+      # ── identity follows purpose (🎯T252) ───────────────────────────────
+
+      def resolve_purpose(purpose)
+        raw = purpose || (ENV['GE_IOS_PURPOSE'].to_s.strip.empty? ? nil : ENV['GE_IOS_PURPOSE'].strip)
+        if raw.nil?
+          return :store if @signing == :appstore
+          raise ArgumentError,
+                "development signing does not say what the build is for. Set GE_IOS_PURPOSE=dev for an install " \
+                "on your own devices (id #{@store_bundle_id}#{DEV_BUNDLE_SUFFIX}), or GE_IOS_PURPOSE=store for an " \
+                "archive or export (id #{@store_bundle_id}). Signing alone cannot tell them apart."
+        end
+        sym = raw.to_sym
+        unless %i[store dev].include?(sym)
+          raise ArgumentError, "purpose must be :store or :dev (got #{raw})"
+        end
+        if sym == :dev && @signing != :development
+          raise ArgumentError, "a dev build needs development signing (got #{@signing}); " \
+                               "App Store signing cannot install on a developer's devices"
+        end
+        sym
+      end
 
       # ── dev identity (🎯T252) ───────────────────────────────────────────
 
@@ -261,7 +318,7 @@ module GE
 
       def write_dev_info_plist!
         @dev_info_plist = nil
-        return unless @signing == :development
+        return unless dev?
         # No plist yet means a project that cannot build anyway; leave that
         # failure to Xcode's own message.
         return unless File.file?(@info_plist)
@@ -280,10 +337,10 @@ module GE
       # a `.dev` install claiming them too would fight the store app for them.
       # So a development build is signed with a derived copy that drops
       # DEV_DROPPED_ENTITLEMENTS, or with the game's own `dev_entitlements:`.
-      # App Store signing uses the game's file as it is.
+      # A store build uses the game's file as it is, whatever it is signed with.
       def write_dev_entitlements!
         @dev_entitlements = nil
-        return unless @signing == :development
+        return unless dev?
         if @dev_entitlements_src
           raise ArgumentError, "dev_entitlements file not found: #{@dev_entitlements_src}" unless File.file?(@dev_entitlements_src)
           @dev_entitlements = @dev_entitlements_src

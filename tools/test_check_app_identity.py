@@ -200,5 +200,44 @@ class IosIpa(unittest.TestCase):
                                    self.ipa(APP_ID, apps=('A', 'B'))]), 1)
 
 
+class IosXcarchive(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def archive(self, bundle_id, recorded=None, apps=('Game',)):
+        path = self.root / 'Game.xcarchive'
+        for name in apps:
+            app = path / 'Products' / 'Applications' / f'{name}.app'
+            app.mkdir(parents=True)
+            (app / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': bundle_id}))
+        (path / 'Info.plist').write_bytes(plistlib.dumps(
+            {'ApplicationProperties': {'CFBundleIdentifier': recorded or bundle_id}}))
+        return str(path)
+
+    def run_store(self, archive):
+        return cai.main(['--lane', 'store', '--app-id', APP_ID, 'ios-xcarchive', archive])
+
+    def test_store_archive_with_the_bare_id(self):
+        self.assertEqual(self.run_store(self.archive(APP_ID)), 0)
+
+    def test_store_archive_with_the_dev_id_fails_before_export(self):
+        self.assertEqual(self.run_store(self.archive(APP_ID + '.dev')), 1)
+
+    def test_archive_whose_record_disagrees_with_its_app_fails(self):
+        self.assertEqual(self.run_store(self.archive(APP_ID, recorded=APP_ID + '.dev')), 1)
+
+    def test_archive_without_exactly_one_app_fails(self):
+        self.assertEqual(self.run_store(self.archive(APP_ID, apps=('A', 'B'))), 1)
+
+    def test_missing_archive_fails_not_passes(self):
+        self.assertEqual(self.run_store(str(self.root / 'nope.xcarchive')), 1)
+
+    def test_dev_lane_accepts_a_dev_archive_only(self):
+        self.assertEqual(cai.main(['--lane', 'dev', '--app-id', APP_ID, 'ios-xcarchive',
+                                   self.archive(APP_ID + '.dev')]), 0)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

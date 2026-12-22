@@ -17,6 +17,13 @@ builder that ignored the signing mode, is caught.
   check_app_identity.py --lane store --app-id com.squz.x android-aab app-release.aab
   check_app_identity.py --lane dev   --app-id com.squz.x ios-app ios/build-device-dev/Build/Products/Debug-iphoneos
   check_app_identity.py --lane store --app-id com.squz.x ios-ipa build/Game.ipa            (fastlane build_ipa)
+  check_app_identity.py --lane store --app-id com.squz.x ios-xcarchive ios/archive/Game.xcarchive   (before export)
+
+The identity follows what the build is for, not how it is signed: a store
+archive is signed for development on a machine with no match profile and still
+has to be the store app. The .xcarchive check runs before `-exportArchive`, so a
+`.dev` archive fails at build time naming the cause, not in Xcode's export with
+"App record with bundle identifier ...dev not found".
 
 Android artifacts are also checked for ContentProvider authorities: every
 authority must sit under the artifact's own application id, so installing both
@@ -153,6 +160,21 @@ def ipa_app_id(ipa: str) -> str:
         return plistlib.loads(z.read(plists[0]))['CFBundleIdentifier']
 
 
+def xcarchive_app_id(archive: str) -> str:
+    """The CFBundleIdentifier of an .xcarchive: the one app inside it, and the
+    archive's own record of it, which `-exportArchive` reads. They must agree."""
+    apps = sorted(glob.glob(os.path.join(archive, 'Products', 'Applications', '*.app')))
+    if len(apps) != 1:
+        raise IdentityError(f'{archive}: expected exactly one Products/Applications/*.app, found {len(apps)}')
+    app_id = ios_app_id(apps[0])
+    with open(os.path.join(archive, 'Info.plist'), 'rb') as f:
+        recorded = plistlib.load(f).get('ApplicationProperties', {}).get('CFBundleIdentifier')
+    if recorded != app_id:
+        raise IdentityError(f"{archive}: the app's Info.plist says '{app_id}' but the archive records "
+                            f"'{recorded}'")
+    return app_id
+
+
 def find_ios_app(path: str) -> str:
     if path.endswith('.app'):
         return path
@@ -167,7 +189,7 @@ def main(argv=None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--lane', required=True, choices=['dev', 'store'])
     parser.add_argument('--app-id', required=True)
-    parser.add_argument('kind', choices=['android-apk', 'android-aab', 'ios-app', 'ios-ipa'])
+    parser.add_argument('kind', choices=['android-apk', 'android-aab', 'ios-app', 'ios-ipa', 'ios-xcarchive'])
     parser.add_argument('artifact')
     args = parser.parse_args(argv)
     try:
@@ -185,6 +207,10 @@ def main(argv=None) -> int:
         elif args.kind == 'ios-ipa':
             what = args.artifact
             actual = ipa_app_id(what)
+            check_id(args.lane, args.app_id, actual, what)
+        elif args.kind == 'ios-xcarchive':
+            what = args.artifact
+            actual = xcarchive_app_id(what)
             check_id(args.lane, args.app_id, actual, what)
         else:
             app = find_ios_app(args.artifact)
