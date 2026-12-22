@@ -420,7 +420,7 @@ Module.mk defines these targets so the parent doesn't need to:
 |--------|--------|
 | `clean` | `rm -rf $(CLEAN)` |
 | `compile_commands.json` | Generate clangd compile database from `$(COMPILE_DB_DEPS)` |
-| `ge/ios` | Generate the iOS Xcode project |
+| `ge/ios` | Build the iOS simulator app — a dev build (`GE_IOS_PURPOSE=dev`, id `APP_ID.dev`); `ge/ios-release` is its Release sibling (🎯T252) |
 | `ge/android` | Build the Android debug APK |
 | `web` | Build the browser app — `<app>.html/.js/.wasm` via Emscripten + WebGL2 (🎯T157; see [`docs/web-platform.md`](docs/web-platform.md)) |
 | `ge/app-icons` | Expand `icons/icon.svg` into iOS + Android icon resources (🎯T50) |

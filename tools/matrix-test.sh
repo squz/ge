@@ -361,7 +361,8 @@ cell_ios_sim_dist() {
     fi
 
     # Derive expected bundle id from APP_ID var or fall back to project name.
-    local bundle_id="${APP_ID:-com.example.$APP_NAME}"
+    # 🎯T252: `make ge/ios` builds the dev app, APP_ID.dev.
+    local bundle_id="${APP_ID:-com.example.$APP_NAME}.dev"
 
     ( cd "$APP_DIR" && run make ge/ios ) \
         || { record "$cell" FAIL "make ge/ios failed"; return; }

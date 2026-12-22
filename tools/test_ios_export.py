@@ -224,6 +224,11 @@ class UploadPathAudit(unittest.TestCase):
     def test_the_real_fastfile_and_wrapper_pass(self):
         self.assertPasses({'fastlane/Fastfile': REAL_FASTFILE, 'tools/ios-export.sh': REAL_EXPORT})
 
+    def test_a_fastlane_verb_on_a_continuation_line_in_the_fastfile_fails(self):
+        ff = self.fastfile('  lane :sync_certs do |opts|\n',
+                           '  lane :sync_certs do |opts|\n    sh("fastlane \\\n      pilot upload")\n')
+        self.assertFails({'fastlane/Fastfile': ff}, 'fastlane/Fastfile')
+
     def test_a_second_pilot_in_another_lane_fails(self):
         ff = self.fastfile('  lane :sync_certs do |opts|\n',
                            '  lane :sync_certs do |opts|\n    pilot(ipa: "x")\n')

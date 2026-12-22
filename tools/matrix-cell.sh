@@ -414,8 +414,9 @@ fi
 # 🎯T252 Dev identity. Device and emulator installs here come from
 # `make ge/android`, `ge/android-release-dev` and `ge/ios-device-release-dev`.
 # Those carry the id APP_ID.dev and so sit beside a Play / App Store install
-# of the same game instead of replacing it. iOS simulator cells keep APP_ID: no
-# store app is installed on a simulator.
+# of the same game instead of replacing it. The iOS simulator lanes (`make
+# ge/ios`, `ge/ios-release`) state GE_IOS_PURPOSE=dev too, so simulator cells
+# launch APP_ID.dev like every other lane: one rule, no per-platform exception.
 DEV_APP_ID="${APP_ID:+$APP_ID.dev}"
 
 # ── Artifacts dir ───────────────────────────────────────────────────
@@ -2352,22 +2353,22 @@ run_ios_sim_dist() {
     app_path=$(find_ios_sim_app_release)
     [[ -n "$app_path" ]] || { fail_check "cold-launch" ".app not found in ios/build/Release-iphonesimulator"; return; }
 
-    cold_launch_ios_sim "$APP_ID" "$app_path" "$FORM_FACTOR" || return
-    check_startup_flash_ios "$SIM_UDID" "$APP_ID" || true
-    check_soak_ios_sim "$SIM_UDID" "$APP_ID" || true
-    check_rotation_ios_sim "$SIM_UDID" "$APP_ID" || true
-    check_bgfg_ios "$SIM_UDID" "$APP_ID" || true
+    cold_launch_ios_sim "$DEV_APP_ID" "$app_path" "$FORM_FACTOR" || return
+    check_startup_flash_ios "$SIM_UDID" "$DEV_APP_ID" || true
+    check_soak_ios_sim "$SIM_UDID" "$DEV_APP_ID" || true
+    check_rotation_ios_sim "$SIM_UDID" "$DEV_APP_ID" || true
+    check_bgfg_ios "$SIM_UDID" "$DEV_APP_ID" || true
     # AccelSynth verification (🎯T28.3): confirm no real sensor → synth
     # constructs, and the GE_ACCELSYNTH_AUTODRIVE path produces non-zero
     # sensor output. Relaunches the app with the autodrive env var via
     # SIMCTL_CHILD_ and reads NSLog output from xcrun simctl spawn log stream.
-    check_accelsynth_ios_sim "$SIM_UDID" "$APP_ID" || true
+    check_accelsynth_ios_sim "$SIM_UDID" "$DEV_APP_ID" || true
     # Visual regression: capture at known-stable state (post-soak, post-bg/fg, pre-exit).
     # Uses spyder screenshot + diff against baseline in ~/.spyder/visualdiff/ge-tiltbuggy/<cell>/...
     # On mismatch, exits with code 51 (visual-regression-mismatch).
     # Run 'make update-baselines' in the app directory to refresh baselines.
     visual_regression_check "$SIM_UDID" "$CELL" || exit 51
-    check_clean_exit_ios_sim "$SIM_UDID" "$APP_ID"
+    check_clean_exit_ios_sim "$SIM_UDID" "$DEV_APP_ID"
 }
 
 run_ios_sim_player() {
@@ -2590,9 +2591,9 @@ run_debug_dist() {
             local app_path
             app_path=$(find_ios_sim_app_debug)
             [[ -n "$app_path" ]] || { fail_check "cold-launch" "debug .app not found in ios/build/Debug-iphonesimulator"; return; }
-            cold_launch_ios_sim "$APP_ID" "$app_path" "phone" || return
-            check_soak_ios_sim "$SIM_UDID" "$APP_ID" || true
-            check_clean_exit_ios_sim "$SIM_UDID" "$APP_ID"
+            cold_launch_ios_sim "$DEV_APP_ID" "$app_path" "phone" || return
+            check_soak_ios_sim "$SIM_UDID" "$DEV_APP_ID" || true
+            check_clean_exit_ios_sim "$SIM_UDID" "$DEV_APP_ID"
             ;;
         android)
             require_cmd adb "adb not found"

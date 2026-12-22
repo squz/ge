@@ -952,16 +952,20 @@ endef
 # builder — 🎯T73.2; replaces CMake) and build .app into
 # ios/build/Build/Products/Debug-iphonesimulator/.
 #
+# A simulator build is a dev build: GE_IOS_PURPOSE=dev gives it the id APP_ID.dev,
+# the same id every other lab lane launches (🎯T252). Identity follows purpose
+# only, so the lane states it instead of inheriting the store id by default.
+#
 # Expects ios/project.rb to exist — run `make ge/ios-init` first.
 .PHONY: ge/ios
-ge/ios: $(APP_SHADERS) $(ge/RENDER_SHADERS)
+ge/ios: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 	@if [ ! -d ios ]; then \
 	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
 	$(call ge/ensure-prebuilt,--debug ios-arm64-simulator)
 	$(call ge/ensure-sdl,ios-arm64-simulator)
-	bundle exec ruby ios/project.rb --simulator
+	GE_IOS_SIGNING=development GE_IOS_PURPOSE=dev bundle exec ruby ios/project.rb --simulator
 	cd ios && xcodebuild \
 	    -project $(ge/IOS_XCODEPROJ) -scheme $(APP_BIN_NAME) \
 	    -configuration Debug -destination "generic/platform=iOS Simulator" \
@@ -1167,17 +1171,18 @@ $(APP_DEBUG_OBJ): | $(APP_SHADERS) $(ge/RENDER_SHADERS)
 # ── iOS release build ──────────────────────────────────────────────────
 # `make ge/ios-release` builds the consuming app's iOS .app with
 # -configuration Release.  The regular `make ge/ios` builds Debug.
-# Release cells use ge/ios-release; debug cells use ge/ios.
+# Release cells use ge/ios-release; debug cells use ge/ios. Both are dev builds
+# (GE_IOS_PURPOSE=dev, id APP_ID.dev); the store app comes only from ge/ios-archive.
 
 .PHONY: ge/ios-release
-ge/ios-release: $(APP_SHADERS) $(ge/RENDER_SHADERS)
+ge/ios-release: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 	@if [ ! -d ios ]; then \
 	    echo "ios/ not found — run 'make ge/ios-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
 	$(call ge/ensure-prebuilt-release,ios-arm64-simulator)
 	$(call ge/ensure-sdl,ios-arm64-simulator)
-	bundle exec ruby ios/project.rb --simulator
+	GE_IOS_SIGNING=development GE_IOS_PURPOSE=dev bundle exec ruby ios/project.rb --simulator
 	cd ios && xcodebuild \
 	    -project $(ge/IOS_XCODEPROJ) -scheme $(APP_BIN_NAME) \
 	    -configuration Release -destination "generic/platform=iOS Simulator" \

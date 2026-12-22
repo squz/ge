@@ -215,6 +215,17 @@ def audit_fastfile(rel: str, lines) -> list:
                 b['calls'].append((n, verb, kind))
             else:
                 findings.append((rel, n, f'{verb} outside a lane', line.strip()))
+    # A fastlane command split across lines (backslash, comma, open bracket) is one
+    # statement; the per-line scan above cannot see the verb on a later line.
+    fastfile_code = [(n, RUBY_TRAILING_COMMENT.sub('', l)) for n, l in enumerate(lines, 1) if not COMMENT_LINE.match(l)]
+    stmts = list(statements(fastfile_code))
+    for i, (n, statement) in enumerate(stmts):
+        end = stmts[i + 1][0] - 1 if i + 1 < len(stmts) else len(lines)
+        for pattern in (FASTLANE_VERB, FASTLANE_ALIAS):
+            for m in pattern.finditer(statement):
+                message = f'`fastlane {m.group(1)}` run from the Fastfile'
+                if not any(f[2] == message and n <= f[1] <= end for f in findings):
+                    findings.append((rel, n, message, statement.strip()))
     if re.search(r'destination\W+upload', '\n'.join(l for l in lines if not COMMENT_LINE.match(l))):
         n = next(i for i, l in enumerate(lines, 1) if re.search(r'destination\W+upload', l) and not COMMENT_LINE.match(l))
         findings.append((rel, n, 'destination upload in a Fastfile', lines[n - 1].strip()))
