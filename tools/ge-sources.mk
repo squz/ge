@@ -28,6 +28,7 @@
 GE_SRC_COMMON := \
 	src/Context.cpp \
 	src/appchannel.cpp \
+	src/commentary.cpp \
 	src/devupdate.cpp \
 	src/metrics.cpp \
 	src/MemoryFootprint.cpp \

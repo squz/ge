@@ -543,6 +543,7 @@ private:
             }
         }
         live_.store(false);
+        detail::commentaryChannelDown();  // never a microphone with nobody listening
         failCalls("channel closed");
         {
             // Pushes queued for the dead socket mean nothing to the next
@@ -886,6 +887,10 @@ void registerBuiltins() {
     reg("audio_status", [](const nlohmann::json&) {
         return nlohmann::json{{"muted", ge::audio::outputMuted()}, {"scope", "process"}};
     });
+
+    // Spoken play-test commentary (src/commentary.cpp): commentary_set,
+    // commentary_status, commentary_feed.
+    detail::registerCommentaryMethods(reg);
 
     // 🎯T205.1 Live sokol objects per pool, and sokol's commit count. A
     // soak that folds and unfolds a running app reads this before and after
@@ -1440,6 +1445,20 @@ nlohmann::json perfAccumulate(float frameMs) {
 
 void perfTick(float frameMs) {
     if (!Channel::instance().active()) return;  // nothing to push to
+    // While commentary is on, the game's state rides along once a second.
+    detail::commentaryFrame([](const std::string& slice) -> nlohmann::json {
+        const uint32_t sid = lenientCurrentId();
+        auto sc = scopedFor(sid);
+        auto d  = scopedFor(0);
+        StateGetter getter;
+        if (auto i = sc->slices.find(slice); i != sc->slices.end()) getter = i->second;
+        else if (auto j = d->slices.find(slice); j != d->slices.end()) getter = j->second;
+        if (!getter) return nullptr;
+        g_currentRpcSession = sid;
+        nlohmann::json out = getter();
+        g_currentRpcSession = 0;
+        return out;
+    });
     // Footprint gauges, at most once a second, before the window snapshot
     // so the perf push that closes this second carries them. The gate
     // lives in sampleMemoryFootprintIfDue: a static last =

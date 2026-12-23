@@ -125,4 +125,16 @@ nlohmann::json layoutSnapshot(const ge::Context& ctx, uint32_t bits, uint64_t pa
 // context's session. A no-op in NDEBUG builds.
 void recordLayout(const ge::Context& ctx, uint32_t bits);
 
+// ── Spoken commentary (src/commentary.cpp; debug builds only) ───────
+// Registers commentary_set / commentary_status / commentary_feed through
+// registerBuiltins' own `reg`.
+void registerCommentaryMethods(
+    const std::function<void(const char*, std::function<nlohmann::json(const nlohmann::json&)>)>& reg);
+// Once per frame on the game thread while the channel is live: when
+// commentary is listening and a second of audio has passed, pushes the named
+// state slice (`slice` returns it, or null) as mic_context.
+void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& slice);
+// The channel dropped: close the microphone.
+void commentaryChannelDown();
+
 } // namespace ge::appchannel::detail
