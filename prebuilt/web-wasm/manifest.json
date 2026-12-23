@@ -220,7 +220,6 @@
     "src/button.cpp": "a5f5697518599c26979b288f68f94c073e37619c1beb0fde2ae42bbd31b51a42",
     "src/commentary.cpp": "49ec38397deaa69a4b160cf61425517bd4c5437b2ab7638929a822d3c1f5d654",
     "src/commentary_detect.cpp": "1840d973fb0d06c504c524ce9e8224e840241768909ef35b9c79618d7fe052c0",
-    "src/commentary_detect.h": "348683c3855bc2fd09bf3c2f86f6180119c23e6101078ea62c0e69548d84fe56",
     "src/debug.cpp": "71cbd6c8558e08583444c3ccfe61abacbbef87a54936d61356e6a02f0b214bc8",
     "src/devupdate.cpp": "8e4d232077625b5c927f1c7bd046b6d015e8cf6cd7248929e00d95ed374784c0",
     "src/devupdate.h": "77eccbe365510cee54bcb0de752d26105f96a90f81e8c3d5b60f06ea355e4b3c",
