@@ -276,6 +276,7 @@
     "src/tts.cpp": "476f295cc4c26b6eb585e8b7ae4e23a860389130960dfd1228b7fb22c93b901f",
     "src/tts_apple.mm": "75375f6f275055d0b3ce606db6461d51ec2e02bcd12d390bac6d9065309347cd",
     "src/tts_platform.h": "4156e16db797adcc43755f9e7ea13bea204afcc240ecab8972c00784e4be7168",
+    "src/tts_state.h": "de46db8532155ab431ac61e03064a057f408623fb60f862d4eafccdb30812668",
     "tools/player_orientation.h": "0dc2b1c1fe3c0b133f43b2f77cc6506fa98d5859c7cda759ec184acdd0ef5cfb",
     "tools/player_orientation_ios.mm": "00e094f49644a98c06cd81f7d3b9a4d8ba6a0a9643cc3b66de5a136f14456338",
     "vendor/github.com/floooh/sokol/sokol_gfx.h": "615f764c521837e3e78f5f822decabf21a3981ff0a317339f369b143fabe07f3",
