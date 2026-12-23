@@ -1,7 +1,10 @@
 // Copyright 2026 Marcelo Cantos
 // SPDX-License-Identifier: Apache-2.0
 //
-// See commentary_detect.h.
+// See commentary_detect.h. Development builds only, like commentary.cpp:
+// a store build carries none of it.
+
+#ifndef NDEBUG
 
 #include "commentary_detect.h"
 
@@ -169,3 +172,5 @@ bool ThreeFingerTap::feed(Kind kind, std::uint64_t finger, float x, float y, std
 }
 
 } // namespace ge::commentary::detect
+
+#endif  // NDEBUG

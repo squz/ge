@@ -219,7 +219,7 @@
     "src/audio.cpp": "2ff7d96b8cf0cf9e513a125614780ad886b527044803898cb73adc79cb2895aa",
     "src/button.cpp": "a5f5697518599c26979b288f68f94c073e37619c1beb0fde2ae42bbd31b51a42",
     "src/commentary.cpp": "2312a904e9244446be9ea445c862424d7bf170f28dc05023473edca3270e46f2",
-    "src/commentary_detect.cpp": "eea920fdae3ae2038a156fca8eb1eec764bfe1382b0ba6a3b72a3dee051d4586",
+    "src/commentary_detect.cpp": "1840d973fb0d06c504c524ce9e8224e840241768909ef35b9c79618d7fe052c0",
     "src/commentary_detect.h": "55ba293a969024f5e155b6a7acfa2c6e05be7e594f02aee7494e12af2da7126a",
     "src/debug.cpp": "71cbd6c8558e08583444c3ccfe61abacbbef87a54936d61356e6a02f0b214bc8",
     "src/devupdate.cpp": "8e4d232077625b5c927f1c7bd046b6d015e8cf6cd7248929e00d95ed374784c0",
