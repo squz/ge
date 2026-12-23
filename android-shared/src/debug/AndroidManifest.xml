@@ -15,9 +15,17 @@
      the install status and for reopening the app after it was replaced.
      Android 14+ refuses that reopen from the background, so POST_NOTIFICATIONS
      lets the app post "Updated — tap to reopen" (a tap is always honoured).
+     The TTS_SERVICE query: review mode reads a game's review checklist aloud
+     through the device's own speech engine (ge.GeTts), and Android 11+ hides
+     that engine from an app that does not name it.
      Release and Play builds carry none of this
      (tools/check_android_release_clean.py). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />

@@ -434,7 +434,7 @@ class BuildProjectTest < Minitest::Test
     ok, _log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos', libge: 'release only')
     assert ok, out
     ['SPYDER_APP_CHANNEL', 'SPYDER_DIAL', 'appchannel: dialing spyder', 'GE_IAP_MODE',
-     'GE_BUNDLE_ID', 'build_chunk'].each do |marker|
+     'GE_BUNDLE_ID', 'build_chunk', 'review_step', 'AVSpeechSynthesizer'].each do |marker|
       ok, _log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos', libge: "x #{marker} x")
       refute ok, "#{marker} passed the release check"
       assert_match(/carries development code/, out)

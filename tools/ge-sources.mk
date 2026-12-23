@@ -28,6 +28,8 @@
 GE_SRC_COMMON := \
 	src/Context.cpp \
 	src/appchannel.cpp \
+	src/review.cpp \
+	src/tts.cpp \
 	src/devupdate.cpp \
 	src/metrics.cpp \
 	src/MemoryFootprint.cpp \
@@ -83,6 +85,7 @@ GE_SRC_APPLE := \
 	src/audio_apple.mm \
 	src/effects_apple.mm \
 	src/log_apple.mm \
+	src/tts_apple.mm \
 	src/Attitude_apple.mm \
 	src/DeviceTier_apple.mm \
 	src/MemoryFootprint_apple.mm \
@@ -101,6 +104,7 @@ GE_SRC_ANDROID := \
 	src/iap_android.cpp \
 	src/effects_android.cpp \
 	src/log_android.cpp \
+	src/tts_android.cpp \
 	src/devupdate_android.cpp \
 	src/SokolContext_android.cpp \
 	src/render/RefreshRateBoost_android.cpp \

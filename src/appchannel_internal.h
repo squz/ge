@@ -15,6 +15,11 @@
 
 #include <cstdint>
 
+#include <ge/SessionHost.h>  // ge::Rect, la::float2
+#include <ge/tts.h>
+
+union SDL_Event;
+
 namespace ge {
 class Context;  // T175 session-scoped test hooks
 }
@@ -124,5 +129,31 @@ nlohmann::json layoutSnapshot(const ge::Context& ctx, uint32_t bits, uint64_t pa
 // Called by the run loop after each layout pass; records the snapshot for the
 // context's session. A no-op in NDEBUG builds.
 void recordLayout(const ge::Context& ctx, uint32_t bits);
+
+// ── Review mode (src/review.cpp, docs/design/review-mode.md; debug builds only) ──
+// Registers review_state, review_step and the `review` state slice. Called by
+// installFromEnv before the hello, so both methods are advertised.
+void registerReview();
+// Every pass of the run loop on the game thread: follows the speech and the
+// overlay's timers. True when what the overlay shows changed (the caller asks
+// for a redraw). A no-op in NDEBUG builds.
+bool reviewTick(const ge::Context& ctx);
+// Draws the pill and the caption into the app's open pass, `pxW` by `pxH`
+// pixels. The render host skips it for a frame a screenshot captures.
+void reviewDraw(const ge::Context& ctx, int pxW, int pxH);
+// Every input event on its way to the app, in the frame the app draws. True
+// when the pill took it: the app must not see it.
+bool reviewEvent(const SDL_Event& e);
+#ifndef NDEBUG
+// Tests: reset review mode and stand in for speech and the clock (empty
+// functions keep the real ones), and say where the pill and its buttons are
+// without drawing.
+void reviewSetHooksForTest(std::function<std::uint64_t(const std::string&)> say, std::function<void()> stop,
+                           std::function<ge::tts::Status()> status, std::function<std::uint64_t()> now);
+// The two methods as the game thread runs them, without the channel's
+// marshalling (which would wait for a run loop the test does not have).
+nlohmann::json reviewCallForTest(const std::string& method, const nlohmann::json& params);
+void reviewLayoutForTest(la::float2 surface, const ge::Rect& pill, const ge::Rect buttons[5]);
+#endif
 
 } // namespace ge::appchannel::detail

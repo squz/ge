@@ -23,6 +23,7 @@
 #include "PresentRotation.h"
 #include "SystemEdgeGuard.h"
 #include "PresentRotator.h"
+#include "../appchannel_internal.h"
 
 #include <ge/AccelScreen.h>
 #include <ge/audio.h>
@@ -1023,6 +1024,16 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
             i_->sokolCtx->beginFrame(i_->clearColor);
         }
         return makePass([this, rot]() {
+#ifndef NDEBUG
+            // Review mode's pill and caption go over the app's frame, in the
+            // frame the app draws. Not in a frame a screenshot captures: a
+            // finding's picture shows the game only. Not when streaming.
+            if (!ge::detail::screenshotArmed() && !(i_->serverActive && i_->serverActive->load())) {
+                const bool turned = rot != PresentRotation::None && i_->rotator;
+                ge::appchannel::detail::reviewDraw(*i_->ctx, turned ? i_->frameW : i_->sokolCtx->width(),
+                                                   turned ? i_->frameH : i_->sokolCtx->height());
+            }
+#endif
             if (rot != PresentRotation::None && i_->rotator) {
                 i_->rotator->end();
                 i_->sokolCtx->beginFrame(i_->clearColor);
@@ -1282,6 +1293,14 @@ void DirectRenderHost::setEventHandler(std::function<void(const SDL_Event&)> h) 
             inner(e);
         };
     }
+#ifndef NDEBUG
+    // Review mode's pill takes its own touches before the app sees them. Inside
+    // the rotation below, so it reads them in the frame the app draws.
+    h = [inner = std::move(h)](const SDL_Event& e) {
+        if (ge::appchannel::detail::reviewEvent(e)) return;
+        inner(e);
+    };
+#endif
     // 🎯T231 Outermost: pointer and sensor events reach the app (and the
     // sensor trace) in the frame it draws. Every path to the app — SDL
     // events, AccelSynth's emits, scripted input, re-asserted samples — goes

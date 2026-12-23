@@ -1397,6 +1397,9 @@ void installFromEnv(const std::string& appName, const std::string& appVersion) {
         return nlohmann::json{{"statusBarHidden", sb < 0 ? nlohmann::json(nullptr)
                                                          : nlohmann::json(sb == 1)}};
     });
+    // Review mode: review_state, review_step and the `review` slice
+    // (src/review.cpp).
+    detail::registerReview();
     registerBuiltins();
     Channel::instance().start(launch, dial, appName, appVersion);
     SPDLOG_INFO("appchannel: dialing spyder app-channel {} (app={}, dial-in {})",

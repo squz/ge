@@ -59,6 +59,9 @@ DEX_MARKERS = [
     ('self-updater environment', 'GE_UPDATE_DIR'),
     ('reopen notification channel', 'ge_dev_update'),
     ('reopen token', 'ge-update-reopen'),
+    # Review mode's speech (ge.GeTts): the class, and its log tag.
+    ('review speech class ge.GeTts', 'Lge/GeTts;'),
+    ('review speech log tag', 'ge.review.tts'),
 ]
 NATIVE_MARKERS = [
     ('app channel dial log', 'appchannel: dialing spyder'),
@@ -69,6 +72,9 @@ NATIVE_MARKERS = [
     ('self-updater environment', 'GE_UPDATE_DIR'),
     ('self-updater fetch', 'build_chunk'),
     ('self-updater native entry', 'Java_ge_GeDevUpdate'),
+    # Review mode (src/review.cpp) and its speech (src/tts*.cpp).
+    ('review mode method', 'review_step'),
+    ('review speech class', 'ge.GeTts'),
 ]
 
 

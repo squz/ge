@@ -269,6 +269,10 @@ class ReleaseCleanTest(unittest.TestCase):
             'updater native entry': ('lib/arm64-v8a/libmain.so', b'Java_ge_GeDevUpdate_nativeOutputMuted'),
             'updater env (native)': ('lib/arm64-v8a/libmain.so', b'GE_UPDATE_DIR'),
             'updater fetch (native)': ('lib/arm64-v8a/libmain.so', b'build_chunk'),
+            'review speech class': ('classes2.dex', b'Lge/GeTts;'),
+            'review speech log tag (R8-renamed class)': ('classes.dex', b'Lb/d; ge.review.tts'),
+            'review mode (native)': ('lib/arm64-v8a/libmain.so', b'review_step'),
+            'review speech lookup (native)': ('lib/arm64-v8a/libmain.so', b'ge.GeTts'),
             'marker in another ABI': ('lib/x86_64/libmain.so', b'SPYDER_APP_CHANNEL'),
         }
         for label, (name, data) in cases.items():
