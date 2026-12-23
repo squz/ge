@@ -335,6 +335,7 @@ ge/TEST_SRC = \
 	$(ge)/src/appchannel_test.cpp \
 	$(ge)/src/appchannel_dialin_test.cpp \
 	$(ge)/src/review_test.cpp \
+	$(ge)/src/tts_state_test.cpp \
 	$(ge)/src/devupdate_test.cpp \
 	$(ge)/src/appchannel_scoping_test.cpp \
 $(ge)/src/metrics_test.cpp \

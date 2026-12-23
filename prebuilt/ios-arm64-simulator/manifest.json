@@ -273,7 +273,7 @@
     "src/texture_load.cpp": "aee8b6d3c09315c043e8c05e8cdb1b886846b868290a7aff63d66e4d569dcbfa",
     "src/tilepack_load.cpp": "032ae3bb14bcdd6c112aee30172f86421c129f9b76202706a879b2ebc9580832",
     "src/tts.cpp": "476f295cc4c26b6eb585e8b7ae4e23a860389130960dfd1228b7fb22c93b901f",
-    "src/tts_apple.mm": "0893dc9148a5c7ff29178f3c4263119baa475c24f7697d8fb80e5711bd172c14",
+    "src/tts_apple.mm": "75375f6f275055d0b3ce606db6461d51ec2e02bcd12d390bac6d9065309347cd",
     "src/tts_platform.h": "4156e16db797adcc43755f9e7ea13bea204afcc240ecab8972c00784e4be7168",
     "tools/player_orientation.h": "0dc2b1c1fe3c0b133f43b2f77cc6506fa98d5859c7cda759ec184acdd0ef5cfb",
     "tools/player_orientation_ios.mm": "00e094f49644a98c06cd81f7d3b9a4d8ba6a0a9643cc3b66de5a136f14456338",
