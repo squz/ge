@@ -98,10 +98,6 @@ subst "$TEMPLATE_DIR/app/src/main/cpp/CMakeLists.txt.in" > "$OUT_DIR/app/src/mai
 mkdir -p "$OUT_DIR/app/src/main"
 subst "$TEMPLATE_DIR/app/src/main/AndroidManifest.xml.in" > "$OUT_DIR/app/src/main/AndroidManifest.xml"
 
-# Debug-only permissions (app channel socket, commentary microphone).
-mkdir -p "$OUT_DIR/app/src/debug"
-cp "$TEMPLATE_DIR/app/src/debug/AndroidManifest.xml" "$OUT_DIR/app/src/debug/AndroidManifest.xml"
-
 mkdir -p "$OUT_DIR/app/src/main/res/values"
 subst "$TEMPLATE_DIR/app/src/main/res/values/strings.xml.in" > "$OUT_DIR/app/src/main/res/values/strings.xml"
 
