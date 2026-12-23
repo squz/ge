@@ -223,7 +223,7 @@
     "src/appchannel_internal.h": "0d619e75397234ed2bad6100dd68f1e5a95990714fbf755ff17434cb1f86cdba",
     "src/audio.cpp": "2ff7d96b8cf0cf9e513a125614780ad886b527044803898cb73adc79cb2895aa",
     "src/button.cpp": "a5f5697518599c26979b288f68f94c073e37619c1beb0fde2ae42bbd31b51a42",
-    "src/commentary.cpp": "49ec38397deaa69a4b160cf61425517bd4c5437b2ab7638929a822d3c1f5d654",
+    "src/commentary.cpp": "68af412e498b0beab918f28389b831b48c21cd74a83e95ff6e655fb33f027915",
     "src/commentary_detect.cpp": "1840d973fb0d06c504c524ce9e8224e840241768909ef35b9c79618d7fe052c0",
     "src/debug.cpp": "71cbd6c8558e08583444c3ccfe61abacbbef87a54936d61356e6a02f0b214bc8",
     "src/devupdate.cpp": "8e4d232077625b5c927f1c7bd046b6d015e8cf6cd7248929e00d95ed374784c0",

@@ -73,6 +73,10 @@ NATIVE_MARKERS = [
     ('self-updater environment', 'GE_UPDATE_DIR'),
     ('self-updater fetch', 'build_chunk'),
     ('self-updater native entry', 'Java_ge_GeDevUpdate'),
+    # Spoken commentary (src/commentary.cpp): the microphone and the voice
+    # detector are debug only.
+    ('commentary lease method', 'commentary_heard'),
+    ('commentary speech push', 'mic_speech'),
 ]
 
 

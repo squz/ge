@@ -17,6 +17,7 @@
 
 using ge::commentary::detect::kFrameSamples;
 using ge::commentary::detect::kRate;
+using ge::commentary::detect::MuteTap;
 using ge::commentary::detect::ThreeFingerTap;
 using ge::commentary::detect::Vad;
 
@@ -218,4 +219,27 @@ TEST_CASE("three-finger tap: not two fingers, not four, not a drag, not a hold")
     for (std::uint64_t f = 1; f <= 3; ++f) t.feed(ThreeFingerTap::Kind::Down, f, 0.1f * float(f), 0.5f, 5000 + f);
     for (std::uint64_t f = 1; f <= 2; ++f) t.feed(ThreeFingerTap::Kind::Up, f, 0.1f * float(f), 0.5f, 5100 + f);
     CHECK(t.feed(ThreeFingerTap::Kind::Up, 3, 0.3f, 0.5f, 5110));
+}
+
+// The mute is the owner's privacy control: fingers on the glass toggle it,
+// and events injected from the Mac (spyder's input_inject) can only close the
+// microphone, never open it.
+TEST_CASE("mute tap: real fingers toggle, injected fingers only mute, mixed do nothing") {
+    using K = ThreeFingerTap::Kind;
+    auto tap = [](MuteTap& t, bool f1, bool f2, bool f3, std::uint64_t at) {
+        t.feed(K::Down, f1, 1, 0.3f, 0.5f, at);
+        t.feed(K::Down, f2, 2, 0.4f, 0.5f, at + 10);
+        t.feed(K::Down, f3, 3, 0.5f, 0.5f, at + 20);
+        t.feed(K::Up, f1, 1, 0.3f, 0.5f, at + 100);
+        t.feed(K::Up, f2, 2, 0.4f, 0.5f, at + 110);
+        return t.feed(K::Up, f3, 3, 0.5f, 0.5f, at + 120);
+    };
+    MuteTap t;
+    CHECK(tap(t, false, false, false, 1000) == MuteTap::Action::Toggle);
+    CHECK(tap(t, true, true, true, 3000) == MuteTap::Action::Mute);
+    // One real finger and two injected ones are not the owner's three fingers.
+    CHECK(tap(t, false, true, true, 5000) == MuteTap::Action::None);
+    CHECK(tap(t, true, true, false, 7000) == MuteTap::Action::None);
+    // And neither detector is left half-fed by the mix.
+    CHECK(tap(t, false, false, false, 9000) == MuteTap::Action::Toggle);
 }

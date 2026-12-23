@@ -278,6 +278,8 @@ class ReleaseCleanTest(unittest.TestCase):
             'updater native entry': ('lib/arm64-v8a/libmain.so', b'Java_ge_GeDevUpdate_nativeOutputMuted'),
             'updater env (native)': ('lib/arm64-v8a/libmain.so', b'GE_UPDATE_DIR'),
             'updater fetch (native)': ('lib/arm64-v8a/libmain.so', b'build_chunk'),
+            'commentary lease method': ('lib/arm64-v8a/libmain.so', b'commentary_heard'),
+            'commentary speech push': ('lib/arm64-v8a/libgame.so', b'mic_speech'),
             'marker in another ABI': ('lib/x86_64/libmain.so', b'SPYDER_APP_CHANNEL'),
         }
         for label, (name, data) in cases.items():

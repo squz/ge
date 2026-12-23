@@ -14,9 +14,17 @@
 
 #include "appchannel_internal.h"
 #include "commentary_detect.h"
+#include "render/SensorControl.h"  // kAppChannelTouchId: injected touches
 
 #include <SDL3/SDL.h>
 #include <spdlog/spdlog.h>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -271,10 +279,33 @@ void SDLCALL onAudio(void* userdata, SDL_AudioStream* stream, int, int) {
     }
 }
 
+// iOS kills an app that opens the microphone with no
+// NSMicrophoneUsageDescription in its Info.plist. Only a dev-purpose build
+// has one (tools/ios-build/build_project.rb), and a Debug build made for
+// another purpose still carries this code, so the key is looked for before
+// the device is touched.
+bool microphoneDeclared() {
+#if defined(__APPLE__) && TARGET_OS_IOS
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    return bundle && CFBundleGetValueForInfoDictionaryKey(bundle, CFSTR("NSMicrophoneUsageDescription")) != nullptr;
+#else
+    return true;
+#endif
+}
+
 // Opening the default recording device asks for the microphone the first
 // time, and SDL blocks the caller until the owner answers. Never on the game
 // thread, never on the channel's reader.
 void openMic(std::uint64_t session) {
+    if (!microphoneDeclared()) {
+        std::lock_guard lk(m().mu);
+        if (m().session == session) {
+            SPDLOG_WARN("commentary: this build has no NSMicrophoneUsageDescription; the microphone stays closed");
+            m().error = "this build declares no microphone use";
+            closeMic(m(), Mic::Denied, "denied");
+        }
+        return;
+    }
     if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         std::lock_guard lk(m().mu);
         if (m().session == session) {
@@ -449,8 +480,11 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
         return ge::commentary::statusJson(s);
     });
     // {on, source?: "mic"|"feed", context?: slice name} -> status. on false
-    // mutes; on true unmutes. source "feed" opens no device and takes its
-    // audio from commentary_feed, for checks that must not record a room.
+    // mutes. on true sets the source and the context slice; it never
+    // unmutes: the mute is the owner's, and only a three-finger tap on the
+    // device (or the game's own setMuted) lifts it. source "feed" opens no
+    // device and takes its audio from commentary_feed, for checks that must
+    // not record a room.
     reg("commentary_set", [](const nlohmann::json& p) {
         if (!p.contains("on") || !p["on"].is_boolean())
             throw Error{-32602, "commentary_set requires boolean on"};
@@ -460,11 +494,12 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
         auto& s = m();
         std::lock_guard lk(s.mu);
         if (p["on"].get<bool>()) {
+            if (s.muted)
+                throw Error{-32000, "commentary_set: muted on the device; only a three-finger tap there unmutes"};
             if (s.source != source || s.mic == Mic::Denied || s.mic == Mic::Error) {
                 ge::commentary::closeMic(s, Mic::Off, "off");
                 s.source = source;
             }
-            s.muted = false;
             s.contextSlice = p.value("context", std::string{});
             s.lastAnnounce = 0;
         } else {
@@ -585,7 +620,8 @@ void commentaryChannelDown() {
 
 void commentaryEvent(const SDL_Event& e) {
     using Tap = ge::commentary::detect::ThreeFingerTap;
-    static Tap tap;
+    using ge::commentary::detect::MuteTap;
+    static MuteTap tap;
     Tap::Kind kind;
     switch (e.type) {
     case SDL_EVENT_FINGER_DOWN:     kind = Tap::Kind::Down; break;
@@ -594,8 +630,14 @@ void commentaryEvent(const SDL_Event& e) {
     case SDL_EVENT_FINGER_CANCELED: kind = Tap::Kind::Cancel; break;
     default: return;
     }
-    if (tap.feed(kind, std::uint64_t(e.tfinger.fingerID), e.tfinger.x, e.tfinger.y, SDL_NS_TO_MS(e.tfinger.timestamp)))
-        ge::commentary::setMuted(!ge::commentary::muted());
+    // Touches that came over the app channel (input_inject) can close the
+    // microphone and never open it.
+    const bool injected = e.tfinger.touchID == SDL_TouchID(ge::detail::kAppChannelTouchId);
+    switch (tap.feed(kind, injected, std::uint64_t(e.tfinger.fingerID), e.tfinger.x, e.tfinger.y, SDL_NS_TO_MS(e.tfinger.timestamp))) {
+    case MuteTap::Action::Toggle: ge::commentary::setMuted(!ge::commentary::muted()); break;
+    case MuteTap::Action::Mute:   ge::commentary::setMuted(true); break;
+    case MuteTap::Action::None:   break;
+    }
 }
 
 } // namespace ge::appchannel::detail

@@ -118,4 +118,21 @@ private:
     bool spoiled_ = false;
 };
 
+// The mute gesture as the owner's control. A tap by fingers on the glass
+// toggles the mute. A tap made of events injected over the app channel
+// (input_inject) may only mute: nothing on the Mac opens a microphone its
+// owner closed. Real and injected fingers are told apart by the caller
+// (SDL's touch id) and never add up to one tap.
+class MuteTap {
+public:
+    enum class Action { None, Toggle, Mute };
+    Action feed(ThreeFingerTap::Kind kind, bool injected, std::uint64_t finger, float x, float y, std::uint64_t ms) {
+        if (injected) return injected_.feed(kind, finger, x, y, ms) ? Action::Mute : Action::None;
+        return real_.feed(kind, finger, x, y, ms) ? Action::Toggle : Action::None;
+    }
+
+private:
+    ThreeFingerTap real_, injected_;
+};
+
 } // namespace ge::commentary::detect

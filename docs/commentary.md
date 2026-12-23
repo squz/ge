@@ -65,20 +65,29 @@ the device is told, or stops being told, that it is heard.
 
 `include/ge/commentary.h`, `src/commentary.cpp`, `src/commentary_detect.*`.
 All of it is compiled out under `NDEBUG`: a release build has empty stubs,
-never asks for the microphone, and its objects carry none of the strings
-(`make release-libge-markers`). `RECORD_AUDIO` is in ge's shared debug
+never asks for the microphone, and its objects carry none of the strings:
+`commentary_heard` and `mic_speech` are in both release marker lists, so
+`make release-libge-markers`, the Android release check and the iOS cook
+phase fail a release that holds them. `RECORD_AUDIO` is in ge's shared debug
 manifest (`android-shared/src/debug/AndroidManifest.xml`, which every game's
 debug build takes), and `tools/check_android_release_clean.py` fails a
 release APK or AAB that holds it unless the game itself declares it.
 `NSMicrophoneUsageDescription` is written into dev Info.plists only
-(`tools/ios-build/build_project.rb`).
+(`tools/ios-build/build_project.rb`). A Debug build made for another purpose
+has the capture code and no usage string, and iOS kills an app that opens the
+microphone without one, so the app looks for the key first and shows
+"microphone not allowed" when it is missing.
 
 - **On by default** in debug builds, whenever the app channel is up. While
   nobody holds a lease, the app announces `mic_state: ready` every 3 s and
   keeps the microphone closed.
 - **Mute** with a three-finger tap (exactly three fingers, down and up
   within 600 ms, barely moving). Tap again to unmute. Muting closes the
-  microphone at once. `commentary_set {on: false}` mutes from the Mac.
+  microphone at once. The mute is the owner's: `commentary_set {on: false}`
+  mutes from the Mac, and nothing on the Mac unmutes. `commentary_set
+  {on: true}` on a muted app is refused, and a three-finger tap injected
+  through `input_inject` can mute but not unmute (`detect::MuteTap`). The
+  mute lasts for the run of the app: a relaunch starts unmuted.
 - **Voice detection**, every 10 ms frame (`detect::Vad`), all three must
   hold:
   - loud enough: 9 dB over the room's floor (the quietest of the last 3 s)
