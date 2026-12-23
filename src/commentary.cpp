@@ -1,8 +1,8 @@
 // Copyright 2026 Marcelo Cantos
 // SPDX-License-Identifier: Apache-2.0
 //
-// ge::commentary: microphone audio over the spyder app channel, for spoken
-// play-test notes. See include/ge/commentary.h and docs/commentary.md.
+// ge::commentary: speech from the microphone over the spyder app channel, for
+// spoken play-test notes. See include/ge/commentary.h and docs/commentary.md.
 // Compiled out entirely under NDEBUG.
 
 #include <ge/commentary.h>
@@ -10,15 +10,19 @@
 #ifndef NDEBUG
 
 #include <ge/appchannel.h>
+#include <ge/audio.h>
 
 #include "appchannel_internal.h"
+#include "commentary_detect.h"
 
 #include <SDL3/SDL.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -28,45 +32,101 @@ namespace ge::commentary {
 
 namespace {
 
+namespace det = ge::commentary::detect;
+
 // What goes on the wire: signed 16-bit little-endian mono at 16 kHz, the
 // format the recogniser takes as is, in frames of a tenth of a second.
-constexpr int kSampleRate = 16000;
+constexpr int kSampleRate = det::kRate;
 constexpr int kBytesPerSample = 2;
 constexpr int kFrameMs = 100;
-constexpr int kFrameBytes = kSampleRate * kBytesPerSample * kFrameMs / 1000;
+constexpr int kFrameSamples = kSampleRate * kFrameMs / 1000;
+constexpr int kFrameBytes = kFrameSamples * kBytesPerSample;
+constexpr int kVadFramesPerFrame = kFrameSamples / det::kFrameSamples;  // 10
 
-// How often the game's state rides along while listening.
-constexpr int kContextEveryMs = 1000;
+// Speech is sent with the 400 ms before the detector was sure, so the first
+// word is whole.
+constexpr std::size_t kPreRollFrames = 4;
+
+// How often the game's state rides along while speech is going out.
+constexpr std::uint64_t kContextEveryMs = 1000;
+
+// While no lease is held, the app says it is here this often, so a Jevons
+// that starts (or restarts) finds it.
+constexpr std::uint64_t kAnnounceEveryMs = 3000;
+// A lease the Mac sends is honoured for at most this long, whatever it asks.
+constexpr std::uint64_t kMaxLeaseMs = 10000;
+// At start the app waits this long for a first lease before it says nobody
+// is listening.
+constexpr std::uint64_t kFirstLeaseGraceMs = 5000;
+
+// The game's sound while the owner speaks: about -12 dB. Down fast, back
+// slowly, so a pause between words does not pump the music.
+constexpr float kDuckGain = 0.25f;
+constexpr float kDuckAttackPerS = 8.f;
+constexpr float kDuckReleasePerS = 1.5f;
 
 // Injected audio (commentary_feed) is bounded per call: ten seconds.
 constexpr std::size_t kMaxFeedBytes = std::size_t(kSampleRate) * kBytesPerSample * 10;
 
-// off -> opening -> listening -> off; opening -> denied | error.
-// "denied" and "error" are off with a reason the status call reports.
-enum class State { Off, Opening, Listening, Denied, Error };
+// The microphone: off -> opening -> open; opening -> denied | error.
+enum class Mic { Off, Opening, Open, Denied, Error };
 
-const char* name(State s) {
+const char* name(Mic s) {
     switch (s) {
-    case State::Off:       return "off";
-    case State::Opening:   return "opening";
-    case State::Listening: return "listening";
-    case State::Denied:    return "denied";
-    case State::Error:     return "error";
+    case Mic::Off:     return "off";
+    case Mic::Opening: return "opening";
+    case Mic::Open:    return "listening";
+    case Mic::Denied:  return "denied";
+    case Mic::Error:   return "error";
     }
     return "off";
 }
 
+struct Frame {
+    std::int64_t tMs = 0;
+    std::vector<std::uint8_t> pcm;
+};
+
 struct M {
-    std::mutex mu;                 // guards everything below but the atomics
-    State state = State::Off;
+    std::mutex mu;  // guards everything below but the atomics
+
+    bool muted = false;
+    std::string source = "mic";  // "mic" | "feed" (injected audio, no device)
+    std::string contextSlice;    // state slice sampled while sending
+
+    // The lease: someone on the Mac is listening until leaseUntil.
+    std::uint64_t leaseUntil = 0;
+    std::string leaseReason;   // why the last refusal said nobody is
+    bool everLeased = false;   // this run of the app
+    std::uint64_t waitingSince = 0;
+    std::uint64_t lastAnnounce = 0;
+    bool channel = false;      // the app channel was live at the last tick
+
+    Mic mic = Mic::Off;
     std::string error;
-    std::string source = "mic";    // "mic" | "feed" (injected audio, no device)
-    std::string contextSlice;      // state slice sampled while listening
     SDL_AudioStream* stream = nullptr;
-    std::vector<std::uint8_t> pending;  // captured bytes short of a frame
-    std::uint64_t seq = 0;         // frames sent this session
-    std::uint64_t session = 0;     // bumps on every start, so a late open is dropped
-    std::int64_t lastContextMs = -kContextEveryMs;
+    std::uint64_t session = 0;  // bumps on every open, so a late open is dropped
+
+    // Capture: the detector, the frame being filled, the pre-roll.
+    det::Vad vad;
+    std::vector<std::int16_t> pending;  // samples short of a 10 ms frame
+    std::vector<std::uint8_t> frame;    // the 100 ms frame being filled
+    bool frameSpeech = false;
+    std::int64_t capturedMs = 0;        // audio time since the microphone opened
+    std::deque<Frame> preRoll;
+    bool sending = false;
+    std::uint64_t seq = 0;              // frames sent since the microphone opened
+    std::uint64_t lastContextMs = 0;
+    bool contextDue = false;
+
+    // What the game shows.
+    Mark shown = Mark::None;
+    std::string shownReason;
+    std::uint64_t shownSince = 0;
+
+    float duck = 1.f;
+    std::uint64_t lastTick = 0;
+
     std::atomic<bool> listening{false};
 };
 
@@ -80,11 +140,10 @@ std::int64_t wallMs() {
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-// Caller holds mu. Tells the Mac where the session stands; the audio time of
-// every frame is its seq, so the two clocks are tied here once.
-void pushState(M& s) {
+// Caller holds mu. Where the listen stands, for the Mac.
+void pushState(M& s, const char* state) {
     ge::appchannel::push("mic_state", nlohmann::json{
-        {"state", name(s.state)},
+        {"state", state},
         {"source", s.source},
         {"rate", kSampleRate},
         {"frame_ms", kFrameMs},
@@ -93,36 +152,106 @@ void pushState(M& s) {
     });
 }
 
-// Caller holds mu. Cut `bytes` into frames and push each.
-void sendAudio(M& s, const std::uint8_t* bytes, std::size_t n) {
-    s.pending.insert(s.pending.end(), bytes, bytes + n);
-    std::size_t off = 0;
-    for (; s.pending.size() - off >= kFrameBytes; off += kFrameBytes) {
-        std::vector<std::uint8_t> frame(s.pending.begin() + off, s.pending.begin() + off + kFrameBytes);
-        ge::appchannel::push("mic", nlohmann::json{
-            {"seq", s.seq},
-            {"t_ms", std::int64_t(s.seq) * kFrameMs},
-            {"pcm", nlohmann::json::binary(std::move(frame))},
-        });
-        ++s.seq;
+// Caller holds mu.
+void sendFrame(M& s, Frame f) {
+    ge::appchannel::push("mic", nlohmann::json{
+        {"seq", s.seq},
+        {"t_ms", f.tMs},
+        {"pcm", nlohmann::json::binary(std::move(f.pcm))},
+    });
+    ++s.seq;
+}
+
+// Caller holds mu. Speech started or stopped at audio time tMs.
+void pushSpeech(M& s, bool on, std::int64_t tMs) {
+    s.sending = on;
+    ge::appchannel::push("mic_speech", nlohmann::json{{"on", on}, {"t_ms", tMs}});
+    if (on) s.contextDue = true;
+}
+
+// Caller holds mu. Ten milliseconds of audio through the detector; a full
+// 100 ms frame is sent when it holds speech, or kept as pre-roll.
+void takeVadFrame(M& s, const std::int16_t* x) {
+    const det::VadFrame v = s.vad.push(x, ge::audio::outputLevelDb());
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(x);
+    s.frame.insert(s.frame.end(), bytes, bytes + det::kFrameSamples * kBytesPerSample);
+    s.frameSpeech = s.frameSpeech || v.active;
+    s.capturedMs += 10;
+    if (s.frame.size() < std::size_t(kFrameBytes)) return;
+
+    Frame f{s.capturedMs - kFrameMs, std::move(s.frame)};
+    s.frame = {};
+    s.frame.reserve(kFrameBytes);
+    const bool speech = s.frameSpeech;
+    s.frameSpeech = false;
+    if (s.sending) {
+        sendFrame(s, std::move(f));
+        if (!v.active) pushSpeech(s, false, s.capturedMs);
+        return;
     }
-    s.pending.erase(s.pending.begin(), s.pending.begin() + off);
+    if (!speech) {
+        s.preRoll.push_back(std::move(f));
+        while (s.preRoll.size() > kPreRollFrames) s.preRoll.pop_front();
+        return;
+    }
+    pushSpeech(s, true, s.preRoll.empty() ? f.tMs : s.preRoll.front().tMs);
+    while (!s.preRoll.empty()) {
+        sendFrame(s, std::move(s.preRoll.front()));
+        s.preRoll.pop_front();
+    }
+    sendFrame(s, std::move(f));
+    if (!v.active) pushSpeech(s, false, s.capturedMs);
 }
 
 // Caller holds mu.
-void closeLocked(M& s, State to, std::string error) {
+void takeAudio(M& s, const std::uint8_t* bytes, std::size_t n) {
+    const std::size_t samples = n / kBytesPerSample;
+    const auto* x = reinterpret_cast<const std::int16_t*>(bytes);
+    s.pending.insert(s.pending.end(), x, x + samples);
+    std::size_t off = 0;
+    for (; s.pending.size() - off >= std::size_t(det::kFrameSamples); off += det::kFrameSamples)
+        takeVadFrame(s, s.pending.data() + off);
+    s.pending.erase(s.pending.begin(), s.pending.begin() + std::ptrdiff_t(off));
+}
+
+void resetCapture(M& s) {
+    s.vad.reset();
+    s.pending.clear();
+    s.frame.clear();
+    s.frameSpeech = false;
+    s.capturedMs = 0;
+    s.preRoll.clear();
+    s.seq = 0;
+    s.lastContextMs = 0;
+    s.contextDue = false;
+}
+
+// Caller holds mu. Close the microphone; `state` is what the Mac is told.
+void closeMic(M& s, Mic to, const char* state) {
     SDL_AudioStream* stream = s.stream;
     s.stream = nullptr;
+    const bool was = s.mic == Mic::Open || s.mic == Mic::Opening;
+    if (s.sending) pushSpeech(s, false, s.capturedMs);
     s.listening.store(false);
-    const bool told = s.state != State::Off || to != State::Off;
-    s.state = to;
-    s.error = std::move(error);
-    s.pending.clear();
+    s.mic = to;
+    resetCapture(s);
     ++s.session;
-    if (told) pushState(s);
+    if (was && state) pushState(s, state);
     // SDL waits for a running callback, and the callback takes mu: destroy
     // the stream on another thread so the two never meet.
     if (stream) std::thread([stream] { SDL_DestroyAudioStream(stream); }).detach();
+}
+
+// Caller holds mu. Muted: the microphone closes now and the Mac is told, so
+// it stops listening too.
+void muteLocked(M& s) {
+    closeMic(s, Mic::Off, nullptr);
+    s.leaseUntil = 0;
+    if (ge::appchannel::active()) {
+        s.error = "muted";
+        pushState(s, "off");
+        s.error.clear();
+    }
 }
 
 // SDL's audio thread, whenever the device has new samples.
@@ -135,17 +264,20 @@ void SDLCALL onAudio(void* userdata, SDL_AudioStream* stream, int, int) {
     for (;;) {
         const int got = SDL_GetAudioStreamData(stream, buf, sizeof buf);
         if (got <= 0) break;
-        if (mine && s.state == State::Listening) sendAudio(s, buf, std::size_t(got));
+        if (mine && s.mic == Mic::Open) takeAudio(s, buf, std::size_t(got));
     }
 }
 
-// Opening the default recording device asks for the microphone on Android,
-// and SDL blocks the caller until the owner answers. Never on the game
+// Opening the default recording device asks for the microphone the first
+// time, and SDL blocks the caller until the owner answers. Never on the game
 // thread, never on the channel's reader.
 void openMic(std::uint64_t session) {
     if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         std::lock_guard lk(m().mu);
-        if (m().session == session) closeLocked(m(), State::Error, SDL_GetError());
+        if (m().session == session) {
+            m().error = SDL_GetError();
+            closeMic(m(), Mic::Error, "error");
+        }
         return;
     }
     const SDL_AudioSpec spec{SDL_AUDIO_S16LE, 1, kSampleRate};
@@ -155,28 +287,81 @@ void openMic(std::uint64_t session) {
     const std::string err = stream ? "" : SDL_GetError();
     M& s = m();
     std::unique_lock lk(s.mu);
-    if (s.session != session || s.state != State::Opening) {
-        // Turned off (or restarted) while the prompt was up.
+    if (s.session != session || s.mic != Mic::Opening) {
+        // Muted, or nobody listening any more, while the prompt was up.
         lk.unlock();
         if (stream) SDL_DestroyAudioStream(stream);
         return;
     }
     if (!stream) {
-        const bool denied = err.find("RECORD_AUDIO") != std::string::npos;
+        const bool denied = err.find("RECORD_AUDIO") != std::string::npos ||
+                            err.find("ermission") != std::string::npos;
         SPDLOG_WARN("commentary: microphone did not open: {}", err);
-        closeLocked(s, denied ? State::Denied : State::Error, err);
+        s.error = err;
+        s.mic = Mic::Opening;  // so closeMic tells the Mac
+        closeMic(s, denied ? Mic::Denied : Mic::Error, denied ? "denied" : "error");
         return;
     }
     s.stream = stream;
-    s.state = State::Listening;
+    s.mic = Mic::Open;
     s.listening.store(true);
-    pushState(s);
+    pushState(s, "listening");
     SDL_ResumeAudioStreamDevice(stream);
-    SPDLOG_INFO("commentary: listening");
+    SPDLOG_INFO("commentary: microphone open");
 }
 
-// Injected audio may arrive as base64 text, so a JSON caller (spyder's
-// app_call) can send it. Returns false on anything that is not base64.
+// Caller holds mu. Open the microphone (or the feed).
+void openLocked(M& s) {
+    ++s.session;
+    resetCapture(s);
+    s.error.clear();
+    if (s.source == "feed") {
+        s.mic = Mic::Open;
+        s.listening.store(true);
+        pushState(s, "listening");
+        return;
+    }
+    s.mic = Mic::Opening;
+    std::thread(openMic, s.session).detach();
+}
+
+// Caller holds mu. The mark the game shows, from where things stand.
+std::pair<Mark, std::string> markOf(const M& s, std::uint64_t now) {
+    if (s.muted) return {Mark::Muted, ""};
+    if (!s.channel) {
+        if (s.everLeased) return {Mark::NotHeard, "spyder not connected"};
+        return {Mark::None, ""};
+    }
+    if (s.mic == Mic::Denied) return {Mark::NotHeard, "microphone not allowed"};
+    if (s.mic == Mic::Error) return {Mark::NotHeard, "microphone failed"};
+    if (now < s.leaseUntil) {
+        if (s.mic == Mic::Open) return {s.sending ? Mark::Sending : Mark::Listening, ""};
+        return {Mark::Listening, ""};  // opening: the prompt may be up
+    }
+    if (!s.leaseReason.empty()) return {Mark::NotHeard, s.leaseReason};
+    if (!s.everLeased && now - s.waitingSince < kFirstLeaseGraceMs) return {Mark::None, ""};
+    return {Mark::NotHeard, "Jevons not answering"};
+}
+
+nlohmann::json statusJson(M& s) {
+    const auto [mark, reason] = markOf(s, SDL_GetTicks());
+    static constexpr const char* kMarks[] = {"none", "muted", "listening", "sending", "not_heard"};
+    return nlohmann::json{
+        {"mark", kMarks[int(mark)]},
+        {"reason", reason},
+        {"mic", name(s.mic)},
+        {"muted", s.muted},
+        {"leased", SDL_GetTicks() < s.leaseUntil},
+        {"source", s.source},
+        {"frames", s.seq},
+        {"sending", s.sending},
+        {"duck", s.duck},
+        {"rate", kSampleRate},
+        {"error", s.error},
+    };
+}
+
+// Base64, so a JSON caller (spyder's app_call) can inject audio.
 bool decodeBase64(const std::string& in, std::vector<std::uint8_t>& out) {
     std::uint32_t acc = 0;
     int bits = 0;
@@ -199,85 +384,96 @@ bool decodeBase64(const std::string& in, std::vector<std::uint8_t>& out) {
     return true;
 }
 
-nlohmann::json status(M& s) {
-    return nlohmann::json{
-        {"state", name(s.state)},
-        {"on", s.state == State::Opening || s.state == State::Listening},
-        {"source", s.source},
-        {"frames", s.seq},
-        {"rate", kSampleRate},
-        {"error", s.error},
-    };
-}
-
-// source "mic" opens the device; "feed" opens none and takes its audio from
-// commentary_feed, for checks that must not record a room.
-nlohmann::json start(const std::string& source, const std::string& contextSlice) {
-    M& s = m();
-    std::lock_guard lk(s.mu);
-    if (!ge::appchannel::active()) throw ge::appchannel::Error{-32000, "commentary: no app channel"};
-    if (s.state == State::Opening || s.state == State::Listening) return status(s);
-    ++s.session;
-    s.source = source;
-    s.contextSlice = contextSlice;
-    s.seq = 0;
-    s.lastContextMs = -kContextEveryMs;
-    s.error.clear();
-    s.pending.clear();
-    if (source == "feed") {
-        s.state = State::Listening;
-        s.listening.store(true);
-        pushState(s);
-    } else {
-        s.state = State::Opening;
-        pushState(s);
-        std::thread(openMic, s.session).detach();
-    }
-    return status(s);
-}
-
-nlohmann::json stop() {
-    M& s = m();
-    std::lock_guard lk(s.mu);
-    closeLocked(s, State::Off, "");
-    return status(s);
-}
-
 } // namespace
 
 bool listening() { return m().listening.load(); }
 
-void setListening(bool on) {
-    try {
-        if (on) start("mic", "");
-        else stop();
-    } catch (const ge::appchannel::Error& e) {
-        SPDLOG_WARN("{}", e.message);
+Status status() {
+    M& s = m();
+    std::lock_guard lk(s.mu);
+    const std::uint64_t now = SDL_GetTicks();
+    return Status{s.shown, s.shownReason, float(now - s.shownSince) / 1000.f};
+}
+
+void setMuted(bool on) {
+    M& s = m();
+    std::lock_guard lk(s.mu);
+    if (s.muted == on) return;
+    s.muted = on;
+    SPDLOG_INFO("commentary: {}", on ? "muted" : "unmuted");
+    if (on) {
+        muteLocked(s);
+    } else {
+        // Ask again at once; a refused microphone is asked again too.
+        if (s.mic == Mic::Denied || s.mic == Mic::Error) s.mic = Mic::Off;
+        s.lastAnnounce = 0;
     }
+}
+
+bool muted() {
+    std::lock_guard lk(m().mu);
+    return m().muted;
 }
 
 } // namespace ge::commentary
 
 namespace ge::appchannel::detail {
 
+using ge::commentary::Mic;
+
 void registerCommentaryMethods(const std::function<void(const char*, Handler)>& reg) {
     using ge::commentary::m;
-    // {on, source?: "mic"|"feed", context?: slice name} -> status.
+    // From the Mac (Jevons, through spyder): {ready, ttl_ms, reason}. ready
+    // true: someone is listening for ttl_ms; false: nobody is, and why.
+    reg("commentary_heard", [](const nlohmann::json& p) {
+        if (!p.contains("ready") || !p["ready"].is_boolean())
+            throw Error{-32602, "commentary_heard requires boolean ready"};
+        auto& s = m();
+        std::lock_guard lk(s.mu);
+        const std::uint64_t now = SDL_GetTicks();
+        if (p["ready"].get<bool>()) {
+            const auto ttl = std::min<std::uint64_t>(p.value("ttl_ms", std::uint64_t{3000}), ge::commentary::kMaxLeaseMs);
+            s.leaseUntil = now + ttl;
+            s.leaseReason.clear();
+            s.everLeased = true;
+        } else {
+            s.leaseUntil = 0;
+            s.leaseReason = p.value("reason", std::string{"nobody listening"});
+        }
+        return ge::commentary::statusJson(s);
+    });
+    // {on, source?: "mic"|"feed", context?: slice name} -> status. on false
+    // mutes; on true unmutes. source "feed" opens no device and takes its
+    // audio from commentary_feed, for checks that must not record a room.
     reg("commentary_set", [](const nlohmann::json& p) {
         if (!p.contains("on") || !p["on"].is_boolean())
             throw Error{-32602, "commentary_set requires boolean on"};
-        if (!p["on"].get<bool>()) return ge::commentary::stop();
         const std::string source = p.value("source", std::string{"mic"});
         if (source != "mic" && source != "feed")
             throw Error{-32602, "commentary_set: source is mic|feed"};
-        return ge::commentary::start(source, p.value("context", std::string{}));
+        auto& s = m();
+        std::lock_guard lk(s.mu);
+        if (p["on"].get<bool>()) {
+            if (s.source != source || s.mic == Mic::Denied || s.mic == Mic::Error) {
+                ge::commentary::closeMic(s, Mic::Off, "off");
+                s.source = source;
+            }
+            s.muted = false;
+            s.contextSlice = p.value("context", std::string{});
+            s.lastAnnounce = 0;
+        } else {
+            s.muted = true;
+            ge::commentary::muteLocked(s);
+        }
+        return ge::commentary::statusJson(s);
     });
     reg("commentary_status", [](const nlohmann::json&) {
         std::lock_guard lk(m().mu);
-        return ge::commentary::status(m());
+        return ge::commentary::statusJson(m());
     });
-    // {pcm: bin | base64 text}: audio in the wire format, sent on as if the microphone had
-    // heard it. Only while a "feed" session is listening.
+    // {pcm: bin | base64 text}: audio in the wire format, taken as if the
+    // microphone had heard it: through the same detector, so silence in it
+    // sends nothing. Only while a "feed" listen is open.
     reg("commentary_feed", [](const nlohmann::json& p) {
         std::vector<std::uint8_t> pcm;
         if (p.contains("pcm") && p["pcm"].is_binary()) pcm = p["pcm"].get_binary();
@@ -288,30 +484,86 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
             throw Error{-32602, "commentary_feed: pcm is 16-bit samples, at most ten seconds"};
         auto& s = m();
         std::lock_guard lk(s.mu);
-        if (s.state != ge::commentary::State::Listening || s.source != "feed")
-            throw Error{-32000, "commentary_feed: no feed session is listening"};
-        ge::commentary::sendAudio(s, pcm.data(), pcm.size());
-        return nlohmann::json{{"frames", s.seq}};
+        if (s.mic != Mic::Open || s.source != "feed")
+            throw Error{-32000, "commentary_feed: no feed listen is open (nobody listening, or muted)"};
+        const std::uint64_t before = s.seq;
+        ge::commentary::takeAudio(s, pcm.data(), pcm.size());
+        return nlohmann::json{{"frames", s.seq}, {"sent", s.seq - before}, {"sending", s.sending}};
     });
 }
 
 void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& slice) {
-    auto& s = ge::commentary::m();
-    if (!s.listening.load()) return;
-    std::string name;
+    namespace c = ge::commentary;
+    auto& s = c::m();
+    std::string sliceName;
     std::int64_t tMs = 0;
+    bool wantContext = false;
+    float duck = 1.f;
     {
         std::lock_guard lk(s.mu);
-        tMs = std::int64_t(s.seq) * ge::commentary::kFrameMs;
-        if (tMs - s.lastContextMs < ge::commentary::kContextEveryMs) return;
-        s.lastContextMs = tMs;
-        name = s.contextSlice;
+        const std::uint64_t now = SDL_GetTicks();
+        const float dt = s.lastTick ? float(now - s.lastTick) / 1000.f : 0.f;
+        s.lastTick = now;
+        const bool channel = ge::appchannel::active();
+        if (channel && !s.channel) {
+            s.waitingSince = now;
+            s.lastAnnounce = 0;
+            s.leaseUntil = 0;
+            s.leaseReason.clear();
+        }
+        s.channel = channel;
+
+        if (channel && !s.muted) {
+            const bool leased = now < s.leaseUntil;
+            if (leased && s.mic == Mic::Off) c::openLocked(s);
+            if (!leased && (s.mic == Mic::Open || s.mic == Mic::Opening)) {
+                SPDLOG_WARN("commentary: nobody is listening ({}); microphone closed",
+                            s.leaseReason.empty() ? "no lease" : s.leaseReason);
+                c::closeMic(s, Mic::Off, "ready");
+            }
+            const bool refused = s.mic == Mic::Denied || s.mic == Mic::Error;
+            if (!leased && !refused && now - s.lastAnnounce >= c::kAnnounceEveryMs) {
+                s.lastAnnounce = now;
+                c::pushState(s, "ready");
+            }
+        }
+
+        // The mark, and when it changed.
+        // Listening and Sending are one state to the owner (heard); the
+        // age counts from the last change between heard, muted and not.
+        auto [mark, reason] = c::markOf(s, now);
+        const auto heard = [](commentary::Mark k) { return k == commentary::Mark::Sending ? commentary::Mark::Listening : k; };
+        if (heard(mark) != heard(s.shown) || reason != s.shownReason) s.shownSince = now;
+        s.shown = mark;
+        s.shownReason = std::move(reason);
+
+        // Duck the game while speech is going out.
+        const float target = s.sending ? c::kDuckGain : 1.f;
+        const float rate = target < s.duck ? c::kDuckAttackPerS : c::kDuckReleasePerS;
+        if (dt > 0.f) {
+            s.duck = target < s.duck ? std::max(target, s.duck - rate * dt) : std::min(target, s.duck + rate * dt);
+        }
+        duck = s.duck;
+
+        // The game's state rides along with speech, once a second.
+        if (s.sending && channel) {
+            tMs = s.capturedMs;
+            if (s.contextDue || now - s.lastContextMs >= c::kContextEveryMs) {
+                s.contextDue = false;
+                s.lastContextMs = now;
+                wantContext = true;
+                sliceName = s.contextSlice;
+            }
+        }
     }
+    if (std::abs(ge::audio::outputDucked() - duck) > 0.01f || (duck == 1.f && ge::audio::outputDucked() != 1.f))
+        ge::audio::setOutputDucked(duck);
+    if (!wantContext) return;
     // The getter is the game's own; it runs here, on the game thread. With no
     // slice named, a game's "commentary" slice (the few values worth a line
     // under a note) is preferred to its whole "game" slice.
-    nlohmann::json state = name.empty() ? slice("commentary") : slice(name);
-    if (state.is_null() && name.empty()) state = slice("game");
+    nlohmann::json state = sliceName.empty() ? slice("commentary") : slice(sliceName);
+    if (state.is_null() && sliceName.empty()) state = slice("game");
     if (state.is_null()) return;
     ge::appchannel::push("mic_context", nlohmann::json{{"t_ms", tMs}, {"state", std::move(state)}});
 }
@@ -319,9 +571,25 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
 void commentaryChannelDown() {
     auto& s = ge::commentary::m();
     std::lock_guard lk(s.mu);
-    if (s.state == ge::commentary::State::Off) return;
+    s.leaseUntil = 0;
+    if (s.mic == Mic::Off) return;
     SPDLOG_INFO("commentary: app channel dropped, microphone closed");
-    ge::commentary::closeLocked(s, ge::commentary::State::Off, "");
+    ge::commentary::closeMic(s, Mic::Off, nullptr);
+}
+
+void commentaryEvent(const SDL_Event& e) {
+    using Tap = ge::commentary::detect::ThreeFingerTap;
+    static Tap tap;
+    Tap::Kind kind;
+    switch (e.type) {
+    case SDL_EVENT_FINGER_DOWN:     kind = Tap::Kind::Down; break;
+    case SDL_EVENT_FINGER_UP:       kind = Tap::Kind::Up; break;
+    case SDL_EVENT_FINGER_MOTION:   kind = Tap::Kind::Motion; break;
+    case SDL_EVENT_FINGER_CANCELED: kind = Tap::Kind::Cancel; break;
+    default: return;
+    }
+    if (tap.feed(kind, std::uint64_t(e.tfinger.fingerID), e.tfinger.x, e.tfinger.y, SDL_NS_TO_MS(e.tfinger.timestamp)))
+        ge::commentary::setMuted(!ge::commentary::muted());
 }
 
 } // namespace ge::appchannel::detail
@@ -329,8 +597,10 @@ void commentaryChannelDown() {
 #else  // NDEBUG
 
 namespace ge::commentary {
+Status status() { return {}; }
 bool listening() { return false; }
-void setListening(bool) {}
+void setMuted(bool) {}
+bool muted() { return false; }
 } // namespace ge::commentary
 
 #endif

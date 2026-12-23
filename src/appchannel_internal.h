@@ -15,6 +15,8 @@
 
 #include <cstdint>
 
+union SDL_Event;
+
 namespace ge {
 class Context;  // T175 session-scoped test hooks
 }
@@ -130,11 +132,18 @@ void recordLayout(const ge::Context& ctx, uint32_t bits);
 // registerBuiltins' own `reg`.
 void registerCommentaryMethods(
     const std::function<void(const char*, std::function<nlohmann::json(const nlohmann::json&)>)>& reg);
-// Once per frame on the game thread while the channel is live: when
-// commentary is listening and a second of audio has passed, pushes the named
-// state slice (`slice` returns it, or null) as mic_context.
+// Every pass of the run loop on the game thread (commentaryTick calls it):
+// keeps the lease, opens and closes the microphone, ducks the game while the
+// owner speaks, and pushes the named state slice (`slice` returns it, or
+// null) as mic_context once a second while speech goes out.
 void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& slice);
+// commentaryFrame with the app's own slices; true when the game's mark
+// changed (the caller asks for a redraw). A no-op in NDEBUG builds.
+bool commentaryTick();
 // The channel dropped: close the microphone.
 void commentaryChannelDown();
+// Every input event on the game thread: a three-finger tap mutes or
+// unmutes the microphone.
+void commentaryEvent(const SDL_Event& e);
 
 } // namespace ge::appchannel::detail

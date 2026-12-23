@@ -509,6 +509,9 @@ class BuildProjectTest < Minitest::Test
     # The literal icon name in the game's plist would hide the badged set.
     assert_equal 'AppIconDev', plist['CFBundleIconName']
     assert_equal '$(PRODUCT_BUNDLE_IDENTIFIER)', plist['CFBundleIdentifier']
+    # Spoken commentary listens on the microphone in a dev build only.
+    assert_match(/play-test notes/, plist['NSMicrophoneUsageDescription'])
+    refute Xcodeproj::Plist.read_from_path(File.join(@ios_dir, 'Info.plist')).key?('NSMicrophoneUsageDescription')
     # The copy ignores itself so a game's git status stays clean.
     assert_equal "*\n", File.read(File.join(@ios_dir, '.ge-dev/.gitignore'))
     # The game's own plist keeps the store name.
