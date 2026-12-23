@@ -126,6 +126,16 @@ TEST_CASE("commentary VAD: a voice over a quiet room is caught, the room is not"
     CHECK(r.fraction(6.f, 8.f) == doctest::Approx(0.f));
 }
 
+TEST_CASE("commentary VAD: talk across the room is not the owner") {
+    // A voice far off, peaking around -50 dBFS over a quiet floor, as the
+    // device lab's room measured on a Tab A9: voiced, and well over the
+    // floor, but too quiet to be someone talking to the device.
+    auto mic = noise(6.f, 0.0003f);                  // about -70 dBFS of room
+    add(mic, voice(3.f, 140.f, 0.004f), 1.f);
+    const Run r = run(mic);
+    CHECK(r.fraction(0.f, 6.f) == doctest::Approx(0.f));
+}
+
 TEST_CASE("commentary VAD: a higher voice is caught too") {
     auto mic = noise(5.f, 0.002f);
     add(mic, voice(1.5f, 220.f, 0.15f), 2.f);

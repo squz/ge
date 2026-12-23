@@ -14,6 +14,9 @@ things out. A release or Play build must not:
   - hold POST_NOTIFICATIONS unless the game's own manifest declares it
     (--source-manifest; the dev self-updater's "Updated — tap to reopen"
     notice is the only reason ge adds it, to debug builds only);
+  - hold RECORD_AUDIO unless the game's own manifest declares it
+    (--source-manifest; spoken play-test commentary is the only reason ge
+    adds it, to debug builds only);
   - carry the baked spyder dial-in address (resource ge_spyder_dial);
   - carry ge's dev bridge or self-updater in dex: the class names and the
     string constants they use (R8 renames classes, never these strings);
@@ -41,6 +44,7 @@ INTERNET = 'android.permission.INTERNET'
 INSTALL_PACKAGES = 'android.permission.REQUEST_INSTALL_PACKAGES'
 SILENT_UPDATES = 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'
 POST_NOTIFICATIONS = 'android.permission.POST_NOTIFICATIONS'
+RECORD_AUDIO = 'android.permission.RECORD_AUDIO'
 
 # (what, marker) per file class. Markers are searched as UTF-8 and UTF-16LE.
 RESOURCE_MARKERS = [
@@ -316,7 +320,7 @@ def findings(path, source_manifests=()):
                 out.append(f'manifest: {perm}')
         # Permissions ge adds to debug builds that the game may also need for
         # itself: fine when the game's own manifest declares them.
-        for perm in (INTERNET, POST_NOTIFICATIONS):
+        for perm in (INTERNET, POST_NOTIFICATIONS, RECORD_AUDIO):
             if perm not in perms:
                 continue
             try:

@@ -1,216 +1,352 @@
 # Play-test commentary
 
 Talk while you play a development build. What you say reaches the thread
-that works on that game as play-test notes, each with the moment it was said
-and what the game was doing.
+that works on that game as play-test notes, each with the moment it was
+said, what the game was doing, and a small picture of the screen.
 
 It is commentary, not a chat: nothing comes back to the device, and there is
-no transcript on screen.
+no transcript on screen. There is nothing to turn on: a debug build listens
+whenever someone on the Mac is listening, and sends audio only while you
+speak.
 
-Status (2026-12-23): a first slice works end to end on a desktop build and on
-a lab Android tablet, on branches in three repositories. It is not enabled on
-the owner's devices or in the running Jevons service. See "What is built" and
-"Before it goes live".
+Status (2026-12-23): phase 2 (voice detection, the heard lease, ducking,
+pictures) is on branches in four repositories and gated; see "What is
+built". It is not enabled on the owner's devices or in the running Jevons
+service, and needs a security review first ("Before it goes live").
 
 ## The path
 
 ```
- device (dev build)                 Mac
- ┌──────────────────┐   app channel   ┌─────────┐  loopback HTTP   ┌──────────────┐
- │ ge::commentary   │ ──────────────▶ │ spyder  │ ───────────────▶ │ Jevons       │
- │ mic → 16 kHz PCM │  mic, mic_state │ bounded │ commentary_stream│ service      │
- │ + game state 1/s │  mic_context    │ stream  │ (owner only)     │              │
- └──────────────────┘                 └─────────┘                  └──────┬───────┘
-                                                        Soniox (words) ◀──┤
-                                                        T3 thread (notes) ◀┤
-                                                        notice (count)  ◀──┘
+ device (dev build)                    Mac
+ ┌──────────────────────┐ app channel ┌─────────┐ loopback HTTP  ┌──────────────┐
+ │ ge::commentary       │ ──────────▶ │ spyder  │ ─────────────▶ │ Jevons       │
+ │ mic → voice detector │ mic_speech  │ bounded │ stream         │ service      │
+ │ → speech only, 16 kHz│ mic, context│ stream  │ (owner only)   │              │
+ │ mark, duck           │ ◀────────── │         │ ◀───────────── │ lease 1/s    │
+ └──────────────────────┘ heard lease └─────────┘ heard, picture └──────┬───────┘
+                                                    Soniox (words) ◀────┤
+                                                    T3 thread (notes) ◀─┤
+                                                    notice (count)  ◀───┘
 ```
 
 | Where | What runs | What it must never hold |
 |---|---|---|
-| The app (ge, debug builds only) | Opens the microphone, cuts 16 kHz mono 16-bit PCM into tenth-of-a-second frames, pushes them and the game's state over the app channel it already has | A speech key, a transcription library, a network connection of its own |
-| spyder | Files the pushes in a bounded in-memory stream and serves it to a caller holding its local credential | A speech key. It does not transcribe |
-| Jevons service | Reads the stream, sends audio to Soniox with the service's key and monthly budget, cuts words into utterances, sends batches to the game's thread, keeps one notice per game | Nothing new: the key and the T3 sign-in are the ones it already has |
+| The app (ge, debug builds only) | Opens the microphone while it holds a lease, detects speech, sends only speech as 16 kHz mono PCM in 100 ms frames with the game's state, ducks the game while sending, draws nothing itself | A speech key, a transcription library, a network connection of its own |
+| spyder | Files the pushes in a bounded in-memory stream; forwards the listener's lease and screenshot requests to the app | A speech key. It does not transcribe |
+| Jevons service | Reads the stream, leases each device it can hear, sends speech to Soniox with the service's key and monthly budget, sends notes with a picture to the game's thread, keeps one notice per game | Nothing new: the key and the T3 sign-in are the ones it already has |
 
 Transcription lives in the Jevons service (owner's decision, 2026-12-23), so
-the Soniox key stays in one place. The service reuses its provider code
-(`internal/voice`: the Soniox stream, pacing, timed tokens, speaker labels)
-and its budget (`reserve`, `chargeContext`, `recognitionStatus`). It does not
-reuse the dictation state machine in `voice.go`: that one is built around a
-paired device's five-minute dictation over sqlpipe, with a draft and "say it
-again" recovery, none of which fits an hour of commentary.
+the Soniox key stays in one place. Voice detection lives on the device
+(owner's decision, the same day): "Anytime I talk, send it through."
+
+## One signal: heard
+
+The mark on screen means "being heard", not "the microphone is open". Every
+way the path can fail ends in the same place:
+
+- Jevons renews a lease on each session every second:
+  `commentary_heard {ready: true, ttl_ms: 3500}`, through spyder's
+  `POST /api/v1/commentary_heard`. The app opens its microphone only while
+  the lease holds.
+- When Jevons knows why it cannot listen, it says so:
+  `{ready: false, reason}`. Reasons: no thread for this game, device not set
+  up, budget spent, no speech key, transcription failing, thread not taking
+  notes, transcription not keeping up.
+- When Jevons or spyder is down, the lease lapses within 3.5 s. The app
+  closes the microphone and shows "Jevons not answering" (or "spyder not
+  connected" when the app channel itself is down).
+- A refused or failed microphone shows the same way: "microphone not
+  allowed", "microphone failed".
+
+So nothing on the path needs its own check on the device: whatever breaks,
+the device is told, or stops being told, that it is heard.
 
 ## The app side (ge)
 
-`include/ge/commentary.h`, `src/commentary.cpp`. All of it is compiled out
-under `NDEBUG`; a release build has two empty functions and never asks for
-the microphone. `RECORD_AUDIO` is declared in the debug manifest only
-(`tools/android-template/app/src/debug/AndroidManifest.xml`).
+`include/ge/commentary.h`, `src/commentary.cpp`, `src/commentary_detect.*`.
+All of it is compiled out under `NDEBUG`: a release build has empty stubs,
+never asks for the microphone, and its objects carry none of the strings
+(`make release-libge-markers`). `RECORD_AUDIO` is in ge's shared debug
+manifest (`android-shared/src/debug/AndroidManifest.xml`, which every game's
+debug build takes), and `tools/check_android_release_clean.py` fails a
+release APK or AAB that holds it unless the game itself declares it.
+`NSMicrophoneUsageDescription` is written into dev Info.plists only
+(`tools/ios-build/build_project.rb`).
 
-- Off by default. Turned on from the Mac (`commentary_set {on: true}` through
-  spyder's `app_call`) or by the app (`ge::commentary::setListening`, for a
-  gesture).
-- The permission prompt appears the first time commentary is turned on, never
-  at launch. Opening the device happens on its own thread because SDL blocks
-  until the owner answers.
-- `ge::commentary::listening()` is true while audio is being sent. The game
-  draws its own mark; the engine draws nothing. Carbon Rally draws a 7-point
-  red square at the top right.
-- The microphone closes when the app channel drops. It is never open with
-  nobody on the other end.
-- Once a second while listening, the game's state rides along: its
-  `commentary` state slice if it registered one, else its `game` slice.
-- `commentary_set {source: "feed"}` opens no device and takes its audio from
-  `commentary_feed`, so a check can run without recording a room.
+- **On by default** in debug builds, whenever the app channel is up. While
+  nobody holds a lease, the app announces `mic_state: ready` every 3 s and
+  keeps the microphone closed.
+- **Mute** with a three-finger tap (exactly three fingers, down and up
+  within 600 ms, barely moving). Tap again to unmute. Muting closes the
+  microphone at once. `commentary_set {on: false}` mutes from the Mac.
+- **Voice detection**, every 10 ms frame (`detect::Vad`), all three must
+  hold:
+  - loud enough: 9 dB over the room's floor (the quietest of the last 3 s)
+    and over −45 dBFS, so talk across the room is not taken for the owner
+    talking to the device;
+  - voiced: a pitch between 70 and 400 Hz (YIN at 8 kHz);
+  - not the game: the game's own output level, measured by a postmix tap on
+    its audio device, times the learned speaker-to-mic coupling, plus 8 dB,
+    is below the frame.
+  Speech starts after 3 such frames in 5 and ends 700 ms after the last.
+  400 ms before the start (pre-roll) is sent too, so the first syllable is
+  kept.
+- **One clock**: `t_ms` starts at the first open and runs on across a
+  closed microphone, so two listens in one run of the app never share a
+  time.
+- **Sending**: while speech lasts, 100 ms frames go out as `mic` pushes,
+  bracketed by `mic_speech {on}` pushes. The game's state rides along once a
+  second (`mic_context`): its `commentary` state slice if it registered one,
+  else its `game` slice.
+- **Ducking**: while speech goes out, the game's output is turned down to a
+  quarter (`ge::audio::setOutputDucked`), in about 100 ms, and comes back
+  over about half a second.
+- **The mark** is the game's to draw, from `ge::commentary::status()`:
+  `Muted`, `Listening` (heard, quiet), `Sending` (heard, speech going out),
+  `NotHeard` with a reason, or `None` (no app channel, or the first 5 s
+  while Jevons is asked). `age` is the time since the heard state last
+  changed, for a word that shows briefly.
+- **Pictures**: `screenshot_app {max_side, format: "jpeg", quality}` returns
+  a box-filtered, downscaled JPEG.
+- **Checks without a room**: `commentary_set {on: true, source: "feed"}`
+  opens no device; `commentary_feed {pcm}` then takes audio through the same
+  detector, so silence in it sends nothing.
+
+Carbon Rally draws the mark under the restart button: a dim red dot while
+heard and quiet, a bright, larger one while speech goes out, grey with
+"MIC OFF" when muted, amber with "NOT HEARD: <reason>" when nobody is
+listening. A word shows for a few seconds after a change; then only the dot.
 
 Pushes (app to spyder):
 
 | Method | Params |
 |---|---|
-| `mic_state` | `state` (`opening`, `listening`, `off`, `denied`, `error`), `source`, `rate`, `frame_ms`, `wall_ms`, `error` |
+| `mic_state` | `state` (`ready`, `listening`, `off`, `denied`, `error`), `source`, `rate`, `frame_ms`, `wall_ms`, `error` |
+| `mic_speech` | `on`, `t_ms` |
 | `mic` | `seq`, `t_ms`, `pcm` (3200 bytes: 100 ms) |
 | `mic_context` | `t_ms`, `state` (the slice's value) |
 
-Audio is raw PCM: 32 kB/s, 115 MB an hour. That is nothing over USB or Wi-Fi
-and acceptable over the tailnet at home. Opus (about 3 kB/s) is the change to
-make before commentary is used over a phone connection; it needs an encoder
-in the app and a decoder on the Mac, and nothing else in this design moves.
+Methods (Mac to app): `commentary_heard`, `commentary_set`,
+`commentary_status`, `commentary_feed`, `screenshot_app`.
 
 ## The road (spyder)
 
 `internal/appchannel/commentary.go`, `internal/rest/commentary.go`.
 
 - A session's `mic*` pushes are appended to one ordered, bounded stream
-  (4 MiB, about two minutes of one app's audio). A reader that falls behind
+  (4 MiB, about two minutes of one app's speech). A reader that falls behind
   past that is told how many events it missed.
-- `GET /api/v1/commentary_stream?epoch=E&after=N` serves it as NDJSON. Only a
-  caller that sends the daemon's local credential (`X-Spyder-Local-Auth`,
-  from the owner-only file `~/.spyder/local-auth`) gets it; anyone else gets
-  403.
+- `GET /api/v1/commentary_stream`, `POST /api/v1/commentary_heard` and
+  `GET /api/v1/commentary_screenshot` answer only a caller that sends the
+  daemon's local credential (`X-Spyder-Local-Auth`, from the owner-only
+  file `~/.spyder/local-auth`); anyone else gets 403.
 - Audio is taken only from peers the Mac can vouch for: a loopback listener
   (a simulator, a desktop build, a USB device through `adb reverse`) or a
-  dial-in session the dial-in port authorized (a tailnet node). A LAN
-  listener, which takes any caller that reaches its port, is refused. What is
-  said becomes text in an agent's thread, so who may say it matters.
-- An app that disconnects mid-listen is closed for the reader with a reason.
+  dial-in session the dial-in port authorized (a tailnet node; how a
+  physical iPhone reaches the Mac). A LAN listener is refused.
 
 ## The service (Jevons)
 
-`internal/service/commentary.go`. Off unless `jevons.json` has:
+`internal/service/commentary.go`; Jevons' `docs/design/commentary.md`. Off
+unless `jevons.json` has:
 
 ```json
 "commentary": {
   "threads": { "com.squz.carbonrally": "<T3 thread id>" },
+  "devices": ["A9 tablet"],
   "pause_seconds": 6,
   "hold_seconds": 45
 }
 ```
 
-- **Destination.** One thread per game, by app id. Commentary goes straight
-  to that thread, not through the Overseer. A game with no entry is not
-  transcribed, and a notice says so.
-- **Utterances.** Soniox returns words with times and a speaker label. A gap
-  of 1.5 s starts a new utterance, as does a change of speaker.
-- **Batches.** Finished utterances are sent together once the speaker has
-  paused for `pause_seconds`, or the oldest has waited `hold_seconds`. Each
-  send carries a request id made from the session and the first utterance's
-  time, so a retry is not a duplicate.
-- **Notes.** Each note has its time into the session and the game's state at
-  the moment it began, as one line of the slice's plain values.
-- **Notice.** One keyed notice per game (`notice:commentary/<app id>`):
-  "3 comments on Carbon Rally. Sent to thread …". It is updated as the
-  session goes and when it ends. This is what the Overseer sees.
-- **Budget.** Audio is charged to the month's Soniox budget, the same one
-  dictation uses.
-
-A message as the thread received it in the tablet run:
-
-```
-Play-test notes on carbonrally dev, played on R8YY104M39Z (part 1 of the session that began at 13:03).
-Spoken while playing and transcribed by machine, so a word may be wrong. Each note has the time into
-the session and the game's state when it was said. Treat them as play-test notes.
-This session's audio was injected by a test, not spoken into the device.
-
-[00:02] Now I am on the tablet. The buggy feels slower here, and the missile warning is hard to see.
-    airborne=false biome=MEADOW distance_m=5 game_over=false hearts=3 missiles=0 run_s=3 speed_kmh=11 stage=ROOKIE weapon=BLASTER x=4 y=-2
-```
-
-The device is named by its serial; spyder's alias ("A9 tablet") would read
-better and is a small change on the spyder side.
+- **Destination.** One thread per game, by app id. A game with no entry is
+  told "no thread for this game". `devices`, when set, names the only devices
+  that may be heard, so a lab device running a dev build does not send its
+  room anywhere.
+- **Streams.** Soniox bills the whole time a stream is open, so a stream
+  opens when speech starts and ends when a pause passes 3 s (fed silence in
+  between, so a mid-thought pause does not pay for a new stream's start).
+- **Batches.** Notes go out after a pause of `pause_seconds` (6), or once the
+  oldest has waited `hold_seconds` (45) of continuous talk. Each send
+  carries a request id from the session and the first note's time.
+- **Pictures.** The first attempt at each batch carries a JPEG of the game
+  taken at that moment (480 px on the long side, quality 60), uploaded as a
+  T3 attachment, so the thread's agent sees it. A retry is text only (an
+  attachment send has no request id to make it safe to repeat).
+- **Notes.** Each has its time into the session and the game's state at the
+  moment it began, as one line of the slice's plain values.
+- **Notice.** One keyed notice per game (`notice:commentary/<app id>`),
+  counting the comments and naming the thread.
+- **Budget.** Audio, and each stream's start message, are charged to the
+  month's Soniox budget, the one dictation uses ($30).
 
 ## When it fails
 
-| What goes wrong | What happens | Who sees it |
+| What goes wrong | The device shows | Also |
 |---|---|---|
-| Microphone permission refused | `mic_state: denied`; the mark never appears | The player (no mark); a warning notice |
-| App channel drops | The app closes the microphone; spyder closes the listen; Jevons sends what it has | Notice says why the session ended |
-| Nobody reads spyder's stream | Two minutes are kept, then the oldest is dropped and counted | The next message says how many seconds were lost. **The player sees nothing: the mark stays red** |
-| Jevons restarts mid-session | It reads on from the last point with nothing waiting (`commentary.json`); spyder kept the audio | Nobody, if it is back within two minutes |
-| spyder restarts | Every app reconnects; open listens are ended and sent | Notice |
-| Soniox unreachable | Asked again up to five times, further apart each time; audio in between is lost and counted | Warning notice; the next message says what was lost |
-| Month's budget spent, or no key | The listen is not transcribed | Warning notice in the owner's words. **The mark stays red** |
-| T3 does not take a message | Kept and retried under the same id for 30 minutes after the session, then written to the Jevons log | Warning notice after three failures |
-| Game has no thread set | Not transcribed | Warning notice naming the app id |
+| Jevons down or restarting | Not heard: Jevons not answering, within 3.5 s; microphone closed | It reads on from `commentary.json` when back |
+| spyder down | Not heard: spyder not connected | Every app reconnects when it is back |
+| No thread for the game | Not heard: no thread for this game | Warning notice naming the app id |
+| Device not in `devices` | Not heard: device not set up | |
+| Budget spent, or no key | Not heard: budget spent / no speech key | Warning notice |
+| Soniox unreachable or refusing | Not heard: transcription failing | Retried, further apart each time |
+| Soniox falling behind by 6 s | Not heard: transcription not keeping up | |
+| T3 not taking notes (3 tries) | Not heard: thread not taking notes | Notes kept and retried under the same id |
+| Microphone refused or failed | Not heard: microphone not allowed / failed | Unmute asks again |
+| Owner mutes | Muted | The words already said are sent |
 
-The two bold rows are the gap that matters: the player's only signal is the
-red mark, and it means "sending", not "being heard". Before this goes on a
-device the owner plays on, the Mac must be able to tell the app that nobody
-is listening (see below).
+## Measured
 
-## Cost
+### Voice detection
 
-- **Transcription:** about US$0.12 an hour of audio sent, speech or silence
-  (Jevons' own figure in `voicebudget.go`: 30,000 audio tokens at $2 a
-  million and up to 15,000 text tokens at $4 a million per hour). An hour a
-  day is about $3.60 a month of the $30 budget.
-- **The thread:** each batch is a message to an agent, and the agent takes a
-  turn. This is the larger cost by far and depends on the thread's model and
-  how much it has in context. `pause_seconds` and `hold_seconds` set how
-  often that happens.
-- **Data:** 115 MB an hour of raw audio from device to Mac.
-- **The slice's own spend:** about two minutes of audio, under one cent.
+`tools/commentary-vad-eval.cpp` mixes speech clips with squz game audio at a
+given speaker-to-microphone coupling and runs the device's exact path
+(detector, framing, pre-roll, duck) over 30 minutes a scene. The speech is
+ten macOS `say` sentences, not the owner's voice; the game audio is eight
+squz music and effect files plus a synthetic engine buzz. Utterances are
+8–25 s apart.
+
+| Scene | Speech missed | Play time sent | Bursts a minute |
+|---|---|---|---|
+| Quiet room, owner talking | 0.0% | 17.5% | 3.5 |
+| Quiet room, owner talking softly (−32 dBFS) | 0.0% | 15.7% | 3.2 |
+| Game only, speaker −30 dB at the mic | — | 0.0% | 0 |
+| Game only, speaker −20 dB | — | 0.0% | 0 |
+| Game only, speaker −10 dB (phone speaker near the mic) | — | 0.0% | 0 |
+| Game only, −20 dB, without the output reference | — | 77% | 36 |
+| Game and owner, −30 dB | 0.0% | 15.9% | 3.2 |
+| Game and owner, −20 dB | 0.2% | 16.5% | 3.2 |
+| Game and owner, −10 dB | 10.9% | 13.9% | 2.9 |
+| Game and owner softly, −20 dB | 33.6% | 10.7% | 2.5 |
+
+- **False triggers from the game: none** at any coupling, as long as the
+  detector knows the game's output level. Without that reference the game's
+  sound is sent three quarters of the time: the postmix tap is what makes
+  "on by default" affordable.
+- **Misses** grow when the owner is quiet against a loud game: speaking
+  softly over a game at −20 dB coupling loses a third of the speech (mostly
+  the quiet ends of words). Ducking helps only after speech is detected.
+- Pre-roll and hangover cover the first and last syllables: in quiet scenes
+  nothing is missed.
+
+### Cost
+
+Soniox at Jevons' prices (`voicebudget.go`: audio $0.12 an hour of stream;
+text 0.3 tokens a character at $4 a million; a commentary stream's start
+message is 306 characters, about $0.00037, or 11 s of audio), per hour of
+play:
+
+| Scene | Always streaming | A stream per burst | Stream kept over pauses < 3 s (built) |
+|---|---|---|---|
+| Quiet room, owner talking | $0.120 | $0.097 | $0.118 |
+| Game and owner, −20 dB | $0.120 | $0.091 | $0.110 |
+| Game only (nobody talking) | $0.120 | $0.000 | $0.000 |
+
+- A quiet game costs nothing; always streaming costs $0.12 an hour whether
+  anyone talks or not.
+- While the owner talks, the cost is dominated by start messages, not
+  audio (about 10 s of audio a minute is sent). The test sentences have
+  long gaps, so keeping a stream over 3 s pauses costs a little more here;
+  real talk has mid-thought pauses of a second or two, each of which would
+  otherwise open a new stream.
+- Jevons charges the whole start message (configuration included) as
+  context. Soniox's own charge is probably for the context alone; the
+  figures above are what the budget sees.
+- An hour of play a day with talk throughout is about $3.50 a month of the
+  $30 budget; the thread's agent taking a turn per batch costs far more.
+
+### The real room
+
+30 s of the device lab's room on the Tab A9's microphone, game at volume
+0, measured as levels and pitch and never played: −60 to −40 dBFS, a quarter
+of the 10 ms frames voiced at 70–230 Hz, which is talk or media across the
+room. With the first floor (−62 dBFS) the detector was active 93% of the
+time and sent 307 frames in 30 s. At −45 dBFS the same capture is active
+14% of the time, the speech clips above are unchanged, and the next two
+minutes of the live room sent nothing. How loud the owner's own voice
+reads on each device is not measured yet; −45 is the knee of this one
+capture.
+
+### Pictures
+
+480 px on the long side at JPEG quality 60, box-filtered by a whole factor:
+446×266 on the Tab A9's 1340×800 screen, 5.2–6.9 KB a note, measured over
+nine notes. The 190 KB limit is far off.
+
+## Seen working
+
+2026-12-23, Samsung Tab A9 (SM-X110, USB), reserved through spyder,
+media volume 0, a spyder built from the branch on its own port and data
+directory, and the keyless `jevons commentary-lab` beside it. Speech was
+injected as data (`commentary_feed`, macOS `say` clips); the real
+microphone was measured, never played.
+
+| What | Seen |
+|---|---|
+| No listener | Amber dot under the restart button, "NOT HEARD: Jevons not answering"; microphone closed |
+| Listener starts | Leased in 0.2–0.6 s; dim red dot, "MIC ON" for 2.5 s |
+| Speech fed | Bright red dot; game ducked to 0.25 while sending; 3 s of silence fed sent nothing |
+| Two sentences 2 s apart | One stream, one note; times right across the pause |
+| Sentences 9 s apart | A note each, written 7.4 s after the speech ended (0.7 s hangover, 6 s pause) |
+| Each note | Time into the session, the game's `commentary` slice, a 5–7 KB JPEG |
+| Listener killed | "NOT HEARD: Jevons not answering" 3.4 s later; microphone closed |
+| Listener refuses (`-refuse "budget spent"`) | "NOT HEARD: budget spent" at once; feeding refused |
+| Three-finger tap (as SDL finger events through `input_inject`) | Muted in 0.05 s, grey dot, "MIC OFF"; a second tap unmutes |
+| Real microphone, lab room | 0 frames in 2 minutes at the −45 dBFS floor (307 in 30 s at −62) |
+
+Found on the device and fixed: the audio clock restarted at every open, so
+notes from two listens shared times and game states; RECORD_AUDIO was in
+the game template's own debug manifest, which existing games never had (and
+which, by the init script's rule, would have dropped the shared one); a
+stream kept over a pause restarted the pause timer; a white label was
+unreadable on snow (it now has a dark backing); the room fired the
+detector (the −45 dBFS floor).
+
+Not seen on a device: iOS (the usage string is tested in the plist
+builder; no lab iPhone run), the real T3 attachment reaching a thread's
+agent (the lab writes files; Jevons' send path is tested against a fake
+T3), and real Soniox (the lab's recogniser is a stand-in).
+
+## Owner's voice
+
+Jevons 2583e85cb checks that a dictation is the owner's voice by pitch. The
+detector here computes pitch for every voiced frame already, so running the
+same check on the device would cost nothing. It is not worth running as a
+gate there: a borderline frame would clip or delay the owner's own words,
+and the check cannot tell the owner from someone of a similar pitch. What is
+worth doing is to send each burst's median pitch along with it, so Jevons can
+label speakers it doubts. That is a small change and not built.
 
 ## What is built
 
-| Repo | Branch | Commit |
+| Repo | Branch | Commits |
 |---|---|---|
-| ge | `commentary-mic` (from `tiltbuggy-open-world`) | capture, pushes, feed, Carbon Rally mark and slice |
-| spyder | `commentary-mic` (from `master`) | stream, endpoint, trust rule, tests |
-| jevons | `jevons/commentary` (from `jevons/live`) | transcriber, config, `commentary-lab`, tests |
-
-Seen working on 2026-12-23, with a spyder built from the branch on its own
-port and data directory and `jevons commentary-lab` beside the service:
-
-1. Desktop Carbon Rally: three synthesized sentences fed through the app,
-   transcribed word for word, sent as three messages to a scratch thread,
-   each with the game's state.
-2. Samsung Tab A9 (USB, reserved, volume at zero): the same with two
-   sentences fed through the tablet build.
-3. The tablet's real microphone: opened without a prompt after a pre-grant,
-   81 frames in 8 s, never silent (median −64 dBFS in a quiet room), the red
-   mark on screen. That audio was measured and discarded, not transcribed.
-
-Not built: a gesture to toggle, Opus, iOS (needs the usage string in the
-Info.plist, and a physical iPhone reaches spyder only over the LAN listener,
-which is refused: it needs the dial-in path), a screenshot per note, the
-owner-voice filter, telling the app when nobody is listening, rotating a
-Soniox stream on a very long session.
+| ge | `commentary-mic` (on `master`) | capture, docs; voice detection, lease, duck, pictures; detector compiled out of store builds; device fixes (one clock, the floor, the shared permission) |
+| carbonrally | `commentary-mic` (on `master`) | the mark and the `commentary` slice, ge pinned to the branch |
+| spyder | `commentary-mic` (on `master`) | stream, endpoint, trust rule; heard and screenshot calls, `mic_speech` |
+| jevons | `jevons/commentary` (from `jevons/live`) | transcriber, config, tests; leases, bursts, pictures, keyless lab; linger |
 
 ## Before it goes live
 
-Needs a security review:
+Needs a security review. Phase 1 listed seven items; their state:
 
-1. **Words from a microphone become text in a thread whose agent has tools.**
-   Anyone in the room, and the game's own sound, can be transcribed. The
-   message says it is machine-transcribed play-test notes, and the stream is
-   taken only from vouched peers, but nothing yet checks that the owner is
-   the one speaking.
-2. **Any process that can call spyder can turn the microphone on** in a dev
-   build (`app_call commentary_set`), with only the small mark to show it.
-3. **A new endpoint serves microphone audio** on spyder's port, guarded by
-   the local credential; two minutes of audio sit in spyder's memory.
-4. **Jevons reads spyder's local credential file**, a new use of it.
-5. **`jevons commentary-lab`** reads the Soniox key and the service's T3
-   token from the keychain in a second process. It refuses the service's own
-   conversation, but it is a second holder of both.
-6. Commentary shares dictation's Soniox budget; a session left on spends it.
+1. **Words from a microphone become text in a thread whose agent has
+   tools.** Open. The microphone now listens by default in a dev build, so
+   anyone in the room can be transcribed when they speak. Mitigated: the
+   message says it is machine-transcribed play-test notes; `devices`
+   limits which devices are heard; the game's own sound is not sent.
+2. **The remote microphone switch.** Narrowed: the microphone opens only
+   while Jevons holds a lease, and the mark shows it; a process that can
+   call spyder with the local credential could still forge a lease.
+3. **A new audio endpoint.** Open, now with two more calls (heard,
+   screenshot), all behind the local credential.
+4. **Jevons reads spyder's local credential file.** Open, unchanged.
+5. **The second key holder.** Closed: `jevons commentary-lab` holds no keys
+   (stand-in recogniser, notes to files); a test fails if its source reads
+   one.
+6. **The shared budget.** Changed: silence costs nothing; talk costs as
+   above.
+7. **The Android permission.** Narrowed: `RECORD_AUDIO` is in ge's shared
+   debug manifest only, and the release check now fails a store APK or AAB
+   that holds it without the game declaring it. iOS adds the usage string
+   to dev plists only (tested both ways).

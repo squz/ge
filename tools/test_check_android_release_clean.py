@@ -22,6 +22,7 @@ INTERNET = 'android.permission.INTERNET'
 INSTALL = 'android.permission.REQUEST_INSTALL_PACKAGES'
 SILENT = 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'
 NOTIFY = 'android.permission.POST_NOTIFICATIONS'
+MIC = 'android.permission.RECORD_AUDIO'
 REF = 'ref'  # android:debuggable="@bool/…": a value only the resource table can answer
 
 
@@ -228,6 +229,14 @@ class ReleaseCleanTest(unittest.TestCase):
         own = self.source_manifest([NOTIFY])
         self.assertEqual(self.check(apk(perms=[NOTIFY]), manifests=[own]), 0)
         self.assertEqual(self.check(aab(perms=[NOTIFY]), '.aab', manifests=[own]), 0)
+
+    def test_microphone_only_when_the_game_declares_it(self):
+        # ge adds RECORD_AUDIO to debug builds for spoken commentary; a
+        # release build has it only if the game itself asks.
+        self.assertEqual(self.check(apk(perms=[MIC])), 1)
+        self.assertEqual(self.check(aab(perms=[MIC]), '.aab'), 1)
+        own = self.source_manifest([MIC])
+        self.assertEqual(self.check(apk(perms=[MIC]), manifests=[own]), 0)
 
     def test_malformed_source_manifest_is_a_finding_not_a_traceback(self):
         fd, bad = tempfile.mkstemp(suffix='.xml')

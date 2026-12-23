@@ -40,7 +40,13 @@ constexpr int kFrameSamples = kRate / 100;  // 10 ms
 
 struct VadParams {
     float snrOnDb = 9.f;
-    float minDbfs = -62.f;       // quieter than this is never speech
+    // Quieter than this is never speech. The owner talking to the device
+    // at arm's length is well above it; talk across a room (-60 to -45
+    // dBFS on a Tab A9 in the device lab) is below it. 2026-12-23: in 30 s
+    // of the lab room the detector was active 93% of the time at -62 and
+    // 14% at -45, with no change on the speech clips
+    // (tools/commentary-vad-eval.cpp).
+    float minDbfs = -45.f;
     float yinVoiced = 0.30f;     // YIN dip below this: a voice
     float echoMarginDb = 8.f;
     int onsetFrames = 3;

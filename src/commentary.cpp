@@ -112,7 +112,11 @@ struct M {
     std::vector<std::int16_t> pending;  // samples short of a 10 ms frame
     std::vector<std::uint8_t> frame;    // the 100 ms frame being filled
     bool frameSpeech = false;
-    std::int64_t capturedMs = 0;        // audio time since the microphone opened
+    // Audio time, one clock for the app's run: it starts at the first open
+    // and, on a later open, jumps on by the time the microphone was closed,
+    // so two listens' notes and game states never share a time.
+    std::int64_t capturedMs = 0;
+    std::uint64_t clockOrigin = 0;      // SDL ticks at the first open; 0 before
     std::deque<Frame> preRoll;
     bool sending = false;
     std::uint64_t seq = 0;              // frames sent since the microphone opened
@@ -219,7 +223,6 @@ void resetCapture(M& s) {
     s.pending.clear();
     s.frame.clear();
     s.frameSpeech = false;
-    s.capturedMs = 0;
     s.preRoll.clear();
     s.seq = 0;
     s.lastContextMs = 0;
@@ -314,6 +317,9 @@ void openMic(std::uint64_t session) {
 void openLocked(M& s) {
     ++s.session;
     resetCapture(s);
+    const std::uint64_t now = SDL_GetTicks();
+    if (s.clockOrigin == 0) s.clockOrigin = now;
+    s.capturedMs = std::max(s.capturedMs, std::int64_t((now - s.clockOrigin) / 10 * 10));
     s.error.clear();
     if (s.source == "feed") {
         s.mic = Mic::Open;
