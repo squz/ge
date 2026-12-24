@@ -148,24 +148,6 @@ def spyder_json(*args: str, timeout: float = 180.0):
     return json.loads(cp.stdout)
 
 
-def spyder_rest(tool: str, body: dict, timeout: float = 300.0) -> dict:
-    """POST a spyder verb the CLI has no flag for (launch_player parity_seq,
-    pull_parity_frame) to the daemon's REST API and return its JSON result."""
-    req = urllib.request.Request(f"http://{RELAY}/api/v1/{tool}", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = json.load(r)
-    if isinstance(data, dict) and data.get("isError"):
-        raise RuntimeError(f"spyder {tool}: {data.get('content')}")
-    if isinstance(data, dict) and "content" in data:
-        text = "".join(c.get("text", "") for c in data["content"] if isinstance(c, dict))
-        try:
-            return json.loads(text)
-        except ValueError:
-            raise RuntimeError(f"spyder {tool}: {text[:300]}")
-    return data
-
-
 def relay_servers() -> list[str]:
     try:
         with urllib.request.urlopen(f"http://{RELAY}/stream/servers", timeout=5) as r:
@@ -217,9 +199,10 @@ def parity_check(device: str, bundle: str | None, parity_dir: Path, backend: str
         return {"pass": False, "error": f"no parity tolerance for player backend {backend!r}"}
     if not wait_for(server_png.exists, 30):
         return {"pass": False, "error": f"server wrote no {server_png.name} (frame {PARITY_SEQ} never rendered?)"}
-    body = {"device": device, "seq": PARITY_SEQ, "out": str(player_png), "owner": OWNER}
+    pull = ["pull-parity-frame", "--device", device, "--seq", str(PARITY_SEQ),
+            "--out", str(player_png), "--as", OWNER, "--json"]
     if bundle:
-        body["bundle_id"] = bundle
+        pull += ["--bundle-id", bundle]
     # The player saves the PNG only once it has drawn that frame, and a pull
     # can land mid-write: retry until the copy is a whole PNG (its IEND chunk
     # is the last thing written).
@@ -227,11 +210,11 @@ def parity_check(device: str, bundle: str | None, parity_dir: Path, backend: str
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         try:
-            pulled = spyder_rest("pull_parity_frame", body, timeout=120)
+            pulled = spyder_json(*pull, timeout=120)
             if player_png.exists() and player_png.read_bytes()[-12:][4:8] == b"IEND":
                 break
             err = "pulled a partial PNG (player still writing)"
-        except (OSError, RuntimeError, ValueError) as e:
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
             err = str(e)
         pulled = None
         time.sleep(2)
@@ -470,13 +453,17 @@ def cmd_cell(game: str, cell_name: str, out: Path) -> int:
         if server.proc.poll() is not None:
             raise RuntimeError(f"server exited {server.proc.returncode} before registering")
 
-        lp_body = {"device": device, "server": name, "owner": OWNER, "parity_seq": PARITY_SEQ}
+        # The CLI, not raw REST: spyder ≥ v0.144.0 refuses launch_player and
+        # pull_parity_frame without the local owner credential, which the CLI
+        # sends and a bare POST does not. launch-player passes --parity-seq
+        # through to the verb.
+        launch = ["launch-player", device, "--server", name, "--as", OWNER, "--parity-seq", str(PARITY_SEQ)]
         # STREAM_MATRIX_PLAYER_<ANDROID|IOS>=<apk or .app> runs an unreleased
         # player build instead of the one the daemon bundles.
         if override := os.environ.get(f"STREAM_MATRIX_PLAYER_{platform.upper()}"):
-            lp_body["path"] = override
+            launch += ["--path", override]
             result["notes"].append(f"player: {Path(override).name}")
-        lp = spyder_rest("launch_player", lp_body)
+        lp = spyder_json(*launch, timeout=300)
         bundle = lp.get("bundle_id")
         result["player"] = {k: lp.get(k) for k in ("stream_addr", "bundle_id", "variant", "pid")}
 
