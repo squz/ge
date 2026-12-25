@@ -22,7 +22,13 @@ Back. Run it once for each:
            the game stays.
 
 Every case also counts GeActivity's own "back (…)" lines, so a press handled
-twice fails even if the screen ends up right.
+twice fails even if the screen ends up right. It counts only what the process it
+started has logged since it started it, and never clears the device's logs: the
+phone is shared, and they are someone else's evidence too.
+
+handler, hold and trap pick their mode with a launch extra, which the engine
+honours only on API 30 (Android 11) or newer (GeLaunchEnv.MIN_REFERRER_SDK).
+Below that only leave can pass.
 
 Usage: back-cell.py DEVICE_SERIAL APK OWNER callback|key
 OWNER holds the device's spyder reservation. Takes about half a
@@ -49,9 +55,18 @@ def main() -> int:
         return subprocess.run(["adb", "-s", serial, "shell", *args],
                               check=True, capture_output=True, text=True).stdout.strip()
 
+    # Set by start(): the device's clock and the process of the case's launch.
+    since = pid = None
+
     def log():
-        return subprocess.run(["adb", "-s", serial, "logcat", "-d", "-v", "epoch"],
+        return subprocess.run(["adb", "-s", serial, "logcat", "-d", "-v", "epoch",
+                               "-T", since, f"--pid={pid}"],
                               check=True, capture_output=True, text=True, errors="replace").stdout
+
+    def pidof():
+        # Exit 1 and no output until the process exists.
+        return subprocess.run(["adb", "-s", serial, "shell", "pidof", BUNDLE],
+                              capture_output=True, text=True).stdout.strip()
 
     def count(pattern):
         return len(re.findall(pattern, log()))
@@ -69,10 +84,13 @@ def main() -> int:
         return bool(m) and m[1] == BUNDLE
 
     def start(back):
+        nonlocal since, pid
         shell("am", "force-stop", BUNDLE)
-        shell("logcat", "-c")
+        since = shell("date", "+%s") + ".000"
         extra = ["--es", "TILTBUGGY_BACK", back] if back else []
         shell("am", "start", "-n", ACTIVITY, *extra)
+        wait("the game's process", pidof)
+        pid = pidof()
         wait("the game to start", lambda: READY in log() and in_front())
         time.sleep(SETTLE_S)
 
@@ -98,16 +116,15 @@ def main() -> int:
 
     def leave():
         start(None)
-        pid = shell("pidof", BUNDLE)
         press()
         expect("answers", (count(answered), count(anything)), (1, 1))
         expect("moves out of the game", count("back: left the game"), 1)
         expect("game in front", in_front(), False)
-        expect("process", shell("pidof", BUNDLE), pid)
+        expect("process", pidof(), pid)
         shell("am", "start", "-n", ACTIVITY)
         wait("the game to come back", in_front)
         time.sleep(SETTLE_S)
-        expect("process after reopening", shell("pidof", BUNDLE), pid)
+        expect("process after reopening", pidof(), pid)
         expect("game starts", count(READY), 1)
 
     def handler():

@@ -9,6 +9,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <atomic>
 #include <functional>
 #include <thread>
 #include <vector>
@@ -82,9 +83,13 @@ TEST_CASE("A viewer's Back needs no answer and no handler") {
 TEST_CASE("Presses from another thread are all counted") {
     BackPresses b;
     b.open(true);
-    std::thread ui([&] { for (int i = 0; i < 10000; ++i) b.press(); });
+    std::atomic<bool> done{false};
+    std::thread ui([&] {
+        for (int i = 0; i < 10000; ++i) b.press();
+        done = true;
+    });
     int seen = 0;
-    while (seen < 10000) seen += b.take();
+    while (!done) seen += b.take();  // a lost press must fail, not spin here
     ui.join();
     CHECK(seen + b.take() == 10000);
 }
