@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // No recogniser for spoken commands on this platform (commentary_ears.h):
-// what is said goes out as notes.
+// the microphone stays closed, and the mark says why.
 
 #ifndef NDEBUG
 
@@ -11,7 +11,7 @@
 namespace ge::commentary::ears {
 
 bool available(std::string& why) {
-    why = "not built for this platform";
+    why = "no speech recogniser here yet";
     return false;
 }
 bool start(int, const std::vector<std::string>&) { return false; }

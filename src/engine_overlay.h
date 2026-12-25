@@ -22,17 +22,16 @@
 
 namespace ge::detail {
 
-// The white flash that says a screenshot was taken: full white on the first
-// frame after the captured one, gone on the tenth after that.
+// The white flash that says "take a screenshot" was heard: full white on its
+// first frame, gone on the tenth after that.
 class ScreenshotFlash {
 public:
     static constexpr int kFrames = 10;
-    // Shots may come in a burst (a tool taking one after another). Repeated
-    // full-screen flashes above three a second can bring on a seizure, so they
-    // stay under it however many are taken.
+    // Repeated full-screen flashes above three a second can bring on a seizure,
+    // so they stay under it however often one is asked for.
     static constexpr std::uint64_t kLeastGapMs = 500;
 
-    void taken(std::uint64_t nowMs) {
+    void begin(std::uint64_t nowMs) {
         if (begun_ && nowMs - at_ < kLeastGapMs) return;
         begun_ = true;
         at_ = nowMs;

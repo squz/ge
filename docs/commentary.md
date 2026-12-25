@@ -153,11 +153,10 @@ microphone without one, so the app looks for the key first and shows
   The corner is one of the safe area's, and the two numbers are how far in the
   middle of the dot is, in points. The default is the bottom left corner,
   14 pt in. The word goes on the side with the room.
-- **A screenshot flashes the screen white**, fading over ten frames, once it
-  has really been taken: one asked for by voice, the picture a note takes by
-  itself, or `screenshot_app`. Captures closer together than half a second
-  share a flash, so a tool that takes many cannot strobe. In a stream there is
-  none.
+- **"Take a screenshot" flashes the screen white** the moment the command is
+  heard, fading over ten frames, before the picture is there. The flash means
+  only that. The picture a note takes by itself, and `screenshot_app`, are
+  silent. Two within half a second share a flash. In a stream there is none.
 - **Neither is in a screenshot**, nor is the line that says a command was
   heard: the frame that is captured is drawn without them. (A picture taken by
   the device itself, or a screen recording, has them.)
@@ -252,7 +251,7 @@ Carbon Rally's are in `addVoiceCommands` in its `src/main.cpp`.
 ### How a command is told from talk
 
 Speech is held on the device while the device's own recogniser writes it
-down, and settles one of two ways:
+down, and settles one of three ways:
 
 - **A command**: the words are a whole phrase, and there have been 300 ms
   without a voice. "Take a screenshot" is one; "take a screenshot of the
@@ -273,9 +272,28 @@ down, and settles one of two ways:
   in a phrase of twelve or more, one of them at most in its last word, which
   is where commands differ. "Paused the game" pauses; "give me a boat" is a
   note.
-- **A note**: anything else, or speech that runs past 3.5 s, or no answer
-  within 1.5 s of its end. The held audio is then sent unchanged, with its
-  own times, so a note loses nothing and arrives up to 4.5 s later.
+- **A note**: the recogniser has words for it, and they are neither a command
+  nor the first words of one. It must have finished, or the speech has run past
+  3.5 s, or 1.5 s have passed since its end. The held audio is then sent
+  unchanged, with its own times, so a note loses nothing and arrives up to
+  4.5 s later.
+- **Not heard**: the recogniser failed, wrote nothing, or got no further than
+  "take a". It may have been a command, so nothing is sent, and the screen says
+  "Not heard: say it again".
+
+**There is no fallback** (owner's ruling, 2026-12-26). A command is heard by the
+device's own recogniser or not at all; its audio never goes to the Mac to be
+transcribed there. While the device has no recogniser, or it is not yet known
+whether it has, or it has just failed three times in a row, the microphone is
+closed, the mark is amber ("NOT HEARD: no on-device speech recogniser") and a
+line on screen says "Voice is off". Without this, "take a screenshot" on the
+Fold went to Soniox as a note, and the owner took the note's own picture, eight
+seconds later, for the answer.
+
+Android 11 and later hide the recogniser from an app whose manifest does not
+name it: ge's shared debug manifest has the `RecognitionService` query. Without
+it some phones showed it all the same (Android lets two apps see each other for
+a while once one has touched the other), and others said they had none.
 
 What the device itself says (review mode reading a step aloud) is never a
 command, nor a note: the detector is held shut meanwhile.
@@ -295,6 +313,21 @@ command, nor a note: the detector is held shut meanwhile.
   heard here as "..."`, with every reading. `commentary_status` has the last of
   each.
 
+### From the last word to the flash
+
+2026-12-26, "take a screenshot" and its variants in six macOS `say` voices, fed
+as data to Carbon Rally's dev build, cold starts included:
+
+| Last word to | S24 (Android 17), 22 phrases: median | slowest | Tab A9, 21 phrases: median | slowest |
+|---|---|---|---|---|
+| recognised | 0.32 s | 0.77 s | 0.35 s | 0.77 s |
+| flash on screen | 0.35 s | 0.80 s | 0.48 s | 0.95 s |
+| picture saved | 0.39 s | 0.84 s | 0.45 s | 0.90 s |
+
+300 ms of it is the quiet that shows the phrase is finished. The frame after
+the command is the picture's, drawn without the flash, and the flash is on the
+next one.
+
 ### Which devices
 
 Android 13 and later, with the system's on-device recogniser
@@ -303,9 +336,9 @@ on the lab's Samsung and ASUS devices). It is fed the audio the detector
 already has, so it never opens the microphone itself, chimes, or sends
 anything anywhere. The commands are English.
 
-**iPhone, iPad and Mac have no commands yet**: everything said there is a
-note. Nor does a device without that recogniser; `commentary_status` says
-why under `commands`.
+**iPhone, iPad and Mac have no commands yet, so no notes either**: the
+microphone stays closed there, as on any device without that recogniser.
+`commentary_status` says why under `commands`.
 
 A command needs the open microphone, and that needs a listener: while the
 mark says "not heard", nothing is heard here either.
@@ -436,7 +469,8 @@ unless `jevons.json` has:
 | Spyder launched the app | Not heard: opened by spyder, reopen to talk | |
 | The mute cannot be saved | Muted for this run | An error in the log and in `commentary_status` |
 | Owner mutes | Muted | The words already said are sent |
-| The device's recogniser fails | Nothing: what was said is a note | Three times in a row: "Voice commands are not working; notes still are", and it is tried again after a minute |
+| The device has no recogniser | Not heard: no on-device speech recogniser; "Voice is off" | Microphone closed; asked again every 3 s |
+| The device's recogniser fails | "Not heard: say it again" | Nothing is sent. Three times in a row: microphone closed, Not heard: speech recognition is failing; tried again after 10 s |
 | A screenshot cannot be taken | "Screenshot failed" | |
 | The game was stopped for more than 5 s when a command was heard | `Too late for "restart the game": say it again` | It is not run |
 | A game's command throws | "Failed: go to lava" | The reason is in the log |

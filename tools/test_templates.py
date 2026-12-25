@@ -89,6 +89,20 @@ class AndroidTemplate(unittest.TestCase):
                                r"\s+variant\.sources\.manifests\.addStaticManifestFile\(geDebugManifest\.absolutePath\)")
         self.assertNotIn('own.exists()', init)
 
+    def test_debug_manifest_names_every_service_its_java_looks_for(self):
+        # Android 11+ hides a service from an app whose manifest does not name
+        # it: the phone then says it has no recogniser, or no speech, with
+        # nothing wrong in the code. The Fold heard no spoken command for it.
+        shared = Path(__file__).resolve().parent.parent / 'android-shared/src/debug'
+        manifest = ET.parse(shared / 'AndroidManifest.xml')
+        named = {a.get(ANDROID + 'name') for a in manifest.findall('./queries/intent/action')}
+        java = '\n'.join(f.read_text() for f in shared.rglob('*.java'))
+        for uses, service in (('android.speech.SpeechRecognizer', 'android.speech.RecognitionService'),
+                              ('android.speech.tts.TextToSpeech', 'android.intent.action.TTS_SERVICE')):
+            with self.subTest(uses=uses):
+                self.assertIn(uses, java)
+                self.assertIn(service, named)
+
     def test_sdl_handles_configuration_changes_in_place(self):
         # SDL quits the native game on destruction, even behind a Play sheet.
         sdk = Path(os.environ.get('ANDROID_HOME') or Path.home() / 'Library/Android/sdk')

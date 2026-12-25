@@ -171,14 +171,33 @@ std::string Judge::readings() const {
     return out.empty() ? "\"\"" : out;
 }
 
-void Judge::failed() { last_ = true; }
+void Judge::failed() { last_ = failed_ = true; }
 
 Judge::Verdict Judge::verdict(const std::vector<Phrase>& phrases, std::uint64_t now) const {
     if (const Phrase* p = exact(phrases); p && (over_ || (quietMs_ >= kQuietMs && !p->disruptive)))
         return Verdict::Command;
-    if (!over_) return lengthMs_ >= kMostMs ? Verdict::Note : Verdict::Waiting;
+    if (!over_) {
+        if (lengthMs_ < kMostMs) return Verdict::Waiting;
+        if (talk(phrases)) return Verdict::Note;
+        return failed_ || lengthMs_ >= kMostMs + int(kAnswerMs) ? Verdict::Unheard : Verdict::Waiting;
+    }
     if (!last_ && now - overAt_ < kAnswerMs) return Verdict::Waiting;
-    return nearest(phrases, heard()) ? Verdict::Command : Verdict::Note;
+    if (nearest(phrases, heard())) return Verdict::Command;
+    return talk(phrases) ? Verdict::Note : Verdict::Unheard;
+}
+
+Judge::Verdict Judge::cutShort(const std::vector<Phrase>& phrases) const {
+    if (const Phrase* p = exact(phrases); p && !p->disruptive) return Verdict::Command;
+    return talk(phrases) ? Verdict::Note : Verdict::Unheard;
+}
+
+// The recogniser's own words say this is neither a command nor the first
+// words of one.
+bool Judge::talk(const std::vector<Phrase>& phrases) const {
+    if (readings_.empty()) return false;
+    const std::string key = spelt(heard());
+    if (key.empty()) return last_ && !failed_;  // "okay": a whole remark only once it is known to be whole
+    return std::none_of(phrases.begin(), phrases.end(), [&](const Phrase& p) { return p.key.starts_with(key); });
 }
 
 // The likeliest reading at any time; the others once they are final.

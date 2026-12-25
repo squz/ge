@@ -21,12 +21,18 @@
      The TTS_SERVICE query: review mode reads a game's review checklist aloud
      through the device's own speech engine (ge.GeTts), and Android 11+ hides
      that engine from an app that does not name it.
+     The RecognitionService query: spoken commands are heard by the device's own
+     recogniser (ge.GeCommandEars), hidden the same way. Without it Android
+     says the phone has none.
      Release and Play builds carry none of this
      (tools/check_android_release_clean.py). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
     <uses-permission android:name="android.permission.INTERNET" />

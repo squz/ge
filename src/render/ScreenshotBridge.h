@@ -42,4 +42,13 @@ void cancelScreenshot();
 // Deliver captured pixels from the SokolContext capture sink (game thread).
 void deliverScreenshot(const std::uint8_t* rgba, int w, int h);
 
+#ifndef NDEBUG
+// The white flash. It says one thing to whoever is playing: "take a
+// screenshot" was heard. So it begins when the command runs, before the
+// picture is there, and nothing else begins one: a note's own picture and a
+// tool's capture are silent. Game thread; never in a captured frame.
+void flashScreenshotHeard();
+bool screenshotFlashing();
+#endif
+
 } // namespace ge::detail

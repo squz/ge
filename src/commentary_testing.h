@@ -29,6 +29,8 @@ struct Ears {
 };
 
 void listen(Sink sink, Ears with);
+// Only the recogniser is a stand-in; {}: the device's own again.
+void useEars(Ears with);
 // Each of these three returns once the recogniser has been told: the calls to
 // Ears are made on a thread of their own, as on a device.
 void hear(const std::int16_t* pcm, std::size_t samples);

@@ -255,14 +255,13 @@ struct ScreenshotRequest {
     int* w = nullptr;
     int* h = nullptr;
     std::promise<bool> done;
-    bool flash = false;  // tell whoever is playing
 };
 std::mutex&        g_ssMu = *new std::mutex;  // never destroyed: a capture may wait on it at exit
 ScreenshotRequest* g_ssReq = nullptr;
 std::atomic<bool>  g_ssArmed{false};
 #ifndef NDEBUG
-// The flash that says one was taken. Game thread: a capture is delivered, and
-// the overlay drawn, there.
+// The flash that says a spoken "take a screenshot" was heard. Game thread:
+// commands run, and the overlay is drawn, there.
 detail::ScreenshotFlash g_ssFlash;
 #endif
 
@@ -308,9 +307,6 @@ void deliverScreenshot(const std::uint8_t* rgba, int w, int h) {
         req->rgba->assign(rgba, rgba + static_cast<std::size_t>(w) * h * 4);
         *req->w = w;
         *req->h = h;
-#ifndef NDEBUG
-        if (req->flash) g_ssFlash.taken(SDL_GetTicks());
-#endif
         req->done.set_value(true);
     } else {
         req->done.set_value(false);
@@ -348,7 +344,6 @@ bool captureFrameRGBA(std::vector<std::uint8_t>& rgba, int& w, int& h) {
     req.rgba = &rgba;
     req.w = &w;
     req.h = &h;
-    req.flash = true;
     auto fut = req.done.get_future();
     if (!armScreenshot(req)) return false;
     // A game that renders on demand draws nothing by itself: the run loop
@@ -357,6 +352,11 @@ bool captureFrameRGBA(std::vector<std::uint8_t>& rgba, int& w, int& h) {
     fut.wait_for(std::chrono::seconds(2));
     return disarmScreenshot(req) && fut.get();
 }
+
+#ifndef NDEBUG
+void flashScreenshotHeard() { g_ssFlash.begin(SDL_GetTicks()); }
+bool screenshotFlashing() { return g_ssFlash.pending(); }
+#endif
 
 void cancelScreenshot() { deliverScreenshot(nullptr, 0, 0); }
 
@@ -1096,7 +1096,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
                 }
                 // Game stats the game does not draw itself; the line that
                 // says a spoken command was heard; the microphone's dot; the
-                // flash of a screenshot just taken. A picture has only the
+                // flash of a screenshot asked for by voice. A picture has only the
                 // stats, which the game would have drawn.
                 ge::detail::EngineOverlay o;
                 std::string toast;
@@ -1148,11 +1148,14 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
             const bool presented = i_->sokolCtx->endFrame();
             i_->ctx->recordPresent(presented);
 #ifndef NDEBUG
-            // A captured frame went to the screen without the dot, and may
-            // have begun a flash: a game that draws on demand draws again,
+            // A captured frame went to the screen without the dot or the
+            // flash: a game that draws on demand draws again,
             // until the frame that is clear of the flash and has the dot.
             if (!(i_->serverActive && i_->serverActive->load())) {
-                if (presented && !shot) g_ssFlash.shown();
+                if (presented && !shot) {
+                    if (g_ssFlash.level() == 1.f) SPDLOG_INFO("screenshot flash on screen");
+                    g_ssFlash.shown();
+                }
                 if (shot || g_ssFlash.pending()) i_->ctx->requestRedraw();
             }
 #endif

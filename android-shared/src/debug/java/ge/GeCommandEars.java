@@ -74,7 +74,7 @@ public final class GeCommandEars {
         if (Build.VERSION.SDK_INT < 33) return "needs Android 13";
         if (context == null) return "the app is not on screen";
         return SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-                ? "" : "this phone has no on-device speech recognition";
+                ? "" : "no on-device speech recogniser";
     }
 
     static boolean start(Context context, int id, String[] phrases) {

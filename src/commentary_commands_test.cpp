@@ -82,7 +82,7 @@ struct Rig {
     explicit Rig(bool ears = true) : there(ears) {
         ge::commentary::testing::listen(
             [this](const std::string& m, nlohmann::json p) { sent.push_back({m, std::move(p)}); },
-            {[this](std::string&) { asked(); return there; },
+            {[this](std::string& why) { asked(); if (!there) why = "no recogniser"; return there; },
              [this](int id, const std::vector<std::string>& say) { asked(); burst = id; leaning = say; return starts; },
              [this](int, const std::int16_t*, std::size_t n) { asked(); fed += n; }, [this](int) { asked(); ++ended; },
              [this](int) { asked(); ++cancelled; }});
@@ -225,6 +225,7 @@ TEST_CASE("commentary judge: a command waits for quiet, not for the end") {
     j.ended(1000);
     CHECK(j.verdict(all, 1000 + cmd::Judge::kAnswerMs - 1) == Verdict::Waiting);
     CHECK(j.verdict(all, 1000 + cmd::Judge::kAnswerMs) == Verdict::Note);
+    CHECK(j.cutShort(all) == Verdict::Note);
     j.words({}, true);
     CHECK(j.verdict(all, 1001) == Verdict::Note);
 }
@@ -270,10 +271,38 @@ TEST_CASE("commentary judge: a command that costs the player waits until the spe
     CHECK(j.verdict(all, 5) == Verdict::Command);
 }
 
-TEST_CASE("commentary judge: long talk and a broken recogniser are notes") {
+TEST_CASE("commentary judge: what may have been a command is never a note") {
+    const auto all = phrases();
+    const auto after = [&](std::vector<std::string> readings, bool last, bool failed) {
+        cmd::Judge j;
+        j.begin(500);
+        j.words(std::move(readings), last);
+        if (failed) j.failed();
+        j.ended(0);
+        CHECK(j.cutShort(all) == j.verdict(all, cmd::Judge::kAnswerMs));
+        return j.verdict(all, cmd::Judge::kAnswerMs);
+    };
+    // Nothing written, however it ended.
+    CHECK(after({}, false, false) == Verdict::Unheard);
+    CHECK(after({}, true, false) == Verdict::Unheard);
+    CHECK(after({}, false, true) == Verdict::Unheard);
+    // The first words of one.
+    CHECK(after({"take a"}, false, false) == Verdict::Unheard);
+    CHECK(after({"take a screen"}, false, true) == Verdict::Unheard);
+    CHECK(after({"take a screen"}, true, false) == Verdict::Unheard);
+    CHECK(after({"okay"}, false, false) == Verdict::Unheard);
+    // Its own words say it is something else, or the whole of it was "okay".
+    CHECK(after({"the car is slow"}, false, false) == Verdict::Note);
+    CHECK(after({"the car is slow"}, false, true) == Verdict::Note);
+    CHECK(after({"okay"}, true, false) == Verdict::Note);
+    CHECK(after({"take a screenshot"}, false, false) == Verdict::Command);
+}
+
+TEST_CASE("commentary judge: long talk is a note, once the recogniser has words for it") {
     const auto all = phrases();
     cmd::Judge j;
     j.begin(500);
+    j.words({"the car"}, false);
     for (int i = 0; i < (cmd::Judge::kMostMs - 500) / 10 - 1; ++i) j.audio(true);
     CHECK(j.verdict(all, 0) == Verdict::Waiting);
     j.audio(true);
@@ -284,10 +313,14 @@ TEST_CASE("commentary judge: long talk and a broken recogniser are notes") {
     j.failed();
     j.ended(5);
     CHECK(j.verdict(all, 5) == Verdict::Command);
-    j.begin(500);
+    // Long, and not a word of it known: it has a little longer to say.
+    j.begin(cmd::Judge::kMostMs);
+    CHECK(j.verdict(all, 0) == Verdict::Waiting);
+    for (int i = 0; i < int(cmd::Judge::kAnswerMs) / 10; ++i) j.audio(true);
+    CHECK(j.verdict(all, 0) == Verdict::Unheard);
+    j.begin(cmd::Judge::kMostMs);
     j.failed();
-    j.ended(5);
-    CHECK(j.verdict(all, 5) == Verdict::Note);
+    CHECK(j.verdict(all, 0) == Verdict::Unheard);
 }
 
 TEST_CASE("commentary: a spoken command runs at once and none of it is sent") {
@@ -336,6 +369,7 @@ TEST_CASE("commentary: a spoken command runs at once and none of it is sent") {
         rig.sent.clear();
         rig.hear(1500, true);
         rig.frame();
+        rig.words("too fast again");
         rig.hear(900, false);
         rig.words("", true);
         REQUIRE(rig.order() == "(ca)");
@@ -354,6 +388,7 @@ TEST_CASE("commentary: a note loses nothing to the wait, and keeps its times") {
         }
     };
     talk(2);
+    rig.words("the car");
     CHECK(rig.sent.empty());
     talk(7);  // past any command: it goes out as it is said from here
     CHECK(rig.order() == "(a");
@@ -387,9 +422,10 @@ TEST_CASE("commentary: the device reading a step aloud neither commands the game
     ge::appchannel::detail::commentaryHearForTest(sound(10, false), 1, false);
 }
 
-TEST_CASE("commentary: speaking again before the last burst is settled loses neither") {
+TEST_CASE("commentary: speaking again before the last burst is settled loses neither remark") {
     Rig rig;
     rig.hear(800, true);
+    rig.words("the car is");
     rig.hear(900, false);
     CHECK(rig.ended == 1);
     CHECK(rig.sent.empty());
@@ -400,28 +436,80 @@ TEST_CASE("commentary: speaking again before the last burst is settled loses nei
     CHECK(rig.order() == "(a)(a)");
 }
 
-TEST_CASE("commentary: with no recogniser everything is a note, as before") {
+TEST_CASE("commentary: with no recogniser the microphone stays closed, and the screen says why") {
     Rig rig(false);
-    rig.hear(600, true);
-    CHECK(rig.order() == "(a");
-    rig.hear(1000, false);
-    CHECK(rig.order() == "(a)");
+    CHECK_FALSE(ge::commentary::listening());
+    CHECK(toast() == "Voice is off: no recogniser");
+    rig.frame();
+    CHECK(ge::commentary::status().mark == ge::commentary::Mark::NotHeard);
+    CHECK(ge::commentary::status().reason == "no recogniser");
+    CHECK(rig.frames() == 0);
 }
 
-TEST_CASE("commentary: a recogniser that keeps failing is rested, and says so") {
+TEST_CASE("commentary: a phrase the recogniser failed on goes nowhere, and the speaker is told") {
+    Rig rig;
+    rig.hear(600, true);
+    ge::commentary::ears::failed(rig.burst, 11);
+    rig.hear(1000, false);
+    CHECK(rig.order() == "");
+    CHECK(toast() == "Not heard: say it again");
+    // So does one it never answered about before the next words came.
+    ge::commentary::toast("", 0.f);
+    rig.hear(600, true);
+    rig.words("take a");
+    rig.hear(900, false);
+    rig.hear(600, true);
+    CHECK(rig.order() == "");
+    CHECK(toast() == "Not heard: say it again");
+    // And long talk it has no words for: the rest of it is a burst of its own.
+    for (int i = 0; i < 12; ++i) {
+        rig.hear(400, true);
+        rig.hear(100, false);
+    }
+    CHECK(rig.order() == "");
+}
+
+TEST_CASE("commentary: a recogniser that keeps failing closes the microphone, and the mark says so") {
     Rig rig;
     for (int i = 0; i < 3; ++i) {
         rig.hear(600, true);
         ge::commentary::ears::failed(rig.burst, 11);
-        rig.hear(1000, false);
+        if (i < 2) rig.hear(1000, false);
     }
-    CHECK(rig.order() == "(a)(a)(a)");
-    CHECK(toast().find("not working") != std::string::npos);
-    const int burst = rig.burst;
-    rig.sent.clear();
-    rig.hear(600, true);
-    CHECK(rig.burst == burst);
-    CHECK(rig.order() == "(a");
+    CHECK(rig.frames() == 0);
+    CHECK(rig.order() == "?");  // only that the microphone closed
+    CHECK(toast().find("Voice is off") != std::string::npos);
+    CHECK_FALSE(ge::commentary::listening());
+    rig.frame();
+    CHECK(ge::commentary::status().mark == ge::commentary::Mark::NotHeard);
+    CHECK_FALSE(ge::commentary::listening());
+}
+
+TEST_CASE("commentary: the flash says a screenshot command was heard, and nothing else flashes") {
+    REQUIRE_FALSE(ge::detail::screenshotFlashing());
+    // The picture a note takes, or a tool's: taken in silence.
+    std::vector<std::uint8_t> rgba;
+    int w = 0, h = 0;
+    const std::uint8_t px[4] = {1, 2, 3, 255};
+    REQUIRE(ge::detail::captureFrameRGBASync([&] { ge::detail::deliverScreenshot(px, 1, 1); }, rgba, w, h));
+    std::atomic<bool> got{false};
+    std::thread tool([&] {
+        std::vector<std::uint8_t> out;
+        int tw = 0, th = 0;
+        got = ge::detail::captureFrameRGBA(out, tw, th);
+    });
+    while (!ge::detail::screenshotArmed()) SDL_Delay(1);
+    ge::detail::deliverScreenshot(px, 1, 1);
+    tool.join();
+    CHECK(got);
+    CHECK_FALSE(ge::detail::screenshotFlashing());
+    Rig rig;
+    rig.command("slow motion");
+    CHECK_FALSE(ge::detail::screenshotFlashing());
+    // The command: at once, with no picture taken yet.
+    rig.command("take a screenshot");
+    CHECK(ge::detail::screenshotFlashing());
+    ge::appchannel::detail::commentaryShutdown();
 }
 
 TEST_CASE("commentary: time a command changed is given back when nobody is listening") {
@@ -483,12 +571,13 @@ TEST_CASE("commentary: the recogniser is asked with no lock held, and not on the
     CHECK(rig.cancelled == 1);
 }
 
-TEST_CASE("commentary: a recogniser that will not start leaves a note") {
+TEST_CASE("commentary: a recogniser that will not start is no reason to send what was said") {
     Rig rig;
     rig.starts = false;
     rig.hear(900, true);
     rig.hear(1000, false);
-    CHECK(rig.order() == "(a)");
+    CHECK(rig.order() == "");
+    CHECK(toast() == "Not heard: say it again");
 }
 
 TEST_CASE("commentary: once a command is removed or replaced its handler is not running and will not") {
@@ -665,8 +754,8 @@ TEST_CASE("commentary: whatever is to be seen or done wakes a game that draws on
         CHECK_FALSE(woken());
         ge::commentary::ears::failed(rig.burst, 11);
         rig.hear(1000, false);
+        CHECK(woken());  // "Not heard", and then that voice is off
     }
-    CHECK(woken());
     SDL_QuitSubSystem(SDL_INIT_EVENTS);
 }
 

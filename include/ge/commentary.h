@@ -21,7 +21,8 @@
 // The mark (a small dot, red while the owner is heard) is the engine's own: it
 // is drawn over the game's finished frame, and a game can neither show, hide
 // nor ask about it, or about the microphone. A game may only say where it goes:
-// SessionHostConfig::micDot. A screenshot flashes the screen white, the same way.
+// SessionHostConfig::micDot. "Take a screenshot" flashes the screen white the
+// moment it is heard, the same way; no other picture flashes.
 //
 // The lease is taken only from the owner's spyder: the one this build dials
 // by itself, once it has proved it holds the key the build was made with
@@ -34,7 +35,10 @@
 // A few short phrases are not notes but commands: "take a screenshot", "show
 // game stats", "pause the game". The device's own recogniser hears them, with
 // no network, and they act at once; the words are not sent as a note, and the
-// next note says what was done. A game adds its own with addCommand.
+// next note says what was done. A game adds its own with addCommand. That
+// recogniser is the only one: while the device has none, or it fails, the
+// microphone stays closed and the mark says so, and speech it could not make
+// out goes nowhere ("Not heard: say it again").
 //
 // Compiled out under NDEBUG, like the app channel it rides on: a release
 // build has no capture code and never asks for the microphone.

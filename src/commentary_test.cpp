@@ -14,6 +14,7 @@
 
 #include "appchannel_internal.h"
 #include "commentary_mark.h"
+#include "commentary_testing.h"
 #include "render/SensorControl.h"
 
 #include <SDL3/SDL.h>
@@ -47,6 +48,9 @@ struct Phone {
         std::string t = (fs::temp_directory_path() / "ge-commentary-XXXXXX").string();
         REQUIRE(::mkdtemp(t.data()) != nullptr);
         dir = t;
+        ge::commentary::testing::useEars({[](std::string&) { return true; },
+                                          [](int, const std::vector<std::string>&) { return true; },
+                                          [](int, const std::int16_t*, std::size_t) {}, [](int) {}, [](int) {}});
         d::setPushHookForTest([this](const std::string& m, const json& p) { pushed.emplace_back(m, p); });
         launch();
     }
@@ -54,6 +58,7 @@ struct Phone {
         d::commentaryResetForTest();
         d::commentarySetPeerForTest({});
         d::setPushHookForTest({});
+        ge::commentary::testing::useEars({});
         std::error_code ec;
         fs::remove_all(dir, ec);
     }
@@ -70,7 +75,9 @@ struct Phone {
     json status() { return call("commentary_status"); }
     void lease(int ttlMs = 3000) {
         call("commentary_heard", {{"ready", true}, {"ttl_ms", ttlMs}});
-        frame();
+        frame();  // asks whether there is a recogniser
+        ge::commentary::testing::settled();
+        frame();  // and opens
     }
     void feed() { call("commentary_set", {{"on", true}, {"source", "feed"}}); }
     // The events the game sees of `e`.

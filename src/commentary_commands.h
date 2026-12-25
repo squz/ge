@@ -52,7 +52,7 @@ const Phrase* nearest(const std::vector<Phrase>& phrases, std::string_view words
 // ── When a burst is settled ────────────────────────────────────────────
 //
 // The burst's audio is held on the device while the device's own recogniser
-// writes it down, and settles one of two ways:
+// writes it down, and settles one of three ways:
 //
 //   Command  the latest words are a command and the speaker has been quiet
 //            for kQuietMs: at once, without waiting for the burst's end or
@@ -62,14 +62,18 @@ const Phrase* nearest(const std::vector<Phrase>& phrases, std::string_view words
 //            Words that only come near a command, and the recogniser's second
 //            thoughts about what it heard, wait for its last word, about half
 //            a second more.
-//   Note     anything else: the burst has run past any command (kMostMs),
-//            the recogniser gave its last words and they are no command, it
-//            failed, or it has not answered kAnswerMs after the burst ended.
-//            The held audio then goes out as it always did.
+//   Note     talk: the recogniser's words cannot be a command or the start of
+//            one, and it has finished, or the burst has run past any command
+//            (kMostMs). The held audio then goes out.
+//   Unheard  nobody can say it was not a command: the recogniser failed,
+//            wrote nothing, did not answer kAnswerMs after the burst ended,
+//            or got no further than a command's first words. Nothing goes
+//            out, and the speaker is told. There is no second recogniser: a
+//            command is heard on the device or not at all.
 
 class Judge {
 public:
-    enum class Verdict { Waiting, Command, Note };
+    enum class Verdict { Waiting, Command, Note, Unheard };
 
     static constexpr int kQuietMs = 300;
     static constexpr int kMostMs = 3500;
@@ -86,6 +90,9 @@ public:
     void words(std::vector<std::string> readings, bool last);
     // The recogniser failed: what it wrote until then is all there is.
     void failed();
+    // Settle now, whatever is still to come: Command (a near miss counts
+    // only when the recogniser has finished), Note or Unheard.
+    Verdict cutShort(const std::vector<Phrase>& phrases) const;
 
     Verdict verdict(const std::vector<Phrase>& phrases, std::uint64_t now) const;
 
@@ -99,14 +106,17 @@ public:
     bool over() const { return over_; }
     // It has written its last.
     bool answered() const { return last_; }
+    bool broke() const { return failed_; }
 
 private:
     const Phrase* exact(const std::vector<Phrase>& phrases) const;
+    bool talk(const std::vector<Phrase>& phrases) const;
 
     std::vector<std::string> readings_;
     int lengthMs_ = 0;
     int quietMs_ = 0;
     bool last_ = false;
+    bool failed_ = false;
     bool over_ = false;
     std::uint64_t overAt_ = 0;
 };

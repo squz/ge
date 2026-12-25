@@ -18,7 +18,7 @@ TEST_CASE("engine overlay: a screenshot's flash starts white, only fades, and is
     ge::detail::ScreenshotFlash f;
     CHECK_FALSE(f.pending());
     CHECK(f.level() == 0.f);
-    f.taken(1000);
+    f.begin(1000);
     CHECK(f.level() == 1.f);
     CHECK(f.level() == 1.f);  // a frame that never reached the screen is drawn again
     float last = 2.f;
@@ -41,14 +41,14 @@ TEST_CASE("engine overlay: screenshots in a burst never flash more than three ti
     ge::detail::ScreenshotFlash f;
     int begun = 0;
     for (std::uint64_t ms = 0; ms < 1000; ms += 16) {
-        f.taken(ms);  // one every frame
+        f.begin(ms);  // one every frame
         if (f.level() == 1.f) ++begun;
         f.shown();
     }
     CHECK(begun == 2);
     // One asked for a while later has its own.
     while (f.pending()) f.shown();
-    f.taken(5000);
+    f.begin(5000);
     CHECK(f.level() == 1.f);
 }
 
