@@ -57,12 +57,15 @@ DotLook dotLook(const Status& s);
 // The word beside it for the first seconds after a change; "" for none.
 std::string dotWord(const Status& s);
 
+// The thin dark rim around it.
+inline constexpr float kDotRimPt = 1.f;
+
 struct DotPlace {
     la::float2 center{};  // points
     Rect  word{};         // the word's box; empty without one
     float wordScale = 1.f;
 };
-// Where it goes in `safe`, a diameter `d` dot never over its edge, and the
+// Where it goes in `safe`, a diameter `d` dot and its rim never over its edge, and the
 // word on the side with the room, drawn smaller when there is too little.
 DotPlace placeDot(const SessionHostConfig::MicDot& at, const Rect& safe, float d, la::float2 wordPt, float padPt);
 

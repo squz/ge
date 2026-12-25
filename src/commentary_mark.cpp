@@ -51,7 +51,7 @@ DotPlace placeDot(const SessionHostConfig::MicDot& at, const Rect& safe, float d
     using Corner = SessionHostConfig::MicDot::Corner;
     const bool right = at.corner == Corner::TopRight || at.corner == Corner::BottomRight;
     const bool bottom = at.corner == Corner::BottomLeft || at.corner == Corner::BottomRight;
-    const float r = d * 0.5f;
+    const float r = d * 0.5f + kDotRimPt;
     // Wholly inside, whatever the inset: a dot off the screen would read as a
     // closed microphone.
     const auto within = [r](float v, float lo, float size) {
@@ -63,8 +63,9 @@ DotPlace placeDot(const SessionHostConfig::MicDot& at, const Rect& safe, float d
     if (wordPt.x <= 0.f || wordPt.y <= 0.f) return out;
     const float leftRoom = out.center.x - r - kWordGapPt - safe.x;
     const float rightRoom = safe.x + safe.w - (out.center.x + r + kWordGapPt);
-    const float room = std::max({1.f, leftRoom, rightRoom}) - 2.f * padPt;
-    out.wordScale = std::clamp(room / wordPt.x, 0.1f, 1.f);
+    const float room = std::max(leftRoom, rightRoom) - 2.f * padPt;
+    if (room <= 0.f) return out;  // the dot still says it
+    out.wordScale = std::min(room / wordPt.x, 1.f);
     const la::float2 box = wordPt * out.wordScale + la::float2{2.f * padPt, 2.f * padPt};
     const float x = leftRoom > rightRoom ? out.center.x - r - kWordGapPt - box.x : out.center.x + r + kWordGapPt;
     const float y = std::clamp(out.center.y - box.y * 0.5f, safe.y, std::max(safe.y, safe.y + safe.h - box.y));

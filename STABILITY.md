@@ -106,7 +106,7 @@ All public API lives under `include/ge/*.h`.
 - App-channel engine slices `system_ui` (🎯T162), `sensor_frame` (🎯T232) and method `gfx_stats` (🎯T205.1). Dev-only (compiled out under `NDEBUG`). **Fluid**.
 - `VideoEncoder::Frame::captureUs` (v0.96.0, 🎯T128.11): wall-clock capture time of each encoded frame, sent as SP2F on the H.264 rung. **Fluid**.
 - App-channel engine slice `layout` (v0.94.0, 🎯T205.1): the session's last layout pass; published unless the app registers its own `layout`. Dev-only. **Fluid**.
-- `<ge/commentary.h>` (v0.97.0): `ge::commentary::status()` with the marks None, Muted, Listening, Sending, NotHeard and Held, `listening`, `setMuted`, `muted`. Dev-only. **Fluid**.
+- `SessionHostConfig::micDot` (v0.99.0): where the engine draws its microphone dot, a corner and an inset. It replaces `ge::commentary::status`, `listening`, `setMuted` and `muted` (v0.97.0), which are now private: a game neither draws nor sees the dot. Dev-only. **Fluid**.
 - `<ge/commentary.h>` spoken commands (v0.98.0): `Command`, `addCommand`, `removeCommand`, `commands` and `toast`. Dev-only; recognised on the device. **Fluid**.
 - `<ge/tts.h>` (v0.97.0): speech for review mode. Dev-only. **Fluid**.
 - `<ge/dropship.h>` (v0.97.0): the Dropship v1 client; inert in production builds. **Needs review**.

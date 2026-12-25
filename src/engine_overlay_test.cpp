@@ -17,12 +17,15 @@ using MicDot = ge::SessionHostConfig::MicDot;
 TEST_CASE("engine overlay: a screenshot's flash starts white, only fades, and is gone within ten frames") {
     ge::detail::ScreenshotFlash f;
     CHECK_FALSE(f.pending());
-    CHECK(f.next() == 0.f);
+    CHECK(f.level() == 0.f);
     f.taken(1000);
+    CHECK(f.level() == 1.f);
+    CHECK(f.level() == 1.f);  // a frame that never reached the screen is drawn again
     float last = 2.f;
     int white = 0;
     while (f.pending()) {
-        const float a = f.next();
+        const float a = f.level();
+        f.shown();
         CHECK(a < last);
         if (white == 0) CHECK(a == 1.f);
         last = a;
@@ -31,7 +34,7 @@ TEST_CASE("engine overlay: a screenshot's flash starts white, only fades, and is
     }
     CHECK(white == 10);
     CHECK(last == 0.f);  // a clean frame was asked for, for a game that draws on demand
-    CHECK(f.next() == 0.f);
+    CHECK(f.level() == 0.f);
 }
 
 TEST_CASE("engine overlay: screenshots in a burst never flash more than three times a second") {
@@ -39,13 +42,14 @@ TEST_CASE("engine overlay: screenshots in a burst never flash more than three ti
     int begun = 0;
     for (std::uint64_t ms = 0; ms < 1000; ms += 16) {
         f.taken(ms);  // one every frame
-        if (f.next() == 1.f) ++begun;
+        if (f.level() == 1.f) ++begun;
+        f.shown();
     }
     CHECK(begun == 2);
     // One asked for a while later has its own.
-    while (f.pending()) f.next();
+    while (f.pending()) f.shown();
     f.taken(5000);
-    CHECK(f.next() == 1.f);
+    CHECK(f.level() == 1.f);
 }
 
 TEST_CASE("engine overlay: the dot follows the microphone, and its word goes after a moment") {
@@ -70,14 +74,17 @@ TEST_CASE("engine overlay: the dot and its word stay in the safe area at every c
         return r.x >= in.x - 0.01f && r.y >= in.y - 0.01f && r.x + r.w <= in.x + in.w + 0.01f &&
                r.y + r.h <= in.y + in.h + 0.01f;
     };
-    for (const Rect safe : {Rect{40, 0, 800, 360}, Rect{0, 50, 360, 700}, Rect{0, 0, 200, 120}})
+    for (const Rect safe : {Rect{40, 0, 800, 360}, Rect{0, 50, 360, 700}, Rect{0, 0, 160, 120}})
         for (const Corner corner : {Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight})
-            for (const float inset : {-50.f, 0.f, 14.f, 121.f, 5000.f}) {
-                const auto p = c::placeDot({corner, inset, inset}, safe, 13.f, {330.f, 16.f}, 4.f);
-                CHECK(inside({p.center.x - 6.5f, p.center.y - 6.5f, 13.f, 13.f}, safe));
-                CHECK(inside(p.word, safe));
-                const bool apart = p.word.x >= p.center.x + 6.5f || p.word.x + p.word.w <= p.center.x - 6.5f;
-                CHECK(apart);
+            for (const float inset : {-50.f, 0.f, 14.f, 80.f, 121.f, 5000.f}) {
+                // 710: the longest reason there can be.
+                for (const float width : {330.f, 710.f}) {
+                    const auto p = c::placeDot({corner, inset, inset}, safe, 13.f, {width, 16.f}, 4.f);
+                    CHECK(inside({p.center.x - 7.5f, p.center.y - 7.5f, 15.f, 15.f}, safe));
+                    CHECK(inside(p.word, safe));
+                    const bool apart = p.word.x >= p.center.x + 6.5f || p.word.x + p.word.w <= p.center.x - 6.5f;
+                    CHECK(apart);
+                }
             }
     const auto p = c::placeDot({Corner::TopRight, 38.f, 78.f}, {40, 0, 800, 360}, 9.f, {0.f, 0.f}, 4.f);
     CHECK(p.center.x == doctest::Approx(802.f));

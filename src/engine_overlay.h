@@ -40,10 +40,12 @@ public:
     }
     // A frame is still owed: a fading one, or the first without any white.
     bool pending() const { return left_ >= 0; }
-    // How white this frame is, and on to the next one.
-    float next() {
-        if (left_ < 0) return 0.f;
-        return float(left_--) / float(kFrames);
+    // How white this frame is.
+    float level() const { return left_ > 0 ? float(left_) / float(kFrames) : 0.f; }
+    // This frame was put on the screen: on to the next one. Not before, or a
+    // frame the system dropped could be the clean one, and leave a veil.
+    void shown() {
+        if (left_ >= 0) --left_;
     }
 
 private:
@@ -63,6 +65,8 @@ struct EngineOverlay {
 // Draw it, and the perf HUD when it is enabled and the game's own flush() did
 // not draw it this frame, into the open pass. With nothing to show it touches
 // no GPU state and allocates nothing. Game thread. src/debug.cpp.
+#ifndef NDEBUG
 void drawEngineOverlay(const Context& ctx, const EngineOverlay& o);
+#endif
 
 } // namespace ge::detail

@@ -1105,7 +1105,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
                     o.toastBelow = ge::appchannel::detail::reviewCaptionTop();
                     o.mic = ge::commentary::status();
                     o.micDot = i_->micDot;
-                    o.flash = g_ssFlash.next();
+                    o.flash = g_ssFlash.level();
                 }
                 ge::detail::drawEngineOverlay(*i_->ctx, o);
             }
@@ -1145,11 +1145,16 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
             // 🎯T131.5 advance framesPresented() — only when a frame really
             // went out (🎯T182.8): a nil drawable / lost surface presents
             // nothing and must not consume the render-on-demand baseline.
-            i_->ctx->recordPresent(i_->sokolCtx->endFrame());
+            const bool presented = i_->sokolCtx->endFrame();
+            i_->ctx->recordPresent(presented);
 #ifndef NDEBUG
-            // A game that draws on demand: draw the flash, and the frame
-            // that is clear of it. The capture above may have begun one.
-            if (g_ssFlash.pending() && !(i_->serverActive && i_->serverActive->load())) i_->ctx->requestRedraw();
+            // A captured frame went to the screen without the dot, and may
+            // have begun a flash: a game that draws on demand draws again,
+            // until the frame that is clear of the flash and has the dot.
+            if (!(i_->serverActive && i_->serverActive->load())) {
+                if (presented && !shot) g_ssFlash.shown();
+                if (shot || g_ssFlash.pending()) i_->ctx->requestRedraw();
+            }
 #endif
         });
     });

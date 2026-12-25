@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for tools/check_app_identity.py (🎯T252): a dev build is APP_ID.dev, a
 store build is exactly APP_ID, and the check reads the built artifact."""
+import contextlib
+import io
 import plistlib
 import tempfile
 import unittest
@@ -107,13 +109,21 @@ class IosApp(unittest.TestCase):
 class AndroidApk(unittest.TestCase):
     def run_main(self, lane, package, authorities):
         with mock.patch.object(cai, 'apk_package', return_value=package), \
-             mock.patch.object(cai, 'apk_authorities', return_value=authorities):
+             mock.patch.object(cai, 'apk_authorities', return_value=authorities), \
+             mock.patch.object(cai, 'apk_badging', return_value="application: label='G' icon=''\n"):
             return cai.main(['--lane', lane, '--app-id', APP_ID, 'android-apk', 'x.apk'])
 
     def test_debug_apk(self):
         self.assertEqual(self.run_main('dev', APP_ID + '.dev', [APP_ID + '.dev.androidx-startup']), 0)
         self.assertEqual(self.run_main('dev', APP_ID, [APP_ID + '.androidx-startup']), 1)
         self.assertEqual(self.run_main('dev', APP_ID + '.dev', [APP_ID + '.fileprovider']), 1)
+
+    def test_a_dev_apk_with_no_icon_is_warned_about_and_passes(self):
+        for lane, app_id, warned in (('dev', APP_ID + '.dev', True), ('store', APP_ID, False)):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(self.run_main(lane, app_id, []), 0)
+            self.assertEqual('no launcher icon' in err.getvalue(), warned)
 
     def test_release_apk(self):
         self.assertEqual(self.run_main('store', APP_ID, [APP_ID + '.androidx-startup']), 0)

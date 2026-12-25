@@ -692,7 +692,7 @@ void drawMicDot(const Context& ctx, const commentary::Status& mic, const comment
     const float r = look.diameterPt * 0.5f * ppt;
     const Color dark{0.05f, 0.08f, 0.1f, 1.0f};
     // A thin dark rim, so it reads on a red or a white game too.
-    drawDisc(px, c, r + ppt, {dark.x, dark.y, dark.z, 0.45f});
+    drawDisc(px, c, r + commentary::kDotRimPt * ppt, {dark.x, dark.y, dark.z, 0.45f});
     drawDisc(px, c, r, look.color);
     if (look.ring) drawDisc(px, c, r - 2.0f * ppt, dark);
     if (p.word.w <= 0.0f) return;
@@ -845,13 +845,9 @@ void bindProcessDefault() { currentSlot() = defaultSession(); }
 
 } // namespace ge::debug
 
-namespace ge {
-
-void detail::drawEngineOverlay(const Context& ctx, const EngineOverlay& o) {
-    debug::internal::bindContext(ctx);
 #ifndef NDEBUG
+void ge::detail::drawEngineOverlay(const Context& ctx, const EngineOverlay& o) {
+    debug::internal::bindContext(ctx);
     debug::drawEngineLayer(ctx, o);
-#endif
 }
-
-} // namespace ge
+#endif

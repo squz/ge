@@ -109,8 +109,12 @@ def find_apk(path: str) -> str:
     return apks[0]
 
 
+def apk_badging(apk: str) -> str:
+    return subprocess.check_output([find_aapt2(), 'dump', 'badging', apk], text=True)
+
+
 def apk_package(apk: str) -> str:
-    out = subprocess.check_output([find_aapt2(), 'dump', 'badging', apk], text=True)
+    out = apk_badging(apk)
     m = re.search(r"^package: name='([^']+)'", out, re.M)
     if not m:
         raise IdentityError(f'{apk}: aapt2 badging shows no package name')
@@ -119,16 +123,15 @@ def apk_package(apk: str) -> str:
 
 def badging_has_icon(badging: str) -> bool:
     """Whether the launcher has an icon to show, from `aapt2 dump badging`."""
-    m = re.search(r"^application: .*\bicon='([^']*)'", badging, re.M)
-    return bool(m and m.group(1))
+    # One that exists only for some densities is on its own application-icon line.
+    return bool(re.search(r"^application(: .*\bicon=|-icon-\d+:)'[^']+'", badging, re.M))
 
 
 def warn_no_icon(apk: str) -> None:
     """An app with no launcher icon draws as a blank robot, and Google's
     on-device abuse detector rates one that can install packages, as every ge
     dev build can, HARMFUL: it looks like a dropper hiding itself."""
-    badging = subprocess.check_output([find_aapt2(), 'dump', 'badging', apk], text=True)
-    if not badging_has_icon(badging):
+    if not badging_has_icon(apk_badging(apk)):
         print(f'app-identity: WARNING: {apk} has no launcher icon, and Play Protect rates such a dev '
               'build HARMFUL. With an icons/icon.svg, run `make ge/app-icons` and commit the result.',
               file=sys.stderr)
@@ -215,7 +218,8 @@ def main(argv=None) -> int:
             actual = apk_package(what)
             check_id(args.lane, args.app_id, actual, what)
             check_authorities(args.lane, args.app_id, apk_authorities(what), what)
-            warn_no_icon(what)
+            if args.lane == 'dev':
+                warn_no_icon(what)
         elif args.kind == 'android-aab':
             what = args.artifact
             manifest = aab_manifest(args.artifact)
