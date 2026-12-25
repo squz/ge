@@ -156,4 +156,23 @@ nlohmann::json reviewCallForTest(const std::string& method, const nlohmann::json
 void reviewLayoutForTest(la::float2 surface, const ge::Rect& pill, const ge::Rect buttons[5]);
 #endif
 
+// ── Spoken commentary (src/commentary.cpp; debug builds only) ───────
+// Registers commentary_set / commentary_status / commentary_feed through
+// registerBuiltins' own `reg`.
+void registerCommentaryMethods(
+    const std::function<void(const char*, std::function<nlohmann::json(const nlohmann::json&)>)>& reg);
+// Every pass of the run loop on the game thread (commentaryTick calls it):
+// keeps the lease, opens and closes the microphone, ducks the game while the
+// owner speaks, and pushes the named state slice (`slice` returns it, or
+// null) as mic_context once a second while speech goes out.
+void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& slice);
+// commentaryFrame with the app's own slices; true when the game's mark
+// changed (the caller asks for a redraw). A no-op in NDEBUG builds.
+bool commentaryTick();
+// The channel dropped: close the microphone.
+void commentaryChannelDown();
+// Every input event on the game thread: a three-finger tap mutes or
+// unmutes the microphone.
+void commentaryEvent(const SDL_Event& e);
+
 } // namespace ge::appchannel::detail

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -63,16 +64,19 @@ struct State {
     std::vector<SDL_AudioDeviceID> devices;
     bool outputMuted = detail::mutedAtStart(std::getenv("GE_AUDIO_MUTED"),
                                             detail::appChannelEnv());
+    // Commentary's duck (1: none). Applied with the mute through the same
+    // saved gain, so the game's own gain comes back exactly.
+    float duck = 1.f;
     std::unordered_map<SDL_AudioDeviceID, float> gainBeforeMute;
 
     bool syncOutputGain(SDL_AudioDeviceID device) {
-        if (outputMuted) {
+        if (outputMuted || duck < 1.f) {
             if (!gainBeforeMute.contains(device)) {
                 const float gain = SDL_GetAudioDeviceGain(device);
                 if (gain < 0.f) return false;
                 gainBeforeMute.emplace(device, gain);
             }
-            return SDL_SetAudioDeviceGain(device, 0.f);
+            return SDL_SetAudioDeviceGain(device, outputMuted ? 0.f : gainBeforeMute[device] * duck);
         }
         return restoreOutputGain(device);
     }
@@ -122,6 +126,22 @@ State& g() {
 
 std::atomic<RegistrationObserver> g_observer{nullptr};
 
+// The game's output level, for commentary (outputLevelDb).
+std::atomic<float> g_levelDb{-120.f};
+std::atomic<std::uint64_t> g_levelAtMs{0};
+
+#if !defined(NDEBUG) && !defined(GE_SERVER_BUILD)
+void SDLCALL levelTap(void*, const SDL_AudioSpec* spec, float* buffer, int buflen) {
+    const int n = buflen / int(sizeof(float));
+    if (n <= 0 || !spec) return;
+    double sum = 0.0;
+    for (int i = 0; i < n; ++i) sum += double(buffer[i]) * double(buffer[i]);
+    const float level = float(10.0 * std::log10(sum / n + 1e-12));
+    g_levelDb.store(std::max(level, -120.f));
+    g_levelAtMs.store(SDL_GetTicks());
+}
+#endif
+
 } // namespace
 
 void setRegistrationObserver(RegistrationObserver observer) {
@@ -138,6 +158,10 @@ Registration registerDevice(ge_audio_DeviceID device) {
         s.devices.push_back(device);
         if (!s.syncOutputGain(device))
             SPDLOG_ERROR("ge::audio: suppressing device {} output failed: {}", device, SDL_GetError());
+#if !defined(NDEBUG) && !defined(GE_SERVER_BUILD)
+        if (!SDL_SetAudioPostmixCallback(device, levelTap, nullptr))
+            SPDLOG_DEBUG("ge::audio: no level tap on device {}: {}", device, SDL_GetError());
+#endif
         // If already silenced, pause the new device immediately.
         if (s.isSilenced()) {
             SDL_PauseAudioDevice(device);
@@ -205,6 +229,33 @@ bool setOutputMuted(bool muted) {
         }
     }
     return ok;
+}
+
+bool setOutputDucked(float factor) {
+    factor = std::clamp(factor, 0.f, 1.f);
+    auto& s = g();
+    std::lock_guard<std::mutex> lock(s.mu);
+    if (factor == s.duck) return true;
+    s.duck = factor;
+    bool ok = true;
+    for (const auto device : s.devices) {
+        if (!s.syncOutputGain(device)) {
+            SPDLOG_ERROR("ge::audio: ducking device {} failed: {}", device, SDL_GetError());
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+float outputDucked() {
+    auto& s = g();
+    std::lock_guard<std::mutex> lock(s.mu);
+    return s.duck;
+}
+
+float outputLevelDb() {
+    if (SDL_GetTicks() - g_levelAtMs.load() > 100) return -120.f;
+    return g_levelDb.load();
 }
 
 bool outputMuted() {
@@ -277,6 +328,7 @@ void reset() {
     s.devices.clear();
     s.gainBeforeMute.clear();
     s.outputMuted = false;
+    s.duck = 1.f;
     s.backgroundDepth = 0;
     s.focusLostDepth  = 0;
 }

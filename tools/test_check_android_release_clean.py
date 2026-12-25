@@ -22,6 +22,7 @@ INTERNET = 'android.permission.INTERNET'
 INSTALL = 'android.permission.REQUEST_INSTALL_PACKAGES'
 SILENT = 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'
 NOTIFY = 'android.permission.POST_NOTIFICATIONS'
+MIC = 'android.permission.RECORD_AUDIO'
 REF = 'ref'  # android:debuggable="@bool/…": a value only the resource table can answer
 
 
@@ -229,6 +230,14 @@ class ReleaseCleanTest(unittest.TestCase):
         self.assertEqual(self.check(apk(perms=[NOTIFY]), manifests=[own]), 0)
         self.assertEqual(self.check(aab(perms=[NOTIFY]), '.aab', manifests=[own]), 0)
 
+    def test_microphone_only_when_the_game_declares_it(self):
+        # ge adds RECORD_AUDIO to debug builds for spoken commentary; a
+        # release build has it only if the game itself asks.
+        self.assertEqual(self.check(apk(perms=[MIC])), 1)
+        self.assertEqual(self.check(aab(perms=[MIC]), '.aab'), 1)
+        own = self.source_manifest([MIC])
+        self.assertEqual(self.check(apk(perms=[MIC]), manifests=[own]), 0)
+
     def test_malformed_source_manifest_is_a_finding_not_a_traceback(self):
         fd, bad = tempfile.mkstemp(suffix='.xml')
         with os.fdopen(fd, 'w') as f:
@@ -273,6 +282,8 @@ class ReleaseCleanTest(unittest.TestCase):
             'review speech log tag (R8-renamed class)': ('classes.dex', b'Lb/d; ge.review.tts'),
             'review mode (native)': ('lib/arm64-v8a/libmain.so', b'review_step'),
             'review speech lookup (native)': ('lib/arm64-v8a/libmain.so', b'ge.GeTts'),
+            'commentary lease method': ('lib/arm64-v8a/libmain.so', b'commentary_heard'),
+            'commentary speech push': ('lib/arm64-v8a/libgame.so', b'mic_speech'),
             'marker in another ABI': ('lib/x86_64/libmain.so', b'SPYDER_APP_CHANNEL'),
         }
         for label, (name, data) in cases.items():

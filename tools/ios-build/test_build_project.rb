@@ -434,7 +434,8 @@ class BuildProjectTest < Minitest::Test
     ok, _log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos', libge: 'release only')
     assert ok, out
     ['SPYDER_APP_CHANNEL', 'SPYDER_DIAL', 'appchannel: dialing spyder', 'GE_IAP_MODE',
-     'GE_BUNDLE_ID', 'build_chunk', 'review_step', 'AVSpeechSynthesizer'].each do |marker|
+     'GE_BUNDLE_ID', 'build_chunk', 'review_step', 'AVSpeechSynthesizer',
+     'commentary_heard', 'mic_speech'].each do |marker|
       ok, _log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos', libge: "x #{marker} x")
       refute ok, "#{marker} passed the release check"
       assert_match(/carries development code/, out)
@@ -509,6 +510,9 @@ class BuildProjectTest < Minitest::Test
     # The literal icon name in the game's plist would hide the badged set.
     assert_equal 'AppIconDev', plist['CFBundleIconName']
     assert_equal '$(PRODUCT_BUNDLE_IDENTIFIER)', plist['CFBundleIdentifier']
+    # Spoken commentary listens on the microphone in a dev build only.
+    assert_match(/play-test notes/, plist['NSMicrophoneUsageDescription'])
+    refute Xcodeproj::Plist.read_from_path(File.join(@ios_dir, 'Info.plist')).key?('NSMicrophoneUsageDescription')
     # The copy ignores itself so a game's git status stays clean.
     assert_equal "*\n", File.read(File.join(@ios_dir, '.ge-dev/.gitignore'))
     # The game's own plist keeps the store name.

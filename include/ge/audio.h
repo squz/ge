@@ -71,6 +71,20 @@ void resumeAll();
 bool setOutputMuted(bool muted);
 bool outputMuted();
 
+// Duck the game's output while the owner speaks play-test commentary (dev
+// builds, src/commentary.cpp): every registered device's gain is scaled by
+// `factor` (1 restores it). A mute wins over a duck. False when SDL refused a
+// device-gain operation.
+bool setOutputDucked(float factor);
+float outputDucked();
+
+// The game's own output level over the last callback, in dBFS: -120 when
+// silent, stale (older than a tenth of a second) or not measured. Measured
+// only in dev builds that are not stream servers (a postmix tap on each
+// registered device); commentary uses it to tell the owner's voice from the
+// game's sound in the microphone.
+float outputLevelDb();
+
 // Current focus state. Active = foreground + focus held.
 // Paused = backgrounded or interrupted (incoming call, alarm, etc.).
 enum class FocusState { Active, Paused };

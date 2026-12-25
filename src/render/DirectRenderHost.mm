@@ -1652,6 +1652,9 @@ void DirectRenderHost::pumpEvents() {
                 i_->refreshRateBoost.releasePress();
             }
         }
+#ifndef NDEBUG
+        ge::appchannel::detail::commentaryEvent(e);  // three-finger tap: mute
+#endif
         if (i_->eventHandler) {
             if (e.type == SDL_EVENT_FINGER_DOWN) i_->refreshEdgeZones();
             i_->edgeGuard.filter(e, [&](const SDL_Event& d) {

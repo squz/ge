@@ -18,6 +18,9 @@
      The TTS_SERVICE query: review mode reads a game's review checklist aloud
      through the device's own speech engine (ge.GeTts), and Android 11+ hides
      that engine from an app that does not name it.
+     RECORD_AUDIO: spoken play-test commentary (ge::commentary, compiled out
+     of release builds). The prompt appears the first time Jevons listens,
+     never at launch.
      Release and Play builds carry none of this
      (tools/check_android_release_clean.py). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -30,6 +33,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application>
         <receiver android:name="ge.GeDevUpdate$Receiver" android:exported="false">
             <intent-filter>

@@ -6,6 +6,9 @@
 // entirely under NDEBUG. See include/ge/appchannel.h for the wire format.
 
 #include <ge/appchannel.h>
+#include <ge/commentary.h>
+
+#include <stb_image_write.h>
 #include <ge/SessionHost.h>  // 🎯T175 Context / liveSessionIds
 #include <ge/MemoryFootprint.h>
 #include <ge/metrics.h>
@@ -543,6 +546,7 @@ private:
             }
         }
         live_.store(false);
+        detail::commentaryChannelDown();  // never a microphone with nobody listening
         failCalls("channel closed");
         {
             // Pushes queued for the dead socket mean nothing to the next
@@ -886,6 +890,10 @@ void registerBuiltins() {
     reg("audio_status", [](const nlohmann::json&) {
         return nlohmann::json{{"muted", ge::audio::outputMuted()}, {"scope", "process"}};
     });
+
+    // Spoken play-test commentary (src/commentary.cpp): commentary_set,
+    // commentary_status, commentary_feed.
+    detail::registerCommentaryMethods(reg);
 
     // 🎯T205.1 Live sokol objects per pool, and sokol's commit count. A
     // soak that folds and unfolds a running app reads this before and after
@@ -1266,6 +1274,44 @@ void registerBuiltins() {
         if (!ge::detail::captureFrameRGBA(rgba, w, h) || w <= 0 || h <= 0)
             throw Error{-32000, "screenshot_app: capture failed (timed out or not rendering)"};
 
+        // {max_side, format: "jpeg", quality}: a small picture for a note
+        // (spoken commentary attaches one to each batch), not a pixel-exact
+        // frame. Box-filtered down so the longer side is at most max_side.
+        const int maxSide = p.value("max_side", 0);
+        if (maxSide > 0 && std::max(w, h) > maxSide) {
+            const int f = (std::max(w, h) + maxSide - 1) / maxSide;
+            const int dw = w / f, dh = h / f;
+            std::vector<std::uint8_t> small(std::size_t(dw) * std::size_t(dh) * 4);
+            for (int y = 0; y < dh; ++y)
+                for (int x = 0; x < dw; ++x)
+                    for (int c = 0; c < 4; ++c) {
+                        unsigned sum = 0;
+                        for (int yy = 0; yy < f; ++yy)
+                            for (int xx = 0; xx < f; ++xx)
+                                sum += rgba[(std::size_t(y * f + yy) * std::size_t(w) + std::size_t(x * f + xx)) * 4 + std::size_t(c)];
+                        small[(std::size_t(y) * std::size_t(dw) + std::size_t(x)) * 4 + std::size_t(c)] = std::uint8_t(sum / unsigned(f * f));
+                    }
+            rgba = std::move(small);
+            w = dw;
+            h = dh;
+        }
+        if (p.value("format", std::string{"png"}) == "jpeg") {
+            const int quality = std::clamp(p.value("quality", 70), 10, 95);
+            std::vector<std::uint8_t> jpeg;
+            const auto put = [](void* ctx, void* data, int n) {
+                auto* out = static_cast<std::vector<std::uint8_t>*>(ctx);
+                out->insert(out->end(), static_cast<std::uint8_t*>(data), static_cast<std::uint8_t*>(data) + n);
+            };
+            if (!stbi_write_jpg_to_func(put, &jpeg, w, h, 4, rgba.data(), quality) || jpeg.empty())
+                throw Error{-32000, "screenshot_app: JPEG encode failed"};
+            return nlohmann::json{
+                {"format", "jpeg"},
+                {"width",  w},
+                {"height", h},
+                {"data",   nlohmann::json::binary(std::move(jpeg))},
+            };
+        }
+
         SDL_Surface* surf =
             SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, rgba.data(), w * 4);
         if (!surf)
@@ -1440,6 +1486,28 @@ nlohmann::json perfAccumulate(float frameMs) {
     return perfAccumulateFor(lenientCurrentId(), frameMs);  // T175.4
 }
 }  // namespace detail
+
+// Spoken commentary (src/commentary.cpp), every pass of the run loop whether
+// or not a frame is drawn: the lease, the microphone, the duck, and the
+// game's state riding along with speech. True when the game's mark changed.
+bool detail::commentaryTick() {
+    const auto before = ge::commentary::status();
+    detail::commentaryFrame([](const std::string& slice) -> nlohmann::json {
+        const uint32_t sid = lenientCurrentId();
+        auto sc = scopedFor(sid);
+        auto d  = scopedFor(0);
+        StateGetter getter;
+        if (auto i = sc->slices.find(slice); i != sc->slices.end()) getter = i->second;
+        else if (auto j = d->slices.find(slice); j != d->slices.end()) getter = j->second;
+        if (!getter) return nullptr;
+        g_currentRpcSession = sid;
+        nlohmann::json out = getter();
+        g_currentRpcSession = 0;
+        return out;
+    });
+    const auto after = ge::commentary::status();
+    return after.mark != before.mark || after.reason != before.reason;
+}
 
 void perfTick(float frameMs) {
     if (!Channel::instance().active()) return;  // nothing to push to
@@ -1794,6 +1862,7 @@ bool timeControlEngaged(const Context&) { return false; }
 void perfEmit(const std::string&, double) {}
 void perfEmit(const Context&, const std::string&, double) {}
 void perfTick(float) {}
+bool detail::commentaryTick() { return false; }
 void registerStateSlice(std::string, StateGetter, nlohmann::json) {}
 void registerStateSlice(const Context&, std::string, StateGetter, nlohmann::json) {}
 void registerStateSerializer(StateGetter, StateRestorer) {}

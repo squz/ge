@@ -75,6 +75,15 @@ class AndroidTemplate(unittest.TestCase):
         root = Path(tmp.name) / 'android'
         return root, (root / 'app/build.gradle').read_text()
 
+    def test_debug_permissions_come_from_ge(self):
+        # ge-dev.init.gradle gives a debug build android-shared's manifest
+        # (INTERNET, the dev updater, RECORD_AUDIO for commentary) only when
+        # the game has no src/debug/AndroidManifest.xml of its own.
+        root, _ = self.generate(iap=False)
+        self.assertFalse((root / 'app/src/debug/AndroidManifest.xml').exists())
+        shared = (Path(__file__).resolve().parent.parent / 'android-shared/src/debug/AndroidManifest.xml').read_text()
+        self.assertIn('android.permission.RECORD_AUDIO', shared)
+
     def test_sdl_handles_configuration_changes_in_place(self):
         # SDL quits the native game on destruction, even behind a Play sheet.
         sdk = Path(os.environ.get('ANDROID_HOME') or Path.home() / 'Library/Android/sdk')

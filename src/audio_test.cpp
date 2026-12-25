@@ -74,6 +74,34 @@ TEST_CASE("audio: test output mute silences real SDL devices without stopping pl
     CHECK_FALSE(SDL_AudioDevicePaused(device));
 }
 
+TEST_CASE("audio: ducking scales the device gain and gives way to mute") {
+    Fixture f;
+    REQUIRE(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
+    REQUIRE(SDL_InitSubSystem(SDL_INIT_AUDIO));
+    struct QuitAudio {
+        ~QuitAudio() { SDL_QuitSubSystem(SDL_INIT_AUDIO); }
+    } quitAudio;
+    const SDL_AudioSpec spec{SDL_AUDIO_F32, 1, 48000};
+    using Stream = std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)>;
+    Stream stream(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+                                           nullptr, nullptr), SDL_DestroyAudioStream);
+    REQUIRE(stream);
+    const auto device = SDL_GetAudioStreamDevice(stream.get());
+    REQUIRE(SDL_SetAudioDeviceGain(device, 0.8f));
+    auto registration = ge::audio::registerDevice(device);
+    CHECK(ge::audio::outputDucked() == doctest::Approx(1.f));
+    REQUIRE(ge::audio::setOutputDucked(0.25f));
+    CHECK(SDL_GetAudioDeviceGain(device) == doctest::Approx(0.2f));
+    REQUIRE(ge::audio::setOutputMuted(true));
+    CHECK(SDL_GetAudioDeviceGain(device) == 0.f);
+    REQUIRE(ge::audio::setOutputMuted(false));
+    CHECK(SDL_GetAudioDeviceGain(device) == doctest::Approx(0.2f));
+    REQUIRE(ge::audio::setOutputDucked(1.f));
+    CHECK(SDL_GetAudioDeviceGain(device) == doctest::Approx(0.8f));
+    registration = ge::audio::Registration{};
+    CHECK(SDL_GetAudioDeviceGain(device) == doctest::Approx(0.8f));
+}
+
 // ── FocusState ──────────────────────────────────────────────────────────────
 
 TEST_CASE("audio: initial state is Active") {

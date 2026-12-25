@@ -30,6 +30,8 @@ GE_SRC_COMMON := \
 	src/appchannel.cpp \
 	src/review.cpp \
 	src/tts.cpp \
+	src/commentary.cpp \
+	src/commentary_detect.cpp \
 	src/devupdate.cpp \
 	src/metrics.cpp \
 	src/MemoryFootprint.cpp \

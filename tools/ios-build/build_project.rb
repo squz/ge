@@ -66,6 +66,9 @@ module GE
     # install must not claim them (🎯T252). The derived dev entitlements drop
     # these keys and keep the rest (game-center, ...). A game that wants one on
     # its dev install, push say, names a file in `dev_entitlements:`.
+    # Why a dev build asks for the microphone: spoken play-test commentary.
+    DEV_MICROPHONE_USAGE = 'Development build: what you say while playing is sent to ' \
+                           'your Mac as play-test notes. Mute with a three-finger tap.'
     DEV_DROPPED_ENTITLEMENTS = %w[
       com.apple.developer.associated-domains
       aps-environment
@@ -329,6 +332,10 @@ module GE
         # key wins over the one actool merges in. Left alone, the badged set
         # would be compiled but never looked up.
         plist['CFBundleIconName'] = @app_icon_name if plist.key?('CFBundleIconName')
+        # Spoken play-test commentary (ge::commentary, debug builds only)
+        # listens on the microphone; iOS refuses it without a reason on file.
+        # A store build never has this key, or the capture code.
+        plist['NSMicrophoneUsageDescription'] ||= DEV_MICROPHONE_USAGE
         @dev_info_plist = File.join(dev_dir, 'Info.plist')
         Xcodeproj::Plist.write_to_path(plist, @dev_info_plist)
       end
@@ -883,7 +890,7 @@ module GE
           # This is the iOS counterpart of the Android release-clean check,
           # and it runs for every Release build and archive.
           if [ "${CONFIGURATION:-}" != "Debug" ]; then
-            DEV_MARKERS='SPYDER_APP_CHANNEL|SPYDER_DIAL|appchannel: dialing spyder|GE_IAP_MODE|GE_BUNDLE_ID|build_chunk|review_step|AVSpeechSynthesizer'
+            DEV_MARKERS='SPYDER_APP_CHANNEL|SPYDER_DIAL|appchannel: dialing spyder|GE_IAP_MODE|GE_BUNDLE_ID|build_chunk|review_step|AVSpeechSynthesizer|commentary_heard|mic_speech'
             if LC_ALL=C grep -aqE "$DEV_MARKERS" "${PREBUILT}/libge.a"; then
               echo "error: ${PREBUILT}/libge.a carries development code (${DEV_MARKERS})." >&2
               echo "  A ${CONFIGURATION} build needs the NDEBUG cook: ${ENSURE} ${KEY}" >&2

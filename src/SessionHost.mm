@@ -208,6 +208,10 @@ void DirectLoop::step() {
         // pass, drawn or not; a change in what it shows is worth a frame.
         if (ge::appchannel::detail::reviewTick(host.context())) host.context().requestRedraw();
 
+        // Spoken commentary runs on every pass, drawn or not; a change of
+        // its mark is worth a frame.
+        if (ge::appchannel::detail::commentaryTick()) host.context().requestRedraw();
+
         // 🎯T132/T131.1 Render-on-demand: render this frame iff continuous
         // mode is on, OR a one-shot redraw is pending (input / requestRedraw,
         // the *edge* signal), OR any registered render trigger is active (the
