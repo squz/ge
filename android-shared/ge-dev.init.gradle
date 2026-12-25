@@ -13,9 +13,9 @@
 // tools/check_android_release_clean.py fails a release artifact that has it.
 //
 // The app channel (dial-in or a spyder launch) is a TCP socket, so the debug
-// build type also gets INTERNET from android-shared/src/debug's manifest. A
-// game with its own src/debug/AndroidManifest.xml keeps it and must declare
-// INTERNET there.
+// build type also gets INTERNET from android-shared/src/debug's manifest, with
+// what self-update, review mode's speech and spoken commentary need. It is
+// merged with whatever debug manifest the game has.
 //
 // The dev bridge (ge.GeDevBridge: launch extras and the dial-in address into
 // the process environment) is the debug source set's java, so release
@@ -38,14 +38,12 @@ allprojects {
     pluginManager.withPlugin('com.android.application') {
         project.apply from: new File(geShared, 'ge-release-check.gradle')
         android.sourceSets.debug.java.srcDir(new File(geShared, 'src/debug/java'))
-        def own = project.file('src/debug/AndroidManifest.xml')
-        if (own.exists()) {
-            logger.warn("ge: ${own} exists; the debug build needs INTERNET for the spyder app channel, " +
-                        "and REQUEST_INSTALL_PACKAGES plus the ge.GeDevUpdate\$Receiver entry to update itself " +
-                        "(copy them from ${geDebugManifest}); without them self-update stays off at run time " +
-                        "(ge.GeDevUpdate.attach checks the installed manifest and logs what is missing)")
-        } else {
-            android.sourceSets.debug.manifest.srcFile(geDebugManifest)
+        // Added to the debug variant beside the game's own manifests, never in
+        // place of one: a game with its own debug manifest (or one that swaps
+        // it, as a Dropship beta does) still gets the permissions the
+        // development code asks for at run time.
+        androidComponents.onVariants(androidComponents.selector().withBuildType('debug')) { variant ->
+            variant.sources.manifests.addStaticManifestFile(geDebugManifest.absolutePath)
         }
         if (!geDevVersionCode.isEmpty()) {
             if (!(geDevVersionCode ==~ /[1-9][0-9]{0,9}/) || geDevVersionCode.toLong() > 2100000000L) {

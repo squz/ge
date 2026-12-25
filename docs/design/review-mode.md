@@ -729,7 +729,10 @@ above.
   corner farthest from a step's target waits for slice 2, which knows
   targets.
 - Not in slice 1: the soft tone and the tick sound, ducking the game while
-  the device speaks (`setOutputDucked` arrives with game voice), the dot.
+  the device speaks (`setOutputDucked` arrived with game voice), the dot.
+- The detector is held shut while the device speaks (section 5, layer 1)
+  since game voice joined this code (`detect::OwnVoice`). The
+  `review_speech` push is still slice 3.
 
 ### In Jevons
 

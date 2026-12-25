@@ -69,8 +69,8 @@ never asks for the microphone, and its objects carry none of the strings:
 `commentary_heard` and `mic_speech` are in both release marker lists, so
 `make release-libge-markers`, the Android release check and the iOS cook
 phase fail a release that holds them. `RECORD_AUDIO` is in ge's shared debug
-manifest (`android-shared/src/debug/AndroidManifest.xml`, which every game's
-debug build takes), and `tools/check_android_release_clean.py` fails a
+manifest (`android-shared/src/debug/AndroidManifest.xml`, which is merged into every
+game's debug build, beside any debug manifest of its own), and `tools/check_android_release_clean.py` fails a
 release APK or AAB that holds it unless the game itself declares it.
 `NSMicrophoneUsageDescription` is written into dev Info.plists only
 (`tools/ios-build/build_project.rb`). A Debug build made for another purpose
@@ -100,6 +100,12 @@ microphone without one, so the app looks for the key first and shows
   Speech starts after 3 such frames in 5 and ends 700 ms after the last.
   400 ms before the start (pre-roll) is sent too, so the first syllable is
   kept.
+- **Not the device's own voice**: while review mode reads a step aloud
+  (`ge::tts`), and for 250 ms after, no burst starts and one going out ends
+  (`detect::OwnVoice`). That speech does not pass through the game's audio,
+  so the output level cannot explain it. The cost is that the owner is not
+  heard over a step being read; `commentary_status` says `held`. One
+  utterance holds the microphone for at most a minute.
 - **One clock**: `t_ms` starts at the first open and runs on across a
   closed microphone, so two listens in one run of the app never share a
   time.

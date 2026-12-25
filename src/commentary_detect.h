@@ -75,6 +75,11 @@ public:
     bool active() const { return active_; }
     void reset();
 
+    // The microphone is hearing the device's own voice: end any burst and
+    // take no speech. Frames pushed after this are judged afresh, and what
+    // was learnt of the room and of the game's echo is kept.
+    void hush();
+
 private:
     float pitch(const float* x8k, int n) const;
 
@@ -93,6 +98,39 @@ private:
     std::uint32_t recent_ = 0;  // bit i: frame -i was speech
     int sinceSpeechMs_ = 1 << 20;
     bool active_ = false;
+};
+
+// ── The device's own voice ─────────────────────────────────────────────
+//
+// Review mode reads checklist steps aloud with the platform's speech engine
+// (ge::tts). That is a voice at a human pitch beside the microphone, and it
+// does not pass through the game's audio, so the echo test above cannot know
+// it. Nothing is taken as the owner's while the device speaks, nor for
+// kTailMs after (docs/design/review-mode.md, "Not transcribing itself").
+
+class OwnVoice {
+public:
+    static constexpr std::uint64_t kTailMs = 250;
+    // An engine that never says it finished must not keep the owner unheard:
+    // no one utterance holds the microphone longer than this.
+    static constexpr std::uint64_t kMaxMs = 60000;
+
+    // Every pass of the run loop: the utterance ge::tts is on, and whether it
+    // is still being spoken (or about to be).
+    void tick(std::uint64_t utterance, bool speaking, std::uint64_t nowMs) {
+        if (utterance != utterance_) {
+            utterance_ = utterance;
+            since_ = nowMs;
+        }
+        const bool was = speaking_;
+        speaking_ = speaking && nowMs - since_ < kMaxMs;
+        if (was && !speaking_) until_ = nowMs + kTailMs;
+    }
+    bool holds(std::uint64_t nowMs) const { return speaking_ || nowMs < until_; }
+
+private:
+    std::uint64_t utterance_ = 0, since_ = 0, until_ = 0;
+    bool speaking_ = false;
 };
 
 // ── Three-finger tap ───────────────────────────────────────────────────

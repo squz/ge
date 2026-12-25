@@ -174,5 +174,11 @@ void commentaryChannelDown();
 // Every input event on the game thread: a three-finger tap mutes or
 // unmutes the microphone.
 void commentaryEvent(const SDL_Event& e);
+#ifndef NDEBUG
+// Tests: audio through the listen as a "feed" with no channel, while the
+// device's own voice (ge::tts) is or is not speaking `utterance`. Returns what
+// commentary_status would. commentaryChannelDown ends the listen.
+nlohmann::json commentaryHearForTest(const std::vector<std::int16_t>& pcm, std::uint64_t utterance, bool speaking);
+#endif
 
 } // namespace ge::appchannel::detail

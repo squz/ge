@@ -58,6 +58,14 @@ void Vad::reset() {
     active_ = false;
 }
 
+void Vad::hush() {
+    std::fill(hist_.begin(), hist_.end(), 0.f);
+    hpPrevIn_ = hpPrevOut_ = 0.f;
+    recent_ = 0;
+    sinceSpeechMs_ = 1 << 20;
+    active_ = false;
+}
+
 float Vad::pitch(const float* x, int n) const {
     // YIN (de Cheveigné and Kawahara, 2002): the cumulative mean normalised
     // difference, first dip under the threshold.

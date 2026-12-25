@@ -11,6 +11,7 @@
 
 #include <ge/appchannel.h>
 #include <ge/audio.h>
+#include <ge/tts.h>
 
 #include "appchannel_internal.h"
 #include "commentary_detect.h"
@@ -117,6 +118,7 @@ struct M {
 
     // Capture: the detector, the frame being filled, the pre-roll.
     det::Vad vad;
+    det::OwnVoice ownVoice;             // the device reading aloud (ge::tts)
     std::vector<std::int16_t> pending;  // samples short of a 10 ms frame
     std::vector<std::uint8_t> frame;    // the 100 ms frame being filled
     bool frameSpeech = false;
@@ -184,6 +186,17 @@ void pushSpeech(M& s, bool on, std::int64_t tMs) {
 // Caller holds mu. Ten milliseconds of audio through the detector; a full
 // 100 ms frame is sent when it holds speech, or kept as pre-roll.
 void takeVadFrame(M& s, const std::int16_t* x) {
+    if (s.ownVoice.holds(SDL_GetTicks())) {
+        // The device is reading aloud: none of this is the owner's, and none
+        // of it may ride along as the next burst's pre-roll.
+        s.vad.hush();
+        s.capturedMs += 10;
+        s.frame.clear();
+        s.frameSpeech = false;
+        s.preRoll.clear();
+        if (s.sending) pushSpeech(s, false, s.capturedMs);
+        return;
+    }
     const det::VadFrame v = s.vad.push(x, ge::audio::outputLevelDb());
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(x);
     s.frame.insert(s.frame.end(), bytes, bytes + det::kFrameSamples * kBytesPerSample);
@@ -392,6 +405,7 @@ nlohmann::json statusJson(M& s) {
         {"source", s.source},
         {"frames", s.seq},
         {"sending", s.sending},
+        {"held", s.ownVoice.holds(SDL_GetTicks())},
         {"duck", s.duck},
         {"rate", kSampleRate},
         {"error", s.error},
@@ -540,9 +554,12 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
     std::int64_t tMs = 0;
     bool wantContext = false;
     float duck = 1.f;
+    const ge::tts::Status voice = ge::tts::status();
     {
         std::lock_guard lk(s.mu);
         const std::uint64_t now = SDL_GetTicks();
+        s.ownVoice.tick(voice.utterance,
+                        voice.phase == ge::tts::Phase::Pending || voice.phase == ge::tts::Phase::Speaking, now);
         const float dt = s.lastTick ? float(now - s.lastTick) / 1000.f : 0.f;
         s.lastTick = now;
         const bool channel = ge::appchannel::active();
@@ -607,6 +624,19 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
     if (state.is_null() && sliceName.empty()) state = slice("game");
     if (state.is_null()) return;
     ge::appchannel::push("mic_context", nlohmann::json{{"t_ms", tMs}, {"state", std::move(state)}});
+}
+
+nlohmann::json commentaryHearForTest(const std::vector<std::int16_t>& pcm, std::uint64_t utterance, bool speaking) {
+    namespace c = ge::commentary;
+    auto& s = c::m();
+    std::lock_guard lk(s.mu);
+    if (s.mic != Mic::Open || s.source != "feed") {
+        s.source = "feed";
+        c::openLocked(s);
+    }
+    s.ownVoice.tick(utterance, speaking, SDL_GetTicks());
+    c::takeAudio(s, reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * c::kBytesPerSample);
+    return c::statusJson(s);
 }
 
 void commentaryChannelDown() {

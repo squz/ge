@@ -8,16 +8,21 @@
 
 #include <doctest.h>
 
+#include "appchannel_internal.h"
 #include "commentary_detect.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <random>
+#include <thread>
 #include <vector>
 
 using ge::commentary::detect::kFrameSamples;
 using ge::commentary::detect::kRate;
 using ge::commentary::detect::MuteTap;
+using ge::commentary::detect::OwnVoice;
 using ge::commentary::detect::ThreeFingerTap;
 using ge::commentary::detect::Vad;
 
@@ -183,6 +188,57 @@ TEST_CASE("commentary VAD: the owner is heard over the game") {
     const Run r = run(mic, &game);
     CHECK(r.fraction(6.1f, 8.f) > 0.9f);
     CHECK(r.fraction(1.5f, 5.5f) < 0.05f);
+}
+
+TEST_CASE("own voice: held while the device speaks and a tail after, never for ever") {
+    OwnVoice v;
+    v.tick(0, false, 1000);
+    CHECK_FALSE(v.holds(1000));
+    v.tick(1, true, 2000);
+    CHECK(v.holds(2000));
+    CHECK(v.holds(9000));  // a slow frame does not let go
+    v.tick(1, false, 10000);
+    CHECK(v.holds(10000 + OwnVoice::kTailMs - 1));
+    CHECK_FALSE(v.holds(10000 + OwnVoice::kTailMs));
+    // The next step straight after is a new hold.
+    v.tick(2, true, 10300);
+    CHECK(v.holds(10300));
+    // An engine that never finishes gives the microphone back.
+    v.tick(2, true, 10300 + OwnVoice::kMaxMs);
+    CHECK_FALSE(v.holds(10300 + OwnVoice::kMaxMs + OwnVoice::kTailMs));
+    v.tick(3, true, 90000);
+    CHECK(v.holds(90000));
+}
+
+TEST_CASE("commentary: a checklist step the device reads aloud is not sent as the owner's words") {
+    using ge::appchannel::detail::commentaryHearForTest;
+    auto pcm = [](const std::vector<float>& x) {
+        std::vector<std::int16_t> out;
+        for (float s : x) out.push_back(std::int16_t(std::clamp(s, -1.f, 1.f) * 32767.f));
+        return out;
+    };
+    const auto quiet = pcm(noise(1.f, 0.002f));
+    const auto talk = pcm(voice(1.f, 120.f, 0.2f));
+    commentaryHearForTest(quiet, 1, false);
+    // The device reads a step: nothing goes out.
+    auto s = commentaryHearForTest(talk, 1, true);
+    CHECK(s["held"] == true);
+    CHECK(s["sending"] == false);
+    CHECK(s["frames"] == 0);
+    // The owner talks once it has finished, and is heard.
+    s = commentaryHearForTest(quiet, 1, false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(OwnVoice::kTailMs + 20));
+    s = commentaryHearForTest(talk, 1, false);
+    CHECK(s["held"] == false);
+    CHECK(s["sending"] == true);
+    const int heard = s["frames"].get<int>();
+    CHECK(heard >= 9);
+    CHECK(heard <= 10);  // no pre-roll: the audio before was the device's
+    // A step that starts while the owner talks ends the burst there.
+    s = commentaryHearForTest(talk, 2, true);
+    CHECK(s["sending"] == false);
+    CHECK(s["frames"] == heard);
+    ge::appchannel::detail::commentaryChannelDown();
 }
 
 TEST_CASE("three-finger tap: three fingers down together and lifted quickly") {
