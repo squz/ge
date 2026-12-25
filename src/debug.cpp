@@ -259,9 +259,9 @@ std::string fpsLabel(const Context& ctx) {
 constexpr la::float4 kHudBackColor{0.0f, 0.0f, 0.0f, 0.55f};
 constexpr std::uint64_t kHudEveryMs = 200;  // the HUD's figures change this often, to be read
 constexpr float      kHudPadPt = 4.0f;  // backing-box padding around the text
-constexpr float      kToastPt       = 17.0f;
+[[maybe_unused]] constexpr float      kToastPt       = 17.0f;
 constexpr float      kToastPadPt    = 8.0f;
-constexpr float      kToastGapPt    = 4.0f;  // between lines
+[[maybe_unused]] constexpr float      kToastGapPt    = 4.0f;  // between lines
 constexpr float      kToastEdgePt   = 4.0f;   // from the edges and from what is next to it
 constexpr float      kToastLeastPt  = 40.0f;  // a line of it and its padding
 constexpr float      kToastMarginPt = 62.0f;  // above the safe area's bottom, clear of buttons there
