@@ -2,7 +2,7 @@
 
 **Pre-1.0 stability tracking for the `ge` engine.**
 
-Snapshot as of: **v0.97.0** (dev and store builds have separate identities, with one checked iOS upload door 🎯T252; dev builds dial spyder 🎯T253 and update themselves 🎯T254; Dropship client; IAP ownership states; `ge::tts` and review mode; `ge::commentary` with the app channel's peer proof; v0.96.0: orientation lock in the relay hello 🎯T100.4, device stream matrix 🎯T204.8; protocol v12).
+Snapshot as of: **v0.98.0** (spoken commands in dev builds 🎯T257; Android Back returns to the app that opened the game 🎯T44; v0.97.0: dev and store builds have separate identities, with one checked iOS upload door 🎯T252; dev builds dial spyder 🎯T253 and update themselves 🎯T254; Dropship client; IAP ownership states; `ge::tts` and review mode; `ge::commentary` with the app channel's peer proof; v0.96.0: orientation lock in the relay hello 🎯T100.4, device stream matrix 🎯T204.8; protocol v12).
 
 ---
 
@@ -107,6 +107,7 @@ All public API lives under `include/ge/*.h`.
 - `VideoEncoder::Frame::captureUs` (v0.96.0, 🎯T128.11): wall-clock capture time of each encoded frame, sent as SP2F on the H.264 rung. **Fluid**.
 - App-channel engine slice `layout` (v0.94.0, 🎯T205.1): the session's last layout pass; published unless the app registers its own `layout`. Dev-only. **Fluid**.
 - `<ge/commentary.h>` (v0.97.0): `ge::commentary::status()` with the marks None, Muted, Listening, Sending, NotHeard and Held, `listening`, `setMuted`, `muted`. Dev-only. **Fluid**.
+- `<ge/commentary.h>` spoken commands (v0.98.0): `Command`, `addCommand`, `removeCommand`, `commands` and `toast`. Dev-only; recognised on the device. **Fluid**.
 - `<ge/tts.h>` (v0.97.0): speech for review mode. Dev-only. **Fluid**.
 - `<ge/dropship.h>` (v0.97.0): the Dropship v1 client; inert in production builds. **Needs review**.
 - `<ge/iap.h>` (v0.97.0): `Ownership` / `ownership()`, `Operation` ids on results, `coveredBy`, `Result::alreadyOwned`. **Needs review**.
