@@ -88,6 +88,8 @@ NATIVE_MARKERS = [
     # detector are debug only.
     ('commentary lease method', 'commentary_heard'),
     ('commentary speech push', 'mic_speech'),
+    # The microphone's dot (src/commentary_mark.cpp).
+    ('microphone dot', 'NOT HEARD: '),
     ('spoken command native entry', 'Java_ge_GeCommandEars'),
     # Review mode (src/review.cpp) and its speech (src/tts*.cpp).
     ('review mode method', 'review_step'),

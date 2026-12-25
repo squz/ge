@@ -288,6 +288,7 @@ class ReleaseCleanTest(unittest.TestCase):
             'updater fetch (native)': ('lib/arm64-v8a/libmain.so', b'build_chunk'),
             'commentary lease method': ('lib/arm64-v8a/libmain.so', b'commentary_heard'),
             'commentary speech push': ('lib/arm64-v8a/libgame.so', b'mic_speech'),
+            'microphone dot': ('lib/arm64-v8a/libgame.so', b'NOT HEARD: '),
             'review speech class': ('classes2.dex', b'Lge/GeTts;'),
             'review speech log tag (R8-renamed class)': ('classes.dex', b'Lb/d; ge.review.tts'),
             'review mode (native)': ('lib/arm64-v8a/libmain.so', b'review_step'),
