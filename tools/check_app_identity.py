@@ -117,6 +117,23 @@ def apk_package(apk: str) -> str:
     return m.group(1)
 
 
+def badging_has_icon(badging: str) -> bool:
+    """Whether the launcher has an icon to show, from `aapt2 dump badging`."""
+    m = re.search(r"^application: .*\bicon='([^']*)'", badging, re.M)
+    return bool(m and m.group(1))
+
+
+def warn_no_icon(apk: str) -> None:
+    """An app with no launcher icon draws as a blank robot, and Google's
+    on-device abuse detector rates one that can install packages, as every ge
+    dev build can, HARMFUL: it looks like a dropper hiding itself."""
+    badging = subprocess.check_output([find_aapt2(), 'dump', 'badging', apk], text=True)
+    if not badging_has_icon(badging):
+        print(f'app-identity: WARNING: {apk} has no launcher icon, and Play Protect rates such a dev '
+              'build HARMFUL. With an icons/icon.svg, run `make ge/app-icons` and commit the result.',
+              file=sys.stderr)
+
+
 def apk_authorities(apk: str) -> list:
     """Provider authorities in the merged manifest baked into the APK."""
     out = subprocess.check_output(
@@ -198,6 +215,7 @@ def main(argv=None) -> int:
             actual = apk_package(what)
             check_id(args.lane, args.app_id, actual, what)
             check_authorities(args.lane, args.app_id, apk_authorities(what), what)
+            warn_no_icon(what)
         elif args.kind == 'android-aab':
             what = args.artifact
             manifest = aab_manifest(args.artifact)

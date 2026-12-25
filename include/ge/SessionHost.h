@@ -1010,6 +1010,21 @@ struct SessionHostConfig {
     // default. Set false for a tool/test that wants raw aborts and untouched
     // exception propagation. No effect on the brokered/streaming path.
     bool crashDiagnostics = true;
+
+    // Where ge's microphone dot goes in a debug build (docs/commentary.md):
+    // the corner of uiSafeRectInPts(), and how far in from its two edges the
+    // middle of the dot is, in points. For a game whose own controls are in
+    // the default place. Read once, at startup, and the only say a game has:
+    // ge draws the dot after the game's frame, from its own microphone, and
+    // there is nothing to show, hide or query it with. No effect in a release
+    // build, which has no dot.
+    struct MicDot {
+        enum class Corner : uint8_t { TopLeft, TopRight, BottomLeft, BottomRight };
+        Corner corner = Corner::BottomLeft;
+        float insetX = 14.0f;
+        float insetY = 14.0f;
+    };
+    MicDot micDot;
 };
 
 // Factory receives platform context and returns render loop callbacks.

@@ -12,6 +12,8 @@
 
 #include <ge/debug.h>
 
+#include "engine_overlay.h"
+
 #include <ge/FontLoader.h>
 #include <ge/ortho.h>
 #include <ge/sprite.h>
@@ -95,6 +97,9 @@ struct GpuState {
     std::vector<Sprite> toast;
     std::string         toastText;
     float               toastPpt = 0.0f;
+    Sprite              word;  // beside the microphone's dot
+    std::string         wordText;
+    float               wordPpt = 0.0f;
 };
 
 // Never destroyed: its sprites would be freed at exit, after the sprite
@@ -603,6 +608,7 @@ void drawHud(const Context& ctx) {
                                    float(sp.width) * at.scale, float(sp.height) * at.scale})));
 }
 
+#ifndef NDEBUG
 // Lines of text over a backing box, centred near the bottom of the safe area.
 void drawToast(const Context& ctx, std::string_view text, float below) {
     const float ppt  = ctx.pixelsPerPt();
@@ -639,23 +645,90 @@ void drawToast(const Context& ctx, std::string_view text, float below) {
     }
 }
 
-} // namespace
+// A filled disc with a one-pixel soft edge: the pass may have no MSAA.
+void drawDisc(const la::float4x4& px, la::float2 c, float r, Color color) {
+    constexpr int kSides = 32;
+    Color clear = color;
+    clear.w = 0.0f;
+    const uint32_t in = packAbgr(color), out = packAbgr(clear);
+    DebugVertex v[kSides * 9];
+    int n = 0;
+    la::float2 d0{1.0f, 0.0f};
+    for (int i = 1; i <= kSides; ++i) {
+        const float t = 6.28318530718f * float(i) / float(kSides);
+        const la::float2 d1{std::cos(t), std::sin(t)};
+        const la::float2 a = c + d0 * (r - 0.5f), b = c + d1 * (r - 0.5f);
+        const la::float2 e = c + d0 * (r + 0.5f), f = c + d1 * (r + 0.5f);
+        for (const DebugVertex& x : {DebugVertex{c.x, c.y, 0, in}, {a.x, a.y, 0, in}, {b.x, b.y, 0, in},
+                                     {a.x, a.y, 0, in}, {e.x, e.y, 0, out}, {f.x, f.y, 0, out},
+                                     {a.x, a.y, 0, in}, {f.x, f.y, 0, out}, {b.x, b.y, 0, in}})
+            v[n++] = x;
+        d0 = d1;
+    }
+    drawRun(gpu().tris, v, n, px);
+}
 
-void internal::drawOverlay(const Context& ctx, std::string_view toast, float toastBelow) {
-    internal::bindContext(ctx);
+// The microphone's dot, and for a moment after a change the word for it.
+void drawMicDot(const Context& ctx, const commentary::Status& mic, const commentary::DotLook& look,
+                const SessionHostConfig::MicDot& at) {
+    const float ppt  = ctx.pixelsPerPt();
+    const Rect  full = ctx.fullRectInPts();
+    const la::float4x4 px = ortho::pixelOrtho(full.w * ppt, full.h * ppt);
+    Rect safe = ctx.uiSafeRectInPts();
+    if (safe.empty()) safe = full;
+    auto& g = gpu();
+    la::float2 wordPt{0.0f, 0.0f};
+    if (look.word && ensureFont()) {
+        std::string word = commentary::dotWord(mic);
+        if (g.wordText != word || g.wordPpt != ppt) {
+            g.word = word.empty() ? Sprite{} : rasterizeText(word, g.font, kTextPt * ppt, kTextColor);
+            g.wordText = std::move(word);
+            g.wordPpt = ppt;
+        }
+        if (!g.word.isNull()) wordPt = la::float2{float(g.word.width), float(g.word.height)} / ppt;
+    }
+    const auto p = commentary::placeDot(at, safe, look.diameterPt, wordPt, kHudPadPt);
+    const la::float2 c = p.center * ppt;
+    const float r = look.diameterPt * 0.5f * ppt;
+    const Color dark{0.05f, 0.08f, 0.1f, 1.0f};
+    // A thin dark rim, so it reads on a red or a white game too.
+    drawDisc(px, c, r + ppt, {dark.x, dark.y, dark.z, 0.45f});
+    drawDisc(px, c, r, look.color);
+    if (look.ring) drawDisc(px, c, r - 2.0f * ppt, dark);
+    if (p.word.w <= 0.0f) return;
+    drawBack(px, p.word.x * ppt, p.word.y * ppt, p.word.w * ppt, p.word.h * ppt);
+    g.word.draw(la::mul(px, frame(Rect{(p.word.x + kHudPadPt) * ppt, (p.word.y + kHudPadPt) * ppt,
+                                       float(g.word.width) * p.wordScale, float(g.word.height) * p.wordScale})));
+}
+
+void drawEngineLayer(const Context& ctx, const detail::EngineOverlay& o) {
     auto& s = st();
     const bool hud = hudEnabled() && !s.hudDrawn;
     s.hudDrawn = false;
-    if ((!hud && toast.empty()) || !ensureState() || !ensureFont()) return;
+    const commentary::DotLook dot = commentary::dotLook(o.mic);
+    const bool text = hud || !o.toast.empty();
+    if ((!text && dot.diameterPt <= 0.0f && o.flash <= 0.0f) || !ensureState()) return;
     const Rect full = ctx.fullRectInPts();
     const float ppt = ctx.pixelsPerPt();
     // The game may have left either set for a part of the screen.
     const int w = int(full.w * ppt + 0.5f), h = int(full.h * ppt + 0.5f);
     sg_apply_viewport(0, 0, w, h, true);
     sg_apply_scissor_rect(0, 0, w, h, true);
-    if (hud) drawHud(ctx);
-    if (!toast.empty()) drawToast(ctx, toast, toastBelow);
+    if (text && ensureFont()) {
+        if (hud) drawHud(ctx);
+        if (!o.toast.empty()) drawToast(ctx, o.toast, o.toastBelow);
+    }
+    if (dot.diameterPt > 0.0f) drawMicDot(ctx, o.mic, dot, o.micDot);
+    if (o.flash > 0.0f) {
+        const uint32_t white = packAbgr({1.0f, 1.0f, 1.0f, o.flash});
+        // One triangle over the whole surface, in clip space.
+        const DebugVertex v[3] = {{-1, -1, 0, white}, {3, -1, 0, white}, {-1, 3, 0, white}};
+        drawRun(gpu().tris, v, 3, la::float4x4(linalg::identity));
+    }
 }
+#endif
+
+} // namespace
 
 bool internal::everFlushed() { return st().everFlushed; }
 
@@ -771,3 +844,14 @@ void bindProcessDefault() { currentSlot() = defaultSession(); }
 } // namespace testing
 
 } // namespace ge::debug
+
+namespace ge {
+
+void detail::drawEngineOverlay(const Context& ctx, const EngineOverlay& o) {
+    debug::internal::bindContext(ctx);
+#ifndef NDEBUG
+    debug::drawEngineLayer(ctx, o);
+#endif
+}
+
+} // namespace ge

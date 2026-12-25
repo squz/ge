@@ -15,8 +15,13 @@
 // Jevons service renews a short "heard" lease through spyder. When the lease
 // lapses for any reason (Jevons down, no thread for this game, the month's
 // budget spent, transcription failing, spyder gone) the microphone closes and
-// status() says the owner is not being heard. One signal covers every way the
-// path can fail.
+// the engine's mark says the owner is not being heard. One signal covers every
+// way the path can fail.
+//
+// The mark (a small dot, red while the owner is heard) is the engine's own: it
+// is drawn over the game's finished frame, and a game can neither show, hide
+// nor ask about it, or about the microphone. A game may only say where it goes:
+// SessionHostConfig::micDot. A screenshot flashes the screen white, the same way.
 //
 // The lease is taken only from the owner's spyder: the one this build dials
 // by itself, once it has proved it holds the key the build was made with
@@ -41,37 +46,6 @@
 #include <vector>
 
 namespace ge::commentary {
-
-// What the owner needs to see, and nothing more. The engine draws nothing;
-// the game draws a small mark from this.
-enum class Mark {
-    None,       // no commentary path (release build, or never connected)
-    Muted,      // the owner muted it (three-finger tap)
-    Listening,  // heard, nothing being sent: the owner is quiet
-    Sending,    // heard, speech going out now
-    NotHeard,   // the microphone is closed because nobody is listening
-    Held,       // the device is reading aloud: what the owner says now is dropped
-};
-
-struct Status {
-    Mark mark = Mark::None;
-    // NotHeard and Held: why, in a few words ("budget spent", "Jevons not
-    // answering", "reading aloud").
-    std::string reason;
-    // Seconds since the mark last changed (Listening and Sending count as
-    // one), so a game can show a word for a moment and then only the mark.
-    float age = 0.f;
-};
-
-Status status();
-
-// True while the microphone is open (Listening or Sending).
-bool listening();
-
-// Mute or unmute from the app, kept across launches. Muting closes the
-// microphone at once. Unmute only from a control the owner touched.
-void setMuted(bool muted);
-bool muted();
 
 // ── Spoken commands ────────────────────────────────────────────────────
 

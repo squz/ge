@@ -31,6 +31,7 @@ GE_SRC_COMMON := \
 	src/commentary.cpp \
 	src/commentary_commands.cpp \
 	src/commentary_detect.cpp \
+	src/commentary_mark.cpp \
 	src/commentary_picture.cpp \
 	src/review.cpp \
 	src/tts.cpp \

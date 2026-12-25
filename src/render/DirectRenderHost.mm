@@ -30,7 +30,7 @@
 #include <ge/AccelScreen.h>
 #include <ge/audio.h>
 #ifndef NDEBUG
-#include <ge/debug.h>
+#include "../engine_overlay.h"
 #endif
 #include <ge/FileIO.h>
 #include <ge/Protocol.h>
@@ -255,10 +255,16 @@ struct ScreenshotRequest {
     int* w = nullptr;
     int* h = nullptr;
     std::promise<bool> done;
+    bool flash = false;  // tell whoever is playing
 };
 std::mutex&        g_ssMu = *new std::mutex;  // never destroyed: a capture may wait on it at exit
 ScreenshotRequest* g_ssReq = nullptr;
 std::atomic<bool>  g_ssArmed{false};
+#ifndef NDEBUG
+// The flash that says one was taken. Game thread: a capture is delivered, and
+// the overlay drawn, there.
+detail::ScreenshotFlash g_ssFlash;
+#endif
 
 // 🎯T92.2 / 🎯T154 injection — same atomics OS paths use; pumpEvents drains.
 namespace detail {
@@ -302,6 +308,9 @@ void deliverScreenshot(const std::uint8_t* rgba, int w, int h) {
         req->rgba->assign(rgba, rgba + static_cast<std::size_t>(w) * h * 4);
         *req->w = w;
         *req->h = h;
+#ifndef NDEBUG
+        if (req->flash) g_ssFlash.taken(SDL_GetTicks());
+#endif
         req->done.set_value(true);
     } else {
         req->done.set_value(false);
@@ -339,6 +348,7 @@ bool captureFrameRGBA(std::vector<std::uint8_t>& rgba, int& w, int& h) {
     req.rgba = &rgba;
     req.w = &w;
     req.h = &h;
+    req.flash = true;
     auto fut = req.done.get_future();
     if (!armScreenshot(req)) return false;
     // A game that renders on demand draws nothing by itself: the run loop
@@ -596,6 +606,7 @@ struct DirectRenderHost::Impl {
     // SP2Q) framed by the glass's orientation; parallaxFromStream remembers
     // which source fed the filter last so a switch re-seeds it.
     float parallaxFactor = 0.0f;
+    SessionHostConfig::MicDot micDot;  // where the microphone's dot goes
     std::unique_ptr<AttitudeProvider> attitude;
     ParallaxFilter parallax;
     MotionStore* motionStore = nullptr;
@@ -951,6 +962,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
     // > 0 starts the platform sensor, scales the screen-XY delta the
     // engine exposes via Context::parallax().
     i_->parallaxFactor = config.parallaxFactor;
+    i_->micDot = config.micDot;
 #if defined(GE_SERVER_BUILD)
     // 🎯T219.1 A stream server's attitude is the glass's (SP2Q); the host has
     // no sensor of its own to start.
@@ -1082,12 +1094,20 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
                     ge::appchannel::detail::reviewDraw(*i_->ctx, turned ? i_->frameW : i_->sokolCtx->width(),
                                                        turned ? i_->frameH : i_->sokolCtx->height());
                 }
-                // Spoken commands: game stats the game does not draw itself,
-                // and the line that says a command was heard. A picture has
-                // the stats and not the line.
-                ge::debug::internal::drawOverlay(
-                    *i_->ctx, shot ? std::string{} : ge::appchannel::detail::commentaryToast(),
-                    ge::appchannel::detail::reviewCaptionTop());
+                // Game stats the game does not draw itself; the line that
+                // says a spoken command was heard; the microphone's dot; the
+                // flash of a screenshot just taken. A picture has only the
+                // stats, which the game would have drawn.
+                ge::detail::EngineOverlay o;
+                std::string toast;
+                if (!shot) {
+                    o.toast = toast = ge::appchannel::detail::commentaryToast();
+                    o.toastBelow = ge::appchannel::detail::reviewCaptionTop();
+                    o.mic = ge::commentary::status();
+                    o.micDot = i_->micDot;
+                    o.flash = g_ssFlash.next();
+                }
+                ge::detail::drawEngineOverlay(*i_->ctx, o);
             }
 #endif
             if (rot != PresentRotation::None && i_->rotator) {
@@ -1126,6 +1146,11 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
             // went out (🎯T182.8): a nil drawable / lost surface presents
             // nothing and must not consume the render-on-demand baseline.
             i_->ctx->recordPresent(i_->sokolCtx->endFrame());
+#ifndef NDEBUG
+            // A game that draws on demand: draw the flash, and the frame
+            // that is clear of it. The capture above may have begun one.
+            if (g_ssFlash.pending() && !(i_->serverActive && i_->serverActive->load())) i_->ctx->requestRedraw();
+#endif
         });
     });
     {

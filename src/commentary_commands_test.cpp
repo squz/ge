@@ -13,6 +13,7 @@
 #include <ge/appchannel.h>
 #include <ge/commentary.h>
 
+#include "commentary_mark.h"
 #include "appchannel_internal.h"
 #include "commentary_commands.h"
 #include "commentary_ears.h"

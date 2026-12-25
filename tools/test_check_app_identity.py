@@ -53,6 +53,11 @@ class IdentityRules(unittest.TestCase):
         with self.assertRaises(cai.IdentityError):
             cai.check_authorities('dev', APP_ID, [APP_ID + '.dev.a;' + APP_ID + '.b'], 'a.apk')
 
+    def test_a_missing_launcher_icon_is_seen(self):
+        self.assertTrue(cai.badging_has_icon("package: name='p'\napplication: label='G' icon='res/x.xml'\n"))
+        self.assertFalse(cai.badging_has_icon("package: name='p'\napplication: label='G' icon=''\n"))
+        self.assertFalse(cai.badging_has_icon("package: name='p'\n"))
+
     def test_manifest_authorities(self):
         xml = ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="p">'
                '<application><provider android:authorities="x.y"/>'

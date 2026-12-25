@@ -48,6 +48,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>  // 🎯T92.6 IMG_SavePNG_IO
 
+#include "commentary_mark.h"
 #include "Immersive.h"                // 🎯T162 statusBarState for the system_ui slice
 #include "peer_proof.h"               // who is on the other end, and what they may do
 #include "render/LifecycleInject.h"   // ge::detail::injectMemoryWarning
@@ -1579,7 +1580,10 @@ bool detail::commentaryTick() {
     });
     const auto after = ge::commentary::status();
     const std::string was = std::exchange(toast, detail::commentaryToast());
-    return acted || after.mark != before.mark || after.reason != before.reason || was != toast;
+    // The dot's word goes by itself after a few seconds, with no change of mark.
+    static bool word = false;
+    const bool hadWord = std::exchange(word, ge::commentary::dotLook(after).word);
+    return acted || after.mark != before.mark || after.reason != before.reason || was != toast || word != hadWord;
 }
 
 void perfTick(float frameMs) {

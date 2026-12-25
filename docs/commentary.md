@@ -135,25 +135,43 @@ microphone without one, so the app looks for the key first and shows
 - **Ducking**: while speech goes out, the game's output is turned down to a
   quarter (`ge::audio::setOutputDucked`), in about 100 ms, and comes back
   over about half a second.
-- **The mark** is the game's to draw, from `ge::commentary::status()`:
-  `Muted`, `Listening` (heard, quiet), `Sending` (heard, speech going out),
-  `Held` (the device is reading aloud and drops what is said over it),
-  `NotHeard` with a reason, or `None` (no app channel, or the first 5 s
-  while Jevons is asked). `age` is the time since the heard state last
-  changed, for a word that shows briefly.
-- **Pictures**: `screenshot_app {max_side, format: "jpeg", quality}` returns
+- **The mark** is the engine's (`src/commentary_mark.*`): a dot drawn over the
+  game's finished frame, from ge's own microphone. Dim red: heard, quiet.
+  Bright and larger: speech going out. Grey, "MIC OFF": muted. Amber, "NOT
+  HEARD: <reason>": nobody is listening. An amber ring, "MIC WAITS: reading
+  aloud": the device is speaking and drops what is said over it. No dot: no
+  app channel, or the first 5 s while Jevons is asked. A word shows for a few
+  seconds after a change; then only the dot. A game cannot show, hide or query
+  it. It may say where it goes, once, at startup:
+
+  ```cpp
+  ge::run(factory, {
+      .micDot = {ge::SessionHostConfig::MicDot::Corner::TopRight, 28.0f, 121.0f},
+  });
+  ```
+
+  The corner is one of the safe area's, and the two numbers are how far in the
+  middle of the dot is, in points. The default is the bottom left corner,
+  14 pt in. The word goes on the side with the room.
+- **A screenshot flashes the screen white**, fading over ten frames, once it
+  has really been taken: one asked for by voice, the picture a note takes by
+  itself, or `screenshot_app`. Captures closer together than half a second
+  share a flash, so a tool that takes many cannot strobe. In a stream there is
+  none.
+- **Neither is in a screenshot**, nor is the line that says a command was
+  heard: the frame that is captured is drawn without them. (A picture taken by
+  the device itself, or a screen recording, has them.)
+- **What they cost**: nothing in a release build, which has none of this. In a
+  debug build with neither showing, a few comparisons a frame: no draw, no
+  pass, no allocation. They are drawn at the end of the game's own swapchain
+  pass (`src/engine_overlay.h`), so there is never a second pass.
+MEASURED- **Pictures**: `screenshot_app {max_side, format: "jpeg", quality}` returns
   a box-filtered, downscaled JPEG.
 - **Checks without a room**: over a proved dial-in, from a caller with
   spyder's local credential,
   `commentary_set {on: true, source: "feed"}` opens no device;
   `commentary_feed {pcm}` then takes audio through the same detector, so
   silence in it sends nothing.
-
-Your World draws it under the north arrow, with `Held` as an amber ring.
-Carbon Rally draws the mark under the restart button: a dim red dot while
-heard and quiet, a bright, larger one while speech goes out, grey with
-"MIC OFF" when muted, amber with "NOT HEARD: <reason>" when nobody is
-listening. A word shows for a few seconds after a change; then only the dot.
 
 Pushes (app to spyder):
 

@@ -19,6 +19,7 @@
 #include "commentary_commands.h"
 #include "commentary_detect.h"
 #include "commentary_ears.h"
+#include "commentary_mark.h"
 #include "commentary_picture.h"
 #include "commentary_testing.h"
 #include "commentary_worker.h"
@@ -1649,10 +1650,6 @@ void commentaryResetForTest() {
 #else  // NDEBUG
 
 namespace ge::commentary {
-Status status() { return {}; }
-bool listening() { return false; }
-void setMuted(bool) {}
-bool muted() { return false; }
 bool addCommand(Command) { return false; }
 void removeCommand(const std::string&) {}
 std::vector<Command> commands() { return {}; }

@@ -13,6 +13,7 @@
 #include <ge/commentary.h>
 
 #include "appchannel_internal.h"
+#include "commentary_mark.h"
 #include "render/SensorControl.h"
 
 #include <SDL3/SDL.h>

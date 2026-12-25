@@ -188,16 +188,8 @@ namespace internal {
 // Bind `ctx`'s session as the target of the free functions above,
 // creating its state lazily. Engine-internal; called by the hosts.
 void bindContext(const Context& ctx);
-// The engine's own layer, drawn by the host at the end of the game's
-// swapchain pass in debug builds: the perf HUD when it is enabled and the
-// game's own flush() did not draw it this frame (so it works in a game that
-// never calls flush), and `toast`, lines of text near the bottom of the safe
-// area, when there is any. toastBelow: a y in points the lines stay above; 0:
-// none. A no-op with neither.
-void drawOverlay(const Context& ctx, std::string_view toast, float toastBelow = 0.f);
-
-// Where those two go (points; pure, for the tests). textPt is the text's size
-// as set; scale is what it is drawn at, to fit.
+// Where the strip, and a line the engine shows, go (points; pure, for the
+// tests). textPt is the text's size as set; scale is what it is drawn at, to fit.
 struct Placed {
     Rect  box;
     float scale = 1.0f;
