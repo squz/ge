@@ -78,7 +78,8 @@ All public API lives under `include/ge/*.h`.
   - `std::function<void(const Context&)> onRender` — **Stable**
   - `std::function<void(const SDL_Event&)> onEvent` — **Stable**
   - `std::function<void()> onShutdown` — **Stable**
-  - Optional: `onBackPressed`, `onMemoryWarning`, `onMetrics` — **Needs review**
+  - Optional: `onMemoryWarning`, `onMetrics` — **Needs review**
+  - Optional: `onBackPressed` — **Fluid**. `std::function<bool()>` since 2026-12 (was `void()`): false leaves the game.
   - Optional: `onLayoutChange(const Context&, LayoutChange)` — the layout pass (🎯T227). New in v0.92.0. **Fluid**.
 - `ge::SessionHostConfig` — configuration passed to `ge::run`.
   - `int width`, `int height` — **Stable**

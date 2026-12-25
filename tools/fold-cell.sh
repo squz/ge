@@ -67,14 +67,15 @@ soak)
     trap 'spyder release "$dev" --as "$owner" >/dev/null 2>&1 || true' EXIT
     out="${GE_FOLD_CELL_OUT:-build/fold-cell}"
     mkdir -p "$out"
-    adb -s "$dev" logcat -c || true
+    # Read from here on; never `logcat -c`, which destroys a shared device's logs.
+    since="$(adb -s "$dev" shell date +%s).000"
     rc=0
     spyder run_script --as "$owner" --max-duration-ms 600000 \
         --path "$ge/tools/fold-soak.star" --json \
         --params "{\"device\":\"$dev\",\"path\":\"$apk\",\"owner\":\"$owner\",\"cycles\":\"${GE_FOLD_SOAK_CYCLES:-20}\",\"env\":\"$env\"}" \
         > "$out/fold-soak.json" || rc=$?
     # Which sokol backend the app picked (🎯T107 probe line).
-    adb -s "$dev" logcat -d | grep -E "ge_vk_probe|SokolContext: [0-9]+x[0-9]+ (Vulkan|GLES3)" | tail -3 || true
+    adb -s "$dev" logcat -d -T "$since" | grep -E "ge_vk_probe|SokolContext: [0-9]+x[0-9]+ (Vulkan|GLES3)" | tail -3 || true
     echo "fold-soak: exit $rc, report $out/fold-soak.json"
     exit $rc
     ;;

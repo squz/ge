@@ -48,7 +48,10 @@ public:
     // returns its RunConfig (in runDirect). Pass the RunConfig fields
     // straight in; the host stores them and dispatches drained events
     // on the game thread inside pumpEvents.
-    void setBackPressedHandler(std::function<void()>);
+    // setBackPressedHandler also opens the Back queue: until it runs, and after
+    // stopBackPresses (the loop is over), a system Back is ignored.
+    void setBackPressedHandler(std::function<bool()>);
+    void stopBackPresses();
     void setMemoryWarningHandler(std::function<void(MemoryPressureLevel)>);
 
     // 🎯T92.2.2 Server mode: while `*active` is true, every presented frame is

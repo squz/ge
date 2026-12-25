@@ -46,6 +46,8 @@ import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.WindowInsets;
@@ -174,15 +176,14 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
                 .build();
         }
 
-        // 🎯T44: predictive-back gesture (API 33+). The callback only
-        // fires when nativeOnBackPressed returns true — i.e. when the
-        // game has registered RunConfig.onBackPressed. Otherwise we
-        // don't register and the OS default (Activity.finish) fires.
+        // 🎯T44: takes every Back that Android delivers as a callback; see
+        // handleBack.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                () -> nativeOnBackPressed());
+                () -> handleBack("callback"));
         }
+        logCaller(getIntent());
     }
 
     // 🎯T227: hinge tracking runs while the activity is visible, as Jetpack
@@ -383,14 +384,104 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // element float array (x, y, z, w).
     public float[] getAttitude() { return attitude; }
 
-    // 🎯T44: legacy back-press handler (pre-API 33). On API 33+ the
-    // OnBackInvokedDispatcher path takes precedence and this is not
-    // called. nativeOnBackPressed returns true if the engine consumed
-    // the event; otherwise we fall through to super for the OS default.
+    // ── System Back (🎯T44) ─────────────────────────────────────────────
+    // GeActivity is the only owner of Back. Every Back, by button, gesture or
+    // key, becomes one call of handleBack, which gives it to exactly one taker:
+    //
+    //   the game        RunConfig.onBackPressed, on the game thread. It returns
+    //                   false when it has nothing to go back to, and native
+    //                   then calls leaveGame.
+    //   nobody          while the game starts or shuts down.
+    //   SDL             in a game that has no onBackPressed and sets
+    //                   SDL_HINT_ANDROID_TRAP_BACK_BUTTON: one
+    //                   SDL_SCANCODE_AC_BACK press and release.
+    //   leaveGame       otherwise.
+    //
+    // Android delivers Back in two ways, never both for one press: to the
+    // OnBackInvokedCallback registered in onCreate (API 33+ with
+    // android:enableOnBackInvokedCallback, the default for apps targeting API
+    // 36 on Android 16), or as KEYCODE_BACK to dispatchKeyEvent. SDL's view
+    // consumes that key if it gets it, so dispatchKeyEvent keeps it from SDL.
+
+    // nativeOnBackPressed answers: ge::detail::BackPresses::Answer. Its third,
+    // Unclaimed (0), is the last two takers above.
+    private static final int BACK_QUEUED = 1;
+    private static final int BACK_IGNORED = 2;
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        // On some devices a right click arrives as Back from a mouse; SDL drops
+        // that one, and the click itself still reaches the game.
+        boolean rightClick = event.isFromSource(InputDevice.SOURCE_MOUSE) && !isVRHeadset();
+        if (event.getKeyCode() != KeyEvent.KEYCODE_BACK || rightClick) {
+            return super.dispatchKeyEvent(event);
+        }
+        // Straight to Activity.onKeyDown / onKeyUp, past the views. They hold
+        // Android's own rules: a held key is one press, a cancelled one is
+        // none, and onBackPressed runs on release.
+        return event.dispatch(this, getWindow().getDecorView().getKeyDispatcherState(), this);
+    }
+
     @Override
     public void onBackPressed() {
-        if (nativeOnBackPressed()) return;
-        super.onBackPressed();
+        handleBack("key");
+    }
+
+    private void handleBack(String via) {
+        if (mBrokenLibraries) {
+            finish();  // no native code to ask, and no game to keep
+            return;
+        }
+        int answer = nativeOnBackPressed();
+        if (answer == BACK_QUEUED) {
+            android.util.Log.i("ge", "back (" + via + "): to the game");
+        } else if (answer == BACK_IGNORED) {
+            android.util.Log.i("ge", "back (" + via + "): ignored, the game is starting or stopping");
+        } else if (nativeGetHintBoolean("SDL_ANDROID_TRAP_BACK_BUTTON", false)) {
+            android.util.Log.i("ge", "back (" + via + "): to SDL as a key (trap hint)");
+            onNativeKeyDown(KeyEvent.KEYCODE_BACK);
+            onNativeKeyUp(KeyEvent.KEYCODE_BACK);
+        } else {
+            android.util.Log.i("ge", "back (" + via + "): no handler, leaving the game");
+            leaveGame();
+        }
+    }
+
+    // Shows whatever opened the game (the app that launched it, else home) and
+    // keeps the game as it is. Also called from native, on the game thread.
+    //
+    // This needs the game to be the root of its own task, which ge's manifest
+    // template ensures with launchMode="singleInstance". In a game that shares
+    // its caller's task there is no way to show the caller and keep the game,
+    // so it is closed instead: a Back that does nothing is worse.
+    public void leaveGame() {
+        runOnUiThread(() -> {
+            if (moveTaskToBack(false)) {
+                android.util.Log.i("ge", "back: left the game");
+            } else if (!isTaskRoot()) {
+                android.util.Log.w("ge", "back: closed the game, its state is lost: it shares"
+                    + " its caller's task (needs launchMode=\"singleInstance\")");
+                finish();
+            } else {
+                // Android refuses while the screen is pinned, and says so itself.
+                android.util.Log.w("ge", "back: Android refused to leave the game");
+            }
+        });
+    }
+
+    // Who started or resumed the game: the launching app (getReferrer) and,
+    // from Jevons, the place it was opened from (extra "jevons.return_to").
+    // The activity is exported and callers choose both, so a release build
+    // must not write them to the log.
+    private void logCaller(Intent intent) {
+        if (!isDebuggable()) return;
+        String returnTo = intent == null ? null : intent.getStringExtra("jevons.return_to");
+        android.util.Log.i("ge", "opened by " + getReferrer()
+            + (returnTo == null ? "" : ", jevons.return_to=" + returnTo));
+    }
+
+    private boolean isDebuggable() {
+        return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     }
 
     // 🎯T45: OS memory-pressure warning. The native side maps the
@@ -432,6 +523,7 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
         super.onNewIntent(intent);
         setIntent(intent);
         queueLink(intent);
+        logCaller(intent);
     }
 
     // 🎯T119 / dial-in: development builds bridge spyder's launch extras and
@@ -439,7 +531,7 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // ge.GeDevBridge in the debug source set (android-shared/src/debug/java),
     // so a release build carries none of it; here it is found by name.
     private void passLaunchEnv() {
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        if (!isDebuggable()) return;
         try {
             Class.forName("ge.GeDevBridge").getMethod("apply", Activity.class).invoke(null, this);
         } catch (ClassNotFoundException e) {
@@ -452,7 +544,7 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // JNI exports live in src/render/DirectRenderHost.mm.
     // All are async-safe — they only touch atomics; the engine
     // dispatches the actual game callback on the game thread next pump.
-    private static native boolean nativeOnBackPressed();
+    private static native int nativeOnBackPressed();
     private static native void nativeOnTrimMemory(int level);
     // 🎯T43: audio focus change forwarded from OnAudioFocusChangeListener.
     // focusChange mirrors AudioManager.AUDIOFOCUS_* constants.

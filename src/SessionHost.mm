@@ -451,6 +451,7 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
 #endif
     }
 
+    host.stopBackPresses();  // 🎯T44 nobody drains them from here on
     if (rc.onShutdown) rc.onShutdown();
 
     // 🎯T92.2.2 Stop the ServerSession (close sockets, join threads) after the

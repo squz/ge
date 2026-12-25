@@ -13,6 +13,7 @@
 #include "AccelSynth.h"
 #include "SensorControl.h"
 #include <ge/WireSdlEvent.h>
+#include "BackPresses.h"
 #include "LifecycleInject.h"
 #include "ScreenshotBridge.h"
 
@@ -181,11 +182,9 @@ float computeDeviceUiScale(DeviceClass dc, int surfaceW, int surfaceH, float pix
 // flag that pumpEvents drains on the game thread before the next
 // onUpdate / onRender pair.
 //
-// kBackHandlerActive answers Java's predictive-back "consumed?"
-// query synchronously: if a handler is registered, we own the
-// gesture; if not, the OS default (Activity.finish) fires.
-std::atomic<bool> g_backHandlerActive{false};
-std::atomic<bool> g_pendingBackPressed{false};
+// Back is counted rather than flagged, and Java gets its answer at once; what
+// each answer means is in BackPresses.h.
+detail::BackPresses g_backPresses;
 // -1 = no event; 0/1/2 = MemoryPressureLevel::{Low, Moderate, Critical}.
 std::atomic<int>  g_pendingMemoryWarning{-1};
 // 🎯T43 / 🎯T154 audio focus (Android host or stream viewer SP2L).
@@ -256,12 +255,24 @@ std::mutex        g_ssMu;
 ScreenshotRequest* g_ssReq = nullptr;
 std::atomic<bool>  g_ssArmed{false};
 
+// Wakes an idle (render-on-demand) loop blocked in SDL_WaitEventTimeout.
+// pumpEvents drops this sentinel; the caller's own state carries the request.
+static void wakeLoop() {
+    SDL_Event ev{};
+    ev.type = SDL_EVENT_USER;
+    ev.user.code = Context::kRedrawEventCode;
+    SDL_PushEvent(&ev);
+}
+
 // 🎯T92.2 / 🎯T154 injection — same atomics OS paths use; pumpEvents drains.
 namespace detail {
 void injectMemoryWarning(MemoryPressureLevel level) {
     g_pendingMemoryWarning.store(int(level));
 }
-void injectBackPressed() { g_pendingBackPressed.store(true); }
+void injectBackPressed() {
+    g_backPresses.inject();
+    wakeLoop();
+}
 void injectAudioFocus(bool gained) {
     g_pendingAudioFocusChange.store(gained ? 1 : -1);
 }
@@ -357,12 +368,7 @@ static void storePlatformFold(const detail::PlatformFold& f) {
         g_platformFold = f;
     }
     g_layoutWake.store(true);
-    // Wake an idle (render-on-demand) loop blocked in SDL_WaitEventTimeout.
-    // pumpEvents drops this sentinel; g_layoutWake carries the request.
-    SDL_Event ev{};
-    ev.type = SDL_EVENT_USER;
-    ev.user.code = Context::kRedrawEventCode;
-    SDL_PushEvent(&ev);
+    wakeLoop();
 }
 
 // 🎯T227 Android: the largest window the app could have on its current
@@ -407,6 +413,29 @@ static bool androidRequestOrientation(uint8_t wireOrientation) {
 }
 #endif
 
+// 🎯T44 The game had no use for Back: ask the activity to leave
+// (ge.GeActivity.leaveGame). Runs on the game thread; the activity hops to its
+// UI thread. Elsewhere there is nothing to leave to.
+static void leaveGame() {
+#if defined(__ANDROID__)
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jobject activity = env ? static_cast<jobject>(SDL_GetAndroidActivity()) : nullptr;
+    if (!activity) return;
+    jclass cls = env->GetObjectClass(activity);
+    if (jmethodID m = env->GetMethodID(cls, "leaveGame", "()V")) {
+        env->CallVoidMethod(activity, m);
+    } else {
+        SPDLOG_WARN("Back: activity has no leaveGame (not a ge.GeActivity?)");
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+#endif
+}
+
 // 🎯T227 Context::requestOrientation for a direct host. Keeps SDL's
 // orientation hint in step so SDL does not re-apply the launch lock when it
 // next sizes the window.
@@ -440,11 +469,11 @@ static bool applyOrientationRequest(uint8_t wireOrientation) {
 // side dispatch happens on the next pumpEvents on the game thread.
 extern "C" {
 
-JNIEXPORT jboolean JNICALL
+JNIEXPORT jint JNICALL
 Java_ge_GeActivity_nativeOnBackPressed(JNIEnv*, jclass) {
-    if (!g_backHandlerActive.load()) return JNI_FALSE;
-    g_pendingBackPressed.store(true);
-    return JNI_TRUE;
+    const auto answer = g_backPresses.press();
+    if (answer == detail::BackPresses::Answer::Queued) wakeLoop();
+    return static_cast<jint>(answer);
 }
 
 JNIEXPORT void JNICALL
@@ -563,7 +592,7 @@ struct DirectRenderHost::Impl {
     bool parallaxFromStream = false;
 
     // 🎯T44 / 🎯T45 callbacks — set by runDirect after factory.
-    std::function<void()> onBackPressed;
+    std::function<bool()> onBackPressed;
     std::function<void(MemoryPressureLevel)> onMemoryWarning;
 
     // 🎯T92.2.2 Server mode: when serverActive is non-null and set, each
@@ -1122,7 +1151,7 @@ DirectRenderHost::~DirectRenderHost() {
         SDL_CloseSensor(i_->gyroSensor);
         i_->gyroSensor = nullptr;
     }
-    g_backHandlerActive.store(false);
+    g_backPresses.close();
 #if defined(__APPLE__) && TARGET_OS_IOS
     if (i_->memoryWarningObserver) {
         [[NSNotificationCenter defaultCenter] removeObserver:i_->memoryWarningObserver];
@@ -1326,10 +1355,19 @@ void DirectRenderHost::setEventHandler(std::function<void(const SDL_Event&)> h) 
     if (i_->synth) i_->synth->setEmit(h);
 }
 
-void DirectRenderHost::setBackPressedHandler(std::function<void()> h) {
+void DirectRenderHost::setBackPressedHandler(std::function<bool()> h) {
+    if (h) {
+        h = [game = std::move(h)] {
+            bool used = true;
+            ge::guardCallback("onBackPressed", [&] { used = game(); });  // 🎯T136
+            return used;
+        };
+    }
     i_->onBackPressed = std::move(h);
-    g_backHandlerActive.store(static_cast<bool>(i_->onBackPressed));
+    g_backPresses.open(static_cast<bool>(i_->onBackPressed));
 }
+
+void DirectRenderHost::stopBackPresses() { g_backPresses.close(); }
 
 void DirectRenderHost::setMemoryWarningHandler(
         std::function<void(MemoryPressureLevel)> h) {
@@ -1406,9 +1444,9 @@ void DirectRenderHost::pumpEvents() {
     // Drain off-thread OS events first so back / memory-warning
     // callbacks see a coherent game state without racing the SDL
     // event drain below.
-    if (g_pendingBackPressed.exchange(false)) {
-        if (i_->onBackPressed) i_->onBackPressed();
-    }
+    // What Back changed must show in a game that renders on demand too.
+    if (drainBackPresses(g_backPresses, i_->onBackPressed, leaveGame) && i_->ctx)
+        i_->ctx->markRedraw();
     int mem = g_pendingMemoryWarning.exchange(-1);
     if (mem >= 0 && i_->onMemoryWarning) {
         i_->onMemoryWarning(static_cast<MemoryPressureLevel>(mem));

@@ -114,6 +114,15 @@ class AndroidTemplate(unittest.TestCase):
                     mask |= bit
                 self.assertEqual(hex(REQUIRED_CONFIG_CHANGES), hex(mask))
 
+    def test_back_reaches_the_activity_and_can_return_to_the_caller(self):
+        # Without the first, Android 13-15 deliver Back as a key; without the
+        # second, leaving the game takes its caller's screen along (🎯T44).
+        root, _ = self.generate(False)
+        app = ET.parse(root / 'app/src/main/AndroidManifest.xml').find('./application')
+        self.assertEqual(app.get(ANDROID + 'enableOnBackInvokedCallback'), 'true')
+        activity = app.find(f"./activity[@{ANDROID}name='ge.GeActivity']")
+        self.assertEqual(activity.get(ANDROID + 'launchMode'), 'singleInstance')
+
     def test_compiled_activity_requires_every_bit(self):
         manifest = ET.fromstring(f'<manifest xmlns:android="{ANDROID[1:-1]}"><application>'
                                  '<activity android:name="ge.GeActivity"/></application></manifest>')
