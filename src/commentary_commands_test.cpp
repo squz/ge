@@ -627,12 +627,17 @@ TEST_CASE("commentary: every command says what it did, whoever registered it") {
     const std::string list = toast();
     CHECK(list.find("take a screenshot") != std::string::npos);
     CHECK(std::count(list.begin(), list.end(), '\n') < 5);
-    ge::commentary::toast("a\nb\nc\nd\ne\nf", 0.15f);
-    CHECK(toast() == "a\nb\nc\nd\ne   (1 of 2)");
-    SDL_Delay(200);
-    CHECK(toast() == "f   (2 of 2)");
-    SDL_Delay(150);
-    CHECK(toast() == "");
+    // Waits for each change, not for a fixed time: a busy machine oversleeps.
+    ge::commentary::toast("a\nb\nc\nd\ne\nf", 0.5f);
+    const std::string first = toast();
+    CHECK(first == "a\nb\nc\nd\ne   (1 of 2)");
+    const auto next = [&](const std::string& shown) {
+        for (int i = 0; i < 1000 && toast() == shown; ++i) SDL_Delay(5);
+        return toast();
+    };
+    const std::string second = next(first);
+    CHECK(second == "f   (2 of 2)");
+    CHECK(next(second) == "");
 
     // Paused by voice, and the microphone turned off: both are said.
     rig.command("pause the game");
