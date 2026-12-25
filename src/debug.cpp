@@ -694,7 +694,7 @@ void drawMicDot(const Context& ctx, const commentary::Status& mic, const comment
     // A thin dark rim, so it reads on a red or a white game too.
     drawDisc(px, c, r + commentary::kDotRimPt * ppt, {dark.x, dark.y, dark.z, 0.45f});
     drawDisc(px, c, r, look.color);
-    if (look.ring) drawDisc(px, c, r - 2.0f * ppt, dark);
+    if (look.ring) drawDisc(px, c, r - 2.0f * ppt, look.middle);
     if (p.word.w <= 0.0f) return;
     drawBack(px, p.word.x * ppt, p.word.y * ppt, p.word.w * ppt, p.word.h * ppt);
     g.word.draw(la::mul(px, frame(Rect{(p.word.x + kHudPadPt) * ppt, (p.word.y + kHudPadPt) * ppt,

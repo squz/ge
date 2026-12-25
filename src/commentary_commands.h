@@ -67,9 +67,10 @@ const Phrase* nearest(const std::vector<Phrase>& phrases, std::string_view words
 //            (kMostMs). The held audio then goes out.
 //   Unheard  nobody can say it was not a command: the recogniser failed,
 //            wrote nothing, did not answer kAnswerMs after the burst ended,
-//            or got no further than a command's first words. Nothing goes
-//            out, and the speaker is told. There is no second recogniser: a
-//            command is heard on the device or not at all.
+//            or got no further than a command's first words. It goes out as a
+//            note, so no remark is lost, and the speaker is told that no
+//            command was heard. There is no second recogniser: a command is
+//            heard on the device or not at all.
 
 class Judge {
 public:
@@ -103,6 +104,8 @@ public:
     const Phrase* command(const std::vector<Phrase>& phrases) const;
     // Milliseconds of audio since the last voiced frame.
     int quietMs() const { return quietMs_; }
+    // And from its start to its end, or so far.
+    int lengthMs() const { return lengthMs_; }
     bool over() const { return over_; }
     // It has written its last.
     bool answered() const { return last_; }

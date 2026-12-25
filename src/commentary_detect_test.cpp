@@ -10,16 +10,12 @@
 
 #include "appchannel_internal.h"
 #include "commentary_detect.h"
-#include "commentary_ears.h"
-#include "commentary_testing.h"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <random>
-#include <string>
 #include <thread>
 #include <vector>
 
@@ -221,40 +217,28 @@ TEST_CASE("commentary: a checklist step the device reads aloud is not sent as th
         for (float s : x) out.push_back(std::int16_t(std::clamp(s, -1.f, 1.f) * 32767.f));
         return out;
     };
-    std::atomic<int> burst{0};
-    ge::commentary::testing::useEars({[](std::string&) { return true; },
-                                      [&](int id, const std::vector<std::string>&) { burst = id; return true; },
-                                      [](int, const std::int16_t*, std::size_t) {}, [](int) {}, [](int) {}});
-    // What the recogniser made of the burst; then what has gone out.
-    const auto said = [&](const char* words) {
-        ge::commentary::testing::settled();
-        ge::commentary::ears::heard(burst, {words}, true);
-        return ge::appchannel::detail::invokeMethodForTest("commentary_status", nlohmann::json::object());
-    };
     const auto quiet = pcm(noise(1.f, 0.002f));
     const auto talk = pcm(voice(1.f, 120.f, 0.2f));
     commentaryHearForTest(quiet, 1, false);
     // The device reads a step: nothing goes out.
     auto s = commentaryHearForTest(talk, 1, true);
     CHECK(s["held"] == true);
-    CHECK(s["commands"]["judging"] == false);
+    CHECK(s["sending"] == false);
     CHECK(s["frames"] == 0);
     // The owner talks once it has finished, and is heard.
     s = commentaryHearForTest(quiet, 1, false);
     std::this_thread::sleep_for(std::chrono::milliseconds(OwnVoice::kTailMs + 20));
     s = commentaryHearForTest(talk, 1, false);
     CHECK(s["held"] == false);
-    CHECK(s["commands"]["judging"] == true);
-    // A step that starts while the owner talks ends the burst there.
-    commentaryHearForTest(talk, 2, true);
-    s = said("the corner is slippery");
-    CHECK(s["sending"] == false);
+    CHECK(s["sending"] == true);
     const int heard = s["frames"].get<int>();
     CHECK(heard >= 9);
     CHECK(heard <= 10);  // no pre-roll: the audio before was the device's
+    // A step that starts while the owner talks ends the burst there.
+    s = commentaryHearForTest(talk, 2, true);
+    CHECK(s["sending"] == false);
+    CHECK(s["frames"] == heard);
     ge::appchannel::detail::commentaryChannelDown();
-    ge::appchannel::detail::commentaryResetForTest();
-    ge::commentary::testing::useEars({});
 }
 
 namespace {

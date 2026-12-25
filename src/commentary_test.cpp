@@ -20,10 +20,12 @@
 #include <SDL3/SDL.h>
 #include <doctest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -101,6 +103,42 @@ struct Phone {
 };
 
 } // namespace
+
+TEST_CASE("commentary: the microphone opens whatever the device's recogniser says, or does not say") {
+    namespace t = ge::commentary::testing;
+    const auto ears = [](std::function<bool(std::string&)> available) {
+        t::useEars({std::move(available), [](int, const std::vector<std::string>&) { return true; },
+                    [](int, const std::int16_t*, std::size_t) {}, [](int) {}, [](int) {}});
+    };
+    Phone p;
+    p.feed();
+#if !defined(__ANDROID__)
+    t::useEars({});  // this platform's own: it has none
+    p.lease();
+    CHECK(p.status()["mic"] == "listening");
+    CHECK(p.status()["mark"] == "listening");
+    CHECK(ge::commentary::status().commandsOff != "");
+#endif
+    // One that never answers holds the microphone up for a moment only.
+    p.launch();
+    std::atomic<bool> answer{false};
+    ears([&](std::string&) { while (!answer) SDL_Delay(1); return true; });
+    p.feed();
+    p.call("commentary_heard", {{"ready", true}, {"ttl_ms", 10000}});
+    for (int i = 0; i < 300 && p.status()["mic"] != "listening"; ++i) {
+        p.frame();
+        SDL_Delay(10);
+    }
+    CHECK(p.status()["mic"] == "listening");
+    p.frame();
+    CHECK(ge::commentary::status().commandsOff == "speech recogniser not answering");
+    // And commands come on when it does.
+    answer = true;
+    t::settled();
+    p.frame();
+    CHECK(ge::commentary::status().commandsOff == "");
+    CHECK(p.status()["mic"] == "listening");
+}
 
 TEST_CASE("commentary: the owner's mute survives the app") {
     Phone p;

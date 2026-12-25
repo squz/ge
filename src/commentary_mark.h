@@ -30,6 +30,9 @@ struct Status {
     // Seconds since the mark last changed (Listening and Sending count as
     // one): a word shows for a moment and then only the dot.
     float age = 0.f;
+    // Listening and Sending: what is said goes out as notes, and this is why no
+    // spoken command is heard in it. "" while commands are heard.
+    std::string commandsOff{};
 };
 
 Status status();
@@ -47,12 +50,15 @@ bool muted();
 struct DotLook {
     float diameterPt = 0.f;  // 0: no dot
     Color color{};
-    bool  ring = false;
+    bool  ring = false;      // `color` is only its rim, round `middle`
+    Color middle{};
     bool  word = false;      // the word is beside it
 };
 // Dim red: heard, quiet. Bright and larger: speech going out. Grey: muted.
 // Amber: nobody is listening. An amber ring: the device is reading aloud and
-// drops what is said over it.
+// drops what is said over it. Red in an amber ring: notes are heard and spoken
+// commands are not; its word is there whenever speech goes out, for whoever
+// says a command.
 DotLook dotLook(const Status& s);
 // The word beside it for the first seconds after a change; "" for none.
 std::string dotWord(const Status& s);

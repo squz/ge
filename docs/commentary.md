@@ -139,7 +139,9 @@ microphone without one, so the app looks for the key first and shows
   game's finished frame, from ge's own microphone. Dim red: heard, quiet.
   Bright and larger: speech going out. Grey, "MIC OFF": muted. Amber, "NOT
   HEARD: <reason>": nobody is listening. An amber ring, "MIC WAITS: reading
-  aloud": the device is speaking and drops what is said over it. No dot: no
+  aloud": the device is speaking and drops what is said over it. Red in an
+  amber ring, "VOICE COMMANDS OFF: <reason>": notes are heard, spoken commands
+  are not; the word comes back each time speech goes out. No dot: no
   app channel, or the first 5 s while Jevons is asked. A word shows for a few
   seconds after a change; then only the dot. A game cannot show, hide or query
   it. It may say where it goes, once, at startup:
@@ -277,18 +279,23 @@ down, and settles one of three ways:
   3.5 s, or 1.5 s have passed since its end. The held audio is then sent
   unchanged, with its own times, so a note loses nothing and arrives up to
   4.5 s later.
-- **Not heard**: the recogniser failed, wrote nothing, or got no further than
-  "take a". It may have been a command, so nothing is sent, and the screen says
-  "Not heard: say it again".
+- **Not made out**: the recogniser failed, wrote nothing, or got no further
+  than "take a". It is sent as a note, so no remark is lost, and the screen says
+  "No command heard: sent as a note" if it was short enough to have been one.
 
-**There is no fallback** (owner's ruling, 2026-12-26). A command is heard by the
-device's own recogniser or not at all; its audio never goes to the Mac to be
-transcribed there. While the device has no recogniser, or it is not yet known
-whether it has, or it has just failed three times in a row, the microphone is
-closed, the mark is amber ("NOT HEARD: no on-device speech recogniser") and a
-line on screen says "Voice is off". Without this, "take a screenshot" on the
-Fold went to Soniox as a note, and the owner took the note's own picture, eight
-seconds later, for the answer.
+**Commands have no fallback** (owner's ruling, 2026-12-26). A command is heard
+by the device's own recogniser or not at all: nothing on the Mac, and no other
+model, ever acts on one. **Notes do not depend on it**: they go out on every
+platform, and in silence. While the device has no recogniser, or it does not
+answer, or it has just failed three times in a row, commands are off: the dot
+has an amber ring, "VOICE COMMANDS OFF: no on-device speech recogniser" is
+beside it whenever speech goes out, and a line says it once. "Take a screenshot"
+said then does nothing on the device, and does not flash. Nothing there can tell
+it from a remark, so it is sent as one, like everything said.
+
+The flash means "heard" for the same reason: on the Fold a note's own picture
+flashed eight seconds after "take a screenshot", and the owner took it for the
+answer.
 
 Android 11 and later hide the recogniser from an app whose manifest does not
 name it: ge's shared debug manifest has the `RecognitionService` query. Without
@@ -336,9 +343,9 @@ on the lab's Samsung and ASUS devices). It is fed the audio the detector
 already has, so it never opens the microphone itself, chimes, or sends
 anything anywhere. The commands are English.
 
-**iPhone, iPad and Mac have no commands yet, so no notes either**: the
-microphone stays closed there, as on any device without that recogniser.
-`commentary_status` says why under `commands`.
+**iPhone, iPad and Mac have no commands yet**: everything said there is a note,
+as on any device without that recogniser. `commentary_status` says why under
+`commands`.
 
 A command needs the open microphone, and that needs a listener: while the
 mark says "not heard", nothing is heard here either.
@@ -469,8 +476,9 @@ unless `jevons.json` has:
 | Spyder launched the app | Not heard: opened by spyder, reopen to talk | |
 | The mute cannot be saved | Muted for this run | An error in the log and in `commentary_status` |
 | Owner mutes | Muted | The words already said are sent |
-| The device has no recogniser | Not heard: no on-device speech recogniser; "Voice is off" | Microphone closed; asked again every 3 s |
-| The device's recogniser fails | "Not heard: say it again" | Nothing is sent. Three times in a row: microphone closed, Not heard: speech recognition is failing; tried again after 10 s |
+| The device has no recogniser | Voice commands off: no on-device speech recogniser | Everything said is a note; asked again every 3 s |
+| The device's recogniser fails | "No command heard: sent as a note" | Three times in a row: Voice commands off: speech recognition is failing. Everything said is a note; tried again after 10 s |
+| The device's recogniser does not say whether it is there | Voice commands off: speech recogniser not answering | The microphone opens after 1 s all the same |
 | A screenshot cannot be taken | "Screenshot failed" | |
 | The game was stopped for more than 5 s when a command was heard | `Too late for "restart the game": say it again` | It is not run |
 | A game's command throws | "Failed: go to lava" | The reason is in the log |

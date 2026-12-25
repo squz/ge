@@ -61,6 +61,17 @@ TEST_CASE("engine overlay: the dot follows the microphone, and its word goes aft
     CHECK(talk.diameterPt > quiet.diameterPt);
     CHECK(talk.color.w > quiet.color.w);
     CHECK(c::dotLook({Mark::Held, "reading aloud", 0.f}).ring);
+    // Notes heard and commands not: neither the plain red dot nor the amber
+    // one of a closed microphone, and the word is there whenever one speaks.
+    const Status off{Mark::Listening, "", 60.f, "no recogniser"}, offTalk{Mark::Sending, "", 60.f, "no recogniser"};
+    CHECK(c::dotLook(off).ring);
+    CHECK_FALSE(c::dotLook(off).word);
+    CHECK(c::dotLook(offTalk).ring);
+    CHECK(c::dotLook(offTalk).word);
+    CHECK(c::dotLook(offTalk).diameterPt == talk.diameterPt);
+    CHECK(c::dotLook({Mark::Listening, "", 3.f, "no recogniser"}).word);
+    CHECK(c::dotWord(offTalk) == "VOICE COMMANDS OFF: no recogniser");
+    CHECK(c::dotWord({Mark::Sending, "", 0.f}) == "");
     CHECK(c::dotWord({Mark::NotHeard, "budget spent", 0.f}) == "NOT HEARD: budget spent");
     CHECK(c::dotLook({Mark::NotHeard, "budget spent", 60.f}).diameterPt > 0.f);
     CHECK(c::dotLook({Mark::NotHeard, "device not set up", 1.f}).word);

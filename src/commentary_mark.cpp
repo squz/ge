@@ -27,15 +27,24 @@ DotLook dotLook(const Status& s) {
     case Mark::Sending:   out.diameterPt = 13.f; out.color = {1.f, 0.12f, 0.1f, 1.f}; words = 0.f; break;
     case Mark::Muted:     out.color = {0.6f, 0.6f, 0.6f, 0.85f}; break;
     case Mark::NotHeard:  out.color = {1.f, 0.65f, 0.1f, 0.95f}; break;
-    case Mark::Held:      out.color = {1.f, 0.65f, 0.1f, 0.95f}; out.ring = true; break;
+    case Mark::Held:      out.color = {1.f, 0.65f, 0.1f, 0.95f}; out.ring = true; out.middle = {0.05f, 0.08f, 0.1f, 1.f}; break;
     case Mark::Listening:
     case Mark::None:      out.color = {1.f, 0.15f, 0.12f, 0.55f}; words = kHeardWordSeconds; break;
+    }
+    if (!s.commandsOff.empty()) {
+        const bool talk = s.mark == Mark::Sending;
+        out.middle = talk ? out.color : Color{0.7f, 0.12f, 0.1f, 1.f};
+        out.color = {1.f, 0.65f, 0.1f, 0.95f};
+        out.ring = true;
+        out.word = talk || s.age < kWordSeconds;
+        return out;
     }
     out.word = s.age < words;
     return out;
 }
 
 std::string dotWord(const Status& s) {
+    if (!s.commandsOff.empty()) return "VOICE COMMANDS OFF: " + s.commandsOff;
     switch (s.mark) {
     case Mark::Muted:     return "MIC OFF";
     case Mark::NotHeard:  return "NOT HEARD: " + s.reason;

@@ -103,13 +103,16 @@ constexpr const char* kMutedFile = "ge-commentary-muted";
 // Injected audio (commentary_feed) is bounded per call: ten seconds.
 constexpr std::size_t kMaxFeedBytes = std::size_t(kSampleRate) * kBytesPerSample * 10;
 
-// The device's recogniser is the only one: what it cannot hear goes nowhere.
-// After this many bursts in a row that it failed on, the microphone closes for
-// this long, and the mark says why.
+// Only the device's recogniser hears commands: without it there are none, and
+// everything said is a note. After this many bursts in a row that it failed on,
+// commands are off for this long, and the mark says why.
 constexpr int kEarFailures = 3;
 constexpr std::uint64_t kEarRestMs = 10000;
 // A device without one is asked again this often: it may be updating.
 constexpr std::uint64_t kEarsAskEveryMs = 3000;
+// The microphone waits this long to learn whether there is one, so a command
+// said at once is not taken for a note; notes wait no longer than that.
+constexpr std::uint64_t kEarsAnswerMs = 1000;
 constexpr const char* kEarsFailing = "speech recognition is failing";
 constexpr std::size_t kMaxCommands = 200;
 // A command the game thread did not get to for this long (the app was in the
@@ -251,7 +254,7 @@ struct M {
     // Commands. `book` is what may be said, `phrases` the same as compared.
     std::vector<Command> book;
     std::vector<cmd::Phrase> phrases;
-    std::optional<bool> earsThere;  // whether this device can hear them; asked before each open
+    std::optional<bool> earsThere;  // whether this device can hear them; asked at each open
     std::string earsWhy;            // and why not
     std::uint64_t earsAskedAt = 0;
     int earFailures = 0;            // in a row
@@ -290,6 +293,7 @@ struct M {
     // What the game shows.
     Mark shown = Mark::None;
     std::string shownReason;
+    std::string shownOff;  // why commands are off
     std::uint64_t shownSince = 0;
 
     float duck = 1.f;
@@ -443,9 +447,12 @@ void hear(M& s, Heard h) {
     ge::detail::wakeRunLoop();
 }
 
-// Caller holds mu. Find out whether this device can hear commands. The
-// microphone stays closed until it is known to: speech that nothing here can
-// tell from a command must not leave the device as a note.
+// Caller holds mu. Commands are off, and the screen says so.
+void sayCommandsOff(M& s, const std::string& why) {
+    showToast(s, "Voice commands off: " + why + "\nNotes still go through", 5.f);
+}
+
+// Caller holds mu. Find out whether this device can hear commands.
 void askEars(M& s) {
     s.earsAskedAt = SDL_GetTicks();
     s.jobs.post([ears = s.ears] {
@@ -456,10 +463,10 @@ void askEars(M& s) {
         if (s.ears != ears) return;
         if (s.earsThere != there || s.earsWhy != why) {
             if (there) SPDLOG_INFO("commentary: {} spoken commands, heard on this device", s.book.size());
-            else SPDLOG_WARN("commentary: no spoken commands, so the microphone stays closed: {}", why);
+            else SPDLOG_WARN("commentary: no spoken commands, only notes: {}", why);
         }
         // Beside the mark's own word, which is small and soon gone.
-        if (!there && why != s.earsWhy) showToast(s, "Voice is off: " + why, 5.f);
+        if (!there && why != s.earsWhy) sayCommandsOff(s, why);
         if (s.earsThere != there) ge::detail::wakeRunLoop();
         s.earsThere = there;
         s.earsWhy = std::move(why);
@@ -468,7 +475,14 @@ void askEars(M& s) {
 
 // Caller holds mu. Whether the next burst can be judged on the device.
 bool earsReady(const M& s) {
-    return s.earsThere.value_or(false) && SDL_GetTicks() >= s.earsRestUntil;
+    return !s.phrases.empty() && s.earsThere.value_or(false) && SDL_GetTicks() >= s.earsRestUntil;
+}
+
+// Caller holds mu. Why no spoken command is heard, or "".
+std::string commandsOff(const M& s, std::uint64_t now) {
+    if (now < s.earsRestUntil) return kEarsFailing;
+    if (s.earsThere) return *s.earsThere ? "" : s.earsWhy.empty() ? "no speech recogniser" : s.earsWhy;
+    return s.mic == Mic::Open ? "speech recogniser not answering" : "";
 }
 
 // Caller holds mu, as for the three after it. The recogniser is asked on the
@@ -541,21 +555,16 @@ void settleCommand(M& s, const cmd::Phrase& p) {
     hear(s, {p.id, s.judge.readings(), s.burstStart, s.judge.quietMs(), SDL_GetTicks()});
 }
 
-// Caller holds mu. It may have been a command and the recogniser cannot say:
-// it goes nowhere, and the speaker is told so.
+// Caller holds mu. The recogniser cannot say whether it was a command. A
+// remark is not lost for that: it goes as a note. One short enough to have been
+// a command says that none was heard, unless the screen says already that
+// commands are off.
 void settleUnheard(M& s) {
-    s.judging = false;
-    earsCancel(s);
-    s.held.clear();
-    s.heldContexts.clear();
-    s.contextDue = false;
-    if (!s.judge.over()) {
-        s.vad.endBurst();
-        s.frameSpeech = false;
-    }
-    SPDLOG_WARN("commentary: not heard at {}: the recogniser {} ({}); nothing was sent", clock(s.burstStart),
-                s.judge.broke() ? "failed" : s.judge.answered() ? "made out no remark or command" : "did not finish", s.judge.readings());
-    showToast(s, "Not heard: say it again", 2.f);
+    SPDLOG_WARN("commentary: no command heard at {}: the recogniser {}", clock(s.burstStart),
+                s.judge.broke() ? "failed" : s.judge.answered() ? "made out no remark or command" : "did not finish");
+    const bool tell = s.judge.lengthMs() < cmd::Judge::kMostMs && earsReady(s);
+    settleNote(s);
+    if (tell) showToast(s, "No command heard: sent as a note", 2.f);
 }
 
 // Caller holds mu.
@@ -584,6 +593,11 @@ void beginBurst(M& s, Frame f) {
     s.preRoll.clear();
     first.push_back(std::move(f));
     s.burstStart = first.front().tMs;
+    if (!earsReady(s)) {  // nothing to wait for
+        pushSpeech(s, true, s.burstStart);
+        for (Frame& x : first) sendFrame(s, std::move(x));
+        return;
+    }
     ++s.burst;
     earsStart(s);
     for (const Frame& x : first)
@@ -656,8 +670,12 @@ void takeVadFrame(M& s, const std::int16_t* x) {
     judgeNow(s);
     beginBurst(s, std::move(f));
     if (!v.active) {
-        s.judge.ended(SDL_GetTicks());
-        earsEnd(s);
+        if (s.judging) {
+            s.judge.ended(SDL_GetTicks());
+            earsEnd(s);
+        } else {
+            pushSpeech(s, false, s.capturedMs);
+        }
     }
 }
 
@@ -688,7 +706,7 @@ void closeMic(M& s, Mic to, const char* state) {
     SDL_AudioStream* stream = s.stream;
     s.stream = nullptr;
     const bool was = s.mic == Mic::Open || s.mic == Mic::Opening;
-    judgeNow(s);  // a remark made before the microphone closed is sent
+    judgeNow(s);  // what was said before the microphone closed is sent
     if (s.sending) pushSpeech(s, false, s.capturedMs);
     s.listening.store(false);
     s.mic = to;
@@ -841,8 +859,6 @@ std::pair<Mark, std::string> markOf(const M& s, std::uint64_t now) {
     if (s.mic == Mic::Denied) return {Mark::NotHeard, "microphone not allowed"};
     if (s.mic == Mic::Error) return {Mark::NotHeard, "microphone failed"};
     if (now < s.leaseUntil) {
-        if (now < s.earsRestUntil) return {Mark::NotHeard, kEarsFailing};
-        if (s.earsThere && !*s.earsThere) return {Mark::NotHeard, s.earsWhy};
         // The device is reading aloud and drops what the owner says.
         if (s.mic == Mic::Open && s.ownVoice.holds(now)) return {Mark::Held, "reading aloud"};
         if (s.mic == Mic::Open) return {s.sending || s.judging ? Mark::Sending : Mark::Listening, ""};
@@ -872,7 +888,7 @@ nlohmann::json statusJson(M& s) {
         {"error", s.error},
         {"commands", {
             {"available", s.earsThere ? nlohmann::json(*s.earsThere) : nlohmann::json(nullptr)},
-            {"why", s.earsWhy},
+            {"why", commandsOff(s, SDL_GetTicks())},
             {"resting", SDL_GetTicks() < s.earsRestUntil},
             {"judging", s.judging},
             {"last", s.lastCommand},
@@ -1187,15 +1203,14 @@ void ears::failed(int id, int code) {
     std::lock_guard lk(s.mu);
     if (!s.judging || id != s.burst) return;
     SPDLOG_WARN("commentary: the recogniser failed on a burst ({})", code);
+    if (++s.earFailures >= kEarFailures) {
+        s.earFailures = 0;
+        s.earsRestUntil = SDL_GetTicks() + kEarRestMs;
+        SPDLOG_WARN("commentary: spoken commands rest for {} s: {} failures in a row", kEarRestMs / 1000, kEarFailures);
+        sayCommandsOff(s, kEarsFailing);
+    }
     s.judge.failed();
     judge(s);
-    if (++s.earFailures < kEarFailures) return;
-    s.earFailures = 0;
-    s.earsRestUntil = SDL_GetTicks() + kEarRestMs;
-    SPDLOG_WARN("commentary: the microphone closes for {} s: the recogniser failed {} times in a row", kEarRestMs / 1000,
-                kEarFailures);
-    closeMic(s, Mic::Off, "ready");
-    showToast(s, std::string("Voice is off: ") + kEarsFailing, 4.f);
 }
 
 void testing::listen(Sink sink, Ears with) {
@@ -1219,7 +1234,7 @@ void testing::listen(Sink sink, Ears with) {
     }
     settled();
     std::lock_guard lk(s.mu);
-    if (earsReady(s)) openLocked(s);  // as the run loop does
+    openLocked(s);  // as the run loop does
 }
 
 void testing::useEars(Ears with) {
@@ -1279,7 +1294,7 @@ Status status() {
     M& s = m();
     std::lock_guard lk(s.mu);
     const std::uint64_t now = SDL_GetTicks();
-    return Status{s.shown, s.shownReason, float(now - s.shownSince) / 1000.f};
+    return Status{s.shown, s.shownReason, float(now - s.shownSince) / 1000.f, s.shownOff};
 }
 
 void setMuted(bool on) {
@@ -1437,9 +1452,11 @@ bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
         // Never open without knowing the mute, or where to keep one.
         if (channel && !s.muted && !s.background && !s.mutedPath.empty()) {
             const bool leased = now < s.leaseUntil;
-            if (leased && s.mic == Mic::Off && now >= s.earsRestUntil) {
-                if (c::earsReady(s)) c::openLocked(s);
-                else if (!s.earsAskedAt || now - s.earsAskedAt >= c::kEarsAskEveryMs) c::askEars(s);
+            if (leased && s.mic == Mic::Off) {
+                if (!s.earsAskedAt) c::askEars(s);
+                if (s.earsThere || now >= s.earsAskedAt + c::kEarsAnswerMs) c::openLocked(s);  // asked a moment after `now`
+            } else if (leased && s.earsThere && !*s.earsThere && now >= s.earsAskedAt + c::kEarsAskEveryMs) {
+                c::askEars(s);
             }
             if (!leased && (s.mic == Mic::Open || s.mic == Mic::Opening)) {
                 SPDLOG_WARN("commentary: nobody is listening ({}); microphone closed",
@@ -1453,7 +1470,7 @@ bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
             }
         }
 
-        // A burst whose recogniser never answered is given up here.
+        // A burst whose recogniser never answered is a note.
         c::judge(s);
         // Paused or slowed by voice, and nobody to hear "resume": give the
         // game its time back.
@@ -1472,8 +1489,10 @@ bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
         // age counts from the last change between heard, muted and not.
         auto [mark, reason] = c::markOf(s, now);
         const auto heard = [](commentary::Mark k) { return k == commentary::Mark::Sending ? commentary::Mark::Listening : k; };
-        if (heard(mark) != heard(s.shown) || reason != s.shownReason) s.shownSince = now;
+        std::string off = heard(mark) == commentary::Mark::Listening ? c::commandsOff(s, now) : std::string{};
+        if (heard(mark) != heard(s.shown) || reason != s.shownReason || off != s.shownOff) s.shownSince = now;
         s.shown = mark;
+        s.shownOff = std::move(off);
         s.shownReason = std::move(reason);
 
         // Duck the game while speech is going out.
@@ -1691,6 +1710,7 @@ void commentaryResetForTest() {
     s.ownVoice = {};
     s.shown = c::Mark::None;
     s.shownReason.clear();
+    s.shownOff.clear();
     c::muteControl() = {};
 }
 

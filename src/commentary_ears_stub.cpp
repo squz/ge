@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // No recogniser for spoken commands on this platform (commentary_ears.h):
-// the microphone stays closed, and the mark says why.
+// what is said goes out as notes, and the mark says commands are off.
 
 #ifndef NDEBUG
 

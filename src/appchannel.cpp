@@ -1583,7 +1583,8 @@ bool detail::commentaryTick() {
     // The dot's word goes by itself after a few seconds, with no change of mark.
     static bool word = false;
     const bool hadWord = std::exchange(word, ge::commentary::dotLook(after).word);
-    return acted || after.mark != before.mark || after.reason != before.reason || was != toast || word != hadWord;
+    return acted || after.mark != before.mark || after.reason != before.reason ||
+           after.commandsOff != before.commandsOff || was != toast || word != hadWord;
 }
 
 void perfTick(float frameMs) {

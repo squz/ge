@@ -4,8 +4,8 @@
 // The device's own speech recogniser, as spoken commands use it
 // (src/commentary.cpp): a burst of speech goes in as it is said, the words so
 // far come back. Nothing leaves the device. Android: ge.GeCommandEars
-// (android-shared/src/debug). Elsewhere there is none yet, and the
-// microphone stays closed: nothing else may stand in for it.
+// (android-shared/src/debug). Elsewhere there is none yet, and no
+// commands: every burst is a note, and nothing else stands in for it.
 
 #pragma once
 

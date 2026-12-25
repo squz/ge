@@ -36,9 +36,10 @@
 // game stats", "pause the game". The device's own recogniser hears them, with
 // no network, and they act at once; the words are not sent as a note, and the
 // next note says what was done. A game adds its own with addCommand. That
-// recogniser is the only one: while the device has none, or it fails, the
-// microphone stays closed and the mark says so, and speech it could not make
-// out goes nowhere ("Not heard: say it again").
+// recogniser is the only one that hears commands: while the device has none, or
+// it keeps failing, commands are off and the mark says so. Notes go out all the
+// same, on every platform; one that may have been a command it could not make
+// out says "No command heard: sent as a note".
 //
 // Compiled out under NDEBUG, like the app channel it rides on: a release
 // build has no capture code and never asks for the microphone.
