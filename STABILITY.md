@@ -2,7 +2,7 @@
 
 **Pre-1.0 stability tracking for the `ge` engine.**
 
-Snapshot as of: **v0.98.0** (spoken commands in dev builds 🎯T257; Android Back returns to the app that opened the game 🎯T44; v0.97.0: dev and store builds have separate identities, with one checked iOS upload door 🎯T252; dev builds dial spyder 🎯T253 and update themselves 🎯T254; Dropship client; IAP ownership states; `ge::tts` and review mode; `ge::commentary` with the app channel's peer proof; v0.96.0: orientation lock in the relay hello 🎯T100.4, device stream matrix 🎯T204.8; protocol v12).
+Snapshot as of: **v0.99.0** (the engine draws the microphone dot and a screenshot flash itself; v0.98.0: spoken commands in dev builds 🎯T257; Android Back returns to the app that opened the game 🎯T44; v0.97.0: dev and store builds have separate identities, with one checked iOS upload door 🎯T252; dev builds dial spyder 🎯T253 and update themselves 🎯T254; Dropship client; IAP ownership states; `ge::tts` and review mode; `ge::commentary` with the app channel's peer proof; v0.96.0: orientation lock in the relay hello 🎯T100.4, device stream matrix 🎯T204.8; protocol v12).
 
 ---
 
