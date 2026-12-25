@@ -1192,7 +1192,9 @@ program + stream buffer, mirroring `ge::Sprite` (which packs to ABGR at upload).
   are created lazily on first enabled flush.
 - **Perf HUD strip (🎯T173)** — `hudEnabled()` / `setHudEnabled(bool)` (latches
   `GE_PERF_HUD`; independent of the debug-draw layer), `setHudPlacement(anchor,
-  offsetPt)` (four corners + `HudAnchor::Custom` absolute pt position —
+  offsetPt, maxWidthPt = 0)` (four corners, inset from the safe area, +
+  `HudAnchor::Custom` absolute pt position; wider than `maxWidthPt` is drawn
+  smaller to fit —
   imperative plain stores, safe to call every frame), `setHudProvider(fn)`
   (game segments appended after the engine dt/fps), `hudLabel(dt, fps, extra)`
   (pure composition, unit-tested). Drawn by `flush` over a translucent backing

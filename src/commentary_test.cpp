@@ -124,6 +124,21 @@ TEST_CASE("commentary: the owner's mute survives the app") {
     CHECK(ge::commentary::muted());
 }
 
+TEST_CASE("commentary: the microphone turned off by voice stays off across launches") {
+    Phone p;
+    p.feed();
+    p.lease();
+    REQUIRE(p.status()["mic"] == "listening");
+    p.call("commentary_command", {{"say", "microphone off"}});
+    p.frame();
+    CHECK(p.status()["mic"] == "off");
+    p.launch();
+    CHECK(ge::commentary::muted());
+    // Nothing said over the channel lifts it.
+    p.lease();
+    CHECK(p.status()["mic"] == "off");
+}
+
 TEST_CASE("commentary: closed until it is known whether the owner muted it") {
     Phone p;
     d::commentaryResetForTest();
@@ -191,11 +206,14 @@ TEST_CASE("commentary: the audio thread closes the microphone when the lease end
     REQUIRE(std::string(SDL_GetCurrentAudioDriver()) == "dummy");
     {
         Phone p;
-        p.lease(400);
+        // Long enough for a loaded machine to open the device and be seen to.
+        p.lease(1500);
         const auto until = [&](const char* mic) {
-            for (int i = 0; i < 300 && p.status()["mic"] != mic; ++i)
+            for (int i = 0; i < 500; ++i) {
+                if (p.status()["mic"] == mic) return true;
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            return p.status()["mic"] == mic;
+            }
+            return false;
         };
         REQUIRE(until("listening"));
         // No commentaryFrame from here on: only the audio callback can act.

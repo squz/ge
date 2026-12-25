@@ -142,34 +142,8 @@ nlohmann::json layoutSnapshot(const ge::Context& ctx, uint32_t bits, uint64_t pa
 // context's session. A no-op in NDEBUG builds.
 void recordLayout(const ge::Context& ctx, uint32_t bits);
 
-// ── Review mode (src/review.cpp, docs/design/review-mode.md; debug builds only) ──
-// Registers review_state, review_step and the `review` state slice. Called by
-// installFromEnv before the hello, so both methods are advertised.
-void registerReview();
-// Every pass of the run loop on the game thread: follows the speech and the
-// overlay's timers. True when what the overlay shows changed (the caller asks
-// for a redraw). A no-op in NDEBUG builds.
-bool reviewTick(const ge::Context& ctx);
-// Draws the pill and the caption into the app's open pass, `pxW` by `pxH`
-// pixels. The render host skips it for a frame a screenshot captures.
-void reviewDraw(const ge::Context& ctx, int pxW, int pxH);
-// Every input event on its way to the app, in the frame the app draws. True
-// when the pill took it: the app must not see it.
-bool reviewEvent(const SDL_Event& e);
-#ifndef NDEBUG
-// Tests: reset review mode and stand in for speech and the clock (empty
-// functions keep the real ones), and say where the pill and its buttons are
-// without drawing.
-void reviewSetHooksForTest(std::function<std::uint64_t(const std::string&)> say, std::function<void()> stop,
-                           std::function<ge::tts::Status()> status, std::function<std::uint64_t()> now);
-// The two methods as the game thread runs them, without the channel's
-// marshalling (which would wait for a run loop the test does not have).
-nlohmann::json reviewCallForTest(const std::string& method, const nlohmann::json& params);
-void reviewLayoutForTest(la::float2 surface, const ge::Rect& pill, const ge::Rect buttons[5]);
-#endif
-
 // ── Spoken commentary (src/commentary.cpp; debug builds only) ───────
-// Registers commentary_set / commentary_status / commentary_feed through
+// Registers commentary_heard / _set / _status / _command / _feed through
 // registerBuiltins' own `reg`.
 void registerCommentaryMethods(
     const std::function<void(const char*, std::function<nlohmann::json(const nlohmann::json&)>)>& reg);
@@ -177,10 +151,37 @@ void registerCommentaryMethods(
 // keeps the lease, opens and closes the microphone, ducks the game while the
 // owner speaks, and pushes the named state slice (`slice` returns it, or
 // null) as mic_context once a second while speech goes out.
-void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& slice);
-// commentaryFrame with the app's own slices; true when the game's mark
-// changed (the caller asks for a redraw). A no-op in NDEBUG builds.
+// True when it acted on the game (ran a spoken command, or gave time control
+// back): what that changed needs a frame, whatever the screen already says.
+bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& slice);
+// commentaryFrame with the app's own slices; true when it acted on the game or
+// what the game shows changed (the caller asks for a redraw). A no-op in NDEBUG
+// builds.
 bool commentaryTick();
+// Whether frames asked for by a step (app_step, "next frame") are still to be
+// run: the run loop draws them even in a game that draws only on demand.
+// False in NDEBUG builds.
+bool stepPending(const ge::Context& ctx);
+// The run loop has ended and the game is about to go (game thread): closes the
+// microphone, forgets the game's commands and what was heard but not run, and
+// waits, briefly, for work still under way. A no-op in NDEBUG builds.
+void commentaryShutdown();
+// What the engine shows on screen for a spoken command right now, or "".
+std::string commentaryToast();
+// screenshot_app, asked for a note's picture: the pictures asked for by voice
+// since the last note, if there are any. False: take one now.
+bool commentaryPicture(const nlohmann::json& params, nlohmann::json& out);
+
+// Time control (app_pause / app_speed / app_step) for the live session, as
+// spoken commands set it.
+struct TimeControl {
+    bool paused = false;
+    float speed = 1.f;
+};
+TimeControl timeControl();
+void setTimeControl(bool paused, float speed);
+void stepFrames(int frames);  // advance this many, then hold; paused already
+
 // The channel dropped: close the microphone.
 void commentaryChannelDown();
 // Where the owner's mute is kept across runs: the app's own data directory,
@@ -205,6 +206,36 @@ void commentaryResetForTest();
 // device's own voice (ge::tts) is or is not speaking `utterance`. Returns what
 // commentary_status would. commentaryChannelDown ends the listen.
 nlohmann::json commentaryHearForTest(const std::vector<std::int16_t>& pcm, std::uint64_t utterance, bool speaking);
+#endif
+
+// ── Review mode (src/review.cpp, docs/design/review-mode.md; debug builds only) ──
+// Registers review_state, review_step and the `review` state slice. Called by
+// installFromEnv before the hello, so both methods are advertised.
+void registerReview();
+// Every pass of the run loop on the game thread: follows the speech and the
+// overlay's timers. True when what the overlay shows changed (the caller asks
+// for a redraw). A no-op in NDEBUG builds.
+bool reviewTick(const ge::Context& ctx);
+// Draws the pill and the caption into the app's open pass, `pxW` by `pxH`
+// pixels. The render host skips it for a frame a screenshot captures.
+void reviewDraw(const ge::Context& ctx, int pxW, int pxH);
+// Where the caption reviewDraw last drew begins, in points from the top; 0
+// when none is showing. What else goes at the bottom of the screen stays above.
+float reviewCaptionTop();
+// Every input event on its way to the app, in the frame the app draws. True
+// when the pill took it: the app must not see it.
+bool reviewEvent(const SDL_Event& e);
+#ifndef NDEBUG
+// Tests: reset review mode and stand in for speech and the clock (empty
+// functions keep the real ones), and say where the pill and its buttons are
+// without drawing.
+void reviewSetHooksForTest(std::function<std::uint64_t(const std::string&)> say, std::function<void()> stop,
+                           std::function<ge::tts::Status()> status, std::function<std::uint64_t()> now);
+// The two methods as the game thread runs them, without the channel's
+// marshalling (which would wait for a run loop the test does not have).
+nlohmann::json reviewCallForTest(const std::string& method, const nlohmann::json& params);
+void reviewLayoutForTest(la::float2 surface, const ge::Rect& pill, const ge::Rect buttons[5],
+                         const ge::Rect& caption = {});
 #endif
 
 } // namespace ge::appchannel::detail

@@ -204,13 +204,13 @@ void DirectLoop::step() {
             return;
         }
 
-        // Review mode's overlay follows its speech and its timers on every
-        // pass, drawn or not; a change in what it shows is worth a frame.
-        if (ge::appchannel::detail::reviewTick(host.context())) host.context().requestRedraw();
-
         // Spoken commentary runs on every pass, drawn or not; a change of
         // its mark is worth a frame.
         if (ge::appchannel::detail::commentaryTick()) host.context().requestRedraw();
+
+        // Review mode's overlay follows its speech and its timers on every
+        // pass, drawn or not; a change in what it shows is worth a frame.
+        if (ge::appchannel::detail::reviewTick(host.context())) host.context().requestRedraw();
 
         // 🎯T132/T131.1 Render-on-demand: render this frame iff continuous
         // mode is on, OR a one-shot redraw is pending (input / requestRedraw,
@@ -235,9 +235,13 @@ void DirectLoop::step() {
             // render every frame regardless of the app's on-demand opt-in.
             // With no player attached nobody sees a frame, so draw none
             // (🎯T128.6: the mother process never streams at all).
+            // A screenshot waits for a frame (captureFrameRGBA): draw it one.
+            // So does a step: only a drawn frame runs it.
             const bool  wantFrame = (server && server->active)
                 ? server->active->load()
                 : (ctx.continuousRendering() || redraw ||
+                   ge::detail::screenshotArmed() ||
+                   (rc.onUpdate && ge::appchannel::detail::stepPending(ctx)) ||
                    ctx.anyRenderTriggerActive());
             if (!wantFrame) {
                 last = SDL_GetPerformanceCounter();
@@ -258,6 +262,8 @@ void DirectLoop::step() {
             ge::guardCallback("onUpdate", [&] {  // 🎯T136
                 rc.onUpdate(ge::appchannel::applyTimeControl(host.context(), dt));  // T175.10
             });
+            // More steps to run: the idle wait must not come between them.
+            if (ge::appchannel::detail::stepPending(host.context())) host.context().requestRedraw();
         }
 
         // 🎯T101 Refresh per-frame Context state (resize, insets, parallax,
@@ -452,6 +458,11 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
     }
 
     host.stopBackPresses();  // 🎯T44 nobody drains them from here on
+
+    // Spoken commands hold the game's own handlers: none may run, or wait to,
+    // once the game is gone.
+    ge::appchannel::detail::commentaryShutdown();
+
     if (rc.onShutdown) rc.onShutdown();
 
     // 🎯T92.2.2 Stop the ServerSession (close sockets, join threads) after the

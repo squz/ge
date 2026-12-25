@@ -28,10 +28,12 @@
 GE_SRC_COMMON := \
 	src/Context.cpp \
 	src/appchannel.cpp \
+	src/commentary.cpp \
+	src/commentary_commands.cpp \
+	src/commentary_detect.cpp \
+	src/commentary_picture.cpp \
 	src/review.cpp \
 	src/tts.cpp \
-	src/commentary.cpp \
-	src/commentary_detect.cpp \
 	src/peer_proof.cpp \
 	src/devupdate.cpp \
 	src/metrics.cpp \
@@ -94,7 +96,8 @@ GE_SRC_APPLE := \
 	src/MemoryFootprint_apple.mm \
 	src/SokolContext.mm \
 	src/render/RefreshRateBoost_apple.mm \
-	src/devupdate_stub.cpp
+	src/devupdate_stub.cpp \
+	src/commentary_ears_stub.cpp
 
 GE_SRC_ANDROID := \
 	src/FontLoader_android.cpp \
@@ -109,6 +112,7 @@ GE_SRC_ANDROID := \
 	src/log_android.cpp \
 	src/tts_android.cpp \
 	src/devupdate_android.cpp \
+	src/commentary_ears_android.cpp \
 	src/SokolContext_android.cpp \
 	src/render/RefreshRateBoost_android.cpp \
 	tools/sokol-dispatch/generated/ge_sokol_dispatch.c \
@@ -125,7 +129,8 @@ GE_SRC_WEB := \
 	src/effects_stub.cpp \
 	src/SokolContext_web.cpp \
 	src/render/RefreshRateBoost_web.cpp \
-	src/devupdate_stub.cpp
+	src/devupdate_stub.cpp \
+	src/commentary_ears_stub.cpp
 # 🎯T107: the sokol IMPL is NOT in libge on Android — it lives in
 # libgesokol-{gles,vk}.so. libge instead links the generated dispatch shim
 # (real sg_* → the table a backend .so installs). Apple keeps SOKOL_IMPL inline

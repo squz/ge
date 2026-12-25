@@ -614,6 +614,15 @@ void reviewDraw(const ge::Context& ctx, int pxW, int pxH) {
     drawAt(a.pill, proj, s.pillRect.x, s.pillRect.y, s.pillRect.w, s.pillRect.h);
 }
 
+float reviewCaptionTop() {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    // Its place outlives it: nothing is drawn, and so nothing is cleared, once
+    // the run has ended.
+    const bool showing = captionVisible(s, s.now()) && s.captionRect.h > 0.f;
+    return showing ? s.captionRect.y : 0.f;
+}
+
 bool reviewEvent(const SDL_Event& e) {
     State& s = st();
     std::lock_guard lk(s.mu);
@@ -727,11 +736,13 @@ nlohmann::json reviewCallForTest(const std::string& method, const nlohmann::json
     return method == "review_step" ? onStep(params) : onState(params);
 }
 
-void reviewLayoutForTest(la::float2 surface, const ge::Rect& pill, const ge::Rect buttons[5]) {
+void reviewLayoutForTest(la::float2 surface, const ge::Rect& pill, const ge::Rect buttons[5],
+                         const ge::Rect& caption) {
     State& s = st();
     std::lock_guard lk(s.mu);
     s.surface = surface;
     s.pillRect = pill;
+    s.captionRect = caption;
     for (int i = 0; i < kButtonCount; ++i) s.buttonRects[i] = buttons ? buttons[i] : ge::Rect{};
 }
 
@@ -743,6 +754,7 @@ namespace ge::appchannel::detail {
 void registerReview() {}
 bool reviewTick(const ge::Context&) { return false; }
 void reviewDraw(const ge::Context&, int, int) {}
+float reviewCaptionTop() { return 0.f; }
 bool reviewEvent(const SDL_Event&) { return false; }
 } // namespace ge::appchannel::detail
 

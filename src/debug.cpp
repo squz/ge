@@ -21,10 +21,13 @@
 #include "sokol_gfx.h"
 #include "ge_debug.h"  // sokol-shdc generated; -I via Module.mk
 
+#include <SDL3/SDL_timer.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -82,10 +85,22 @@ struct GpuState {
     bool    fontTried = false;
     bool    fontOk    = false;
     FontRef font;
+
+    // Text as last drawn, kept while it still says the same: setting it anew
+    // every frame costs milliseconds, in the frame time the HUD reports.
+    Sprite              hud;
+    const void*         hudOf = nullptr;  // the session it was set for
+    float               hudPpt = 0.0f;
+    std::uint64_t       hudAt = 0;
+    std::vector<Sprite> toast;
+    std::string         toastText;
+    float               toastPpt = 0.0f;
 };
 
+// Never destroyed: its sprites would be freed at exit, after the sprite
+// registry they report to.
 GpuState& gpu() {
-    static GpuState g;
+    static GpuState& g = *new GpuState;
     return g;
 }
 
@@ -94,6 +109,8 @@ struct HudState {
     int                          enabled = -1;  // -1 = env not latched yet
     HudAnchor                    anchor  = HudAnchor::TopRight;
     la::float2                   offsetPt{8.0f, 8.0f};
+    float                        maxWidthPt = 0.0f;
+    Rect                         drawnPt{};  // where it was last drawn
     std::function<std::string()> provider;
 };
 
@@ -116,6 +133,8 @@ struct SessionState {
     bool enableLatched = false;
 
     HudState hud;
+    bool hudDrawn    = false;  // by flush, this frame
+    bool everFlushed = false;
 
     std::vector<DebugVertex> lineVerts;
     std::vector<DebugVertex> triVerts;
@@ -233,7 +252,14 @@ std::string fpsLabel(const Context& ctx) {
 }
 
 constexpr la::float4 kHudBackColor{0.0f, 0.0f, 0.0f, 0.55f};
+constexpr std::uint64_t kHudEveryMs = 200;  // the HUD's figures change this often, to be read
 constexpr float      kHudPadPt = 4.0f;  // backing-box padding around the text
+constexpr float      kToastPt       = 17.0f;
+constexpr float      kToastPadPt    = 8.0f;
+constexpr float      kToastGapPt    = 4.0f;  // between lines
+constexpr float      kToastEdgePt   = 4.0f;   // from the edges and from what is next to it
+constexpr float      kToastLeastPt  = 40.0f;  // a line of it and its padding
+constexpr float      kToastMarginPt = 62.0f;  // above the safe area's bottom, clear of buttons there
 
 template <class V>
 void meshImpl(std::span<const V> verts, std::span<const uint16_t> idx,
@@ -441,9 +467,54 @@ bool hudEnabled() {
 
 void setHudEnabled(bool on) { st().hud.enabled = on ? 1 : 0; }
 
-void setHudPlacement(HudAnchor anchor, la::float2 offsetPt) {
-    st().hud.anchor   = anchor;
-    st().hud.offsetPt = offsetPt;
+void setHudPlacement(HudAnchor anchor, la::float2 offsetPt, float maxWidthPt) {
+    st().hud.anchor     = anchor;
+    st().hud.offsetPt   = offsetPt;
+    st().hud.maxWidthPt = maxWidthPt;
+}
+
+internal::Placed internal::placeHud(HudAnchor anchor, la::float2 offsetPt, float maxWidthPt, la::float2 textPt,
+                                    const Rect& safe) {
+    const bool custom = anchor == HudAnchor::Custom;
+    // As much margin on the far side as on the near one.
+    float room = custom ? safe.x + safe.w - offsetPt.x : safe.w - 2.0f * std::max(0.0f, offsetPt.x);
+    if (maxWidthPt > 0.0f) room = std::min(room, maxWidthPt);
+    room -= 2.0f * kHudPadPt;
+    Placed out;
+    if (room > 0.0f && textPt.x > room) out.scale = room / textPt.x;
+    const la::float2 box = textPt * out.scale + la::float2{2.0f * kHudPadPt, 2.0f * kHudPadPt};
+    const float right = safe.x + safe.w - box.x - offsetPt.x, bottom = safe.y + safe.h - box.y - offsetPt.y;
+    const float left = safe.x + offsetPt.x, top = safe.y + offsetPt.y;
+    switch (anchor) {
+        case HudAnchor::TopLeft:     out.box = {left, top, box.x, box.y}; break;
+        case HudAnchor::TopRight:    out.box = {right, top, box.x, box.y}; break;
+        case HudAnchor::BottomLeft:  out.box = {left, bottom, box.x, box.y}; break;
+        case HudAnchor::BottomRight: out.box = {right, bottom, box.x, box.y}; break;
+        case HudAnchor::Custom:      out.box = {offsetPt.x, offsetPt.y, box.x, box.y}; break;
+    }
+    return out;
+}
+
+internal::Placed internal::placeToast(la::float2 textPt, const Rect& safe, const Rect& hud, float below) {
+    float top = safe.y + kToastEdgePt, bottom = safe.y + safe.h - kToastMarginPt;
+    if (below > 0.0f) bottom = std::min(bottom, below - kToastEdgePt);
+    if (hud.h > 0.0f) {
+        if (hud.y + hud.h * 0.5f > safe.y + safe.h * 0.5f) bottom = std::min(bottom, hud.y - kToastEdgePt);
+        else top = std::max(top, hud.y + hud.h + kToastEdgePt);
+    }
+    // No room worth the name between them (a very low window): over the rest,
+    // where it can at least be read.
+    if (bottom - top < kToastLeastPt) {
+        top = safe.y;
+        bottom = std::max(safe.y + safe.h, top + 1.0f);
+    }
+    const float pad = 2.0f * kToastPadPt;
+    const float roomW = std::max(1.0f, safe.w - 2.0f * kToastEdgePt - pad), roomH = std::max(1.0f, bottom - top - pad);
+    Placed out;
+    if (textPt.x > 0.0f && textPt.y > 0.0f) out.scale = std::min({1.0f, roomW / textPt.x, roomH / textPt.y});
+    const la::float2 box = textPt * out.scale + la::float2{pad, pad};
+    out.box = {safe.x + (safe.w - box.x) * 0.5f, bottom - box.y, box.x, box.y};
+    return out;
 }
 
 void setHudProvider(std::function<std::string()> provider) {
@@ -476,12 +547,125 @@ std::string hudLabel(float dtSeconds, float fps, std::string_view extra) {
     return out;
 }
 
+namespace {
+
+bool ensureFont() {
+    auto& g = gpu();
+    if (!g.fontTried) {
+        g.fontTried = true;
+        try {
+            g.font   = resolveFont("system:monospace");
+            g.fontOk = true;
+        } catch (const std::exception& e) {
+            SPDLOG_WARN("ge::debug: no monospace font for text overlay: {}",
+                        e.what());
+        }
+    }
+    return g.fontOk;
+}
+
+// A translucent backing box from (x0, y0), px.
+void drawBack(const la::float4x4& px, float x0, float y0, float w, float h) {
+    const uint32_t bg = packAbgr(kHudBackColor);
+    const float x1 = x0 + w, y1 = y0 + h;
+    const DebugVertex box[6] = {
+        {x0, y0, 0, bg}, {x1, y0, 0, bg}, {x1, y1, 0, bg},
+        {x0, y0, 0, bg}, {x1, y1, 0, bg}, {x0, y1, 0, bg},
+    };
+    drawRun(gpu().tris, box, 6, px);
+}
+
+// The perf HUD strip. The font and the pipelines are ready.
+void drawHud(const Context& ctx) {
+    auto& h = st().hud;
+    const float ppt  = ctx.pixelsPerPt();
+    const Rect  full = ctx.fullRectInPts();
+    const la::float4x4 px = ortho::pixelOrtho(full.w * ppt, full.h * ppt);
+    auto& g = gpu();
+    const std::uint64_t now = SDL_GetTicks();
+    if (g.hud.isNull() || g.hudOf != &st() || g.hudPpt != ppt || now - g.hudAt >= kHudEveryMs) {
+        const std::string label =
+            hudLabel(ctx.frameTime(), ctx.fps(),
+                     h.provider ? h.provider() : std::string{});
+        g.hud = rasterizeText(label, g.font, kTextPt * ppt, kTextColor);
+        g.hudOf = &st();
+        g.hudPpt = ppt;
+        g.hudAt = now;
+    }
+    const Sprite& sp = g.hud;
+    if (sp.isNull()) return;
+    // Wider than its room, as on a phone held upright: drawn smaller, not cut.
+    const auto at = internal::placeHud(h.anchor, h.offsetPt, h.maxWidthPt,
+                                       {float(sp.width) / ppt, float(sp.height) / ppt}, ctx.uiSafeRectInPts());
+    h.drawnPt = at.box;
+    drawBack(px, at.box.x * ppt, at.box.y * ppt, at.box.w * ppt, at.box.h * ppt);
+    sp.draw(la::mul(px, frame(Rect{(at.box.x + kHudPadPt) * ppt, (at.box.y + kHudPadPt) * ppt,
+                                   float(sp.width) * at.scale, float(sp.height) * at.scale})));
+}
+
+// Lines of text over a backing box, centred near the bottom of the safe area.
+void drawToast(const Context& ctx, std::string_view text, float below) {
+    const float ppt  = ctx.pixelsPerPt();
+    const Rect  full = ctx.fullRectInPts();
+    const la::float4x4 px = ortho::pixelOrtho(full.w * ppt, full.h * ppt);
+    auto& g = gpu();
+    if (g.toastText != text || g.toastPpt != ppt) {
+        g.toast.clear();
+        g.toastText = text;
+        g.toastPpt = ppt;
+        while (!text.empty()) {
+            const auto nl = text.find('\n');
+            const std::string line(text.substr(0, nl));
+            text = nl == std::string_view::npos ? std::string_view{} : text.substr(nl + 1);
+            Sprite sp = line.empty() ? Sprite{} : rasterizeText(line, g.font, kToastPt * ppt, kTextColor);
+            if (!sp.isNull()) g.toast.push_back(std::move(sp));
+        }
+    }
+    if (g.toast.empty()) return;
+    const float gap = kToastGapPt * ppt;
+    float w = 0.0f, h = float(g.toast.size() - 1) * gap;
+    for (const Sprite& sp : g.toast) {
+        w = std::max(w, float(sp.width));
+        h += float(sp.height);
+    }
+    const auto at = internal::placeToast({w / ppt, h / ppt}, ctx.uiSafeRectInPts(),
+                                         hudEnabled() ? st().hud.drawnPt : Rect{}, below);
+    drawBack(px, at.box.x * ppt, at.box.y * ppt, at.box.w * ppt, at.box.h * ppt);
+    float y = (at.box.y + kToastPadPt) * ppt;
+    for (const Sprite& sp : g.toast) {
+        const float lw = float(sp.width) * at.scale, lh = float(sp.height) * at.scale;
+        sp.draw(la::mul(px, frame(Rect{(at.box.x + at.box.w * 0.5f) * ppt - lw * 0.5f, y, lw, lh})));
+        y += lh + gap * at.scale;
+    }
+}
+
+} // namespace
+
+void internal::drawOverlay(const Context& ctx, std::string_view toast, float toastBelow) {
+    internal::bindContext(ctx);
+    auto& s = st();
+    const bool hud = hudEnabled() && !s.hudDrawn;
+    s.hudDrawn = false;
+    if ((!hud && toast.empty()) || !ensureState() || !ensureFont()) return;
+    const Rect full = ctx.fullRectInPts();
+    const float ppt = ctx.pixelsPerPt();
+    // The game may have left either set for a part of the screen.
+    const int w = int(full.w * ppt + 0.5f), h = int(full.h * ppt + 0.5f);
+    sg_apply_viewport(0, 0, w, h, true);
+    sg_apply_scissor_rect(0, 0, w, h, true);
+    if (hud) drawHud(ctx);
+    if (!toast.empty()) drawToast(ctx, toast, toastBelow);
+}
+
+bool internal::everFlushed() { return st().everFlushed; }
+
 void flush(const Context& ctx, const la::float4x4& worldToClip) {
     // 🎯T174 flush targets its Context's session — re-bind so the free
     // functions and this draw agree even if the host missed a bind.
     internal::bindContext(ctx);
     auto& s = st();
     auto& g = gpu();
+    s.everFlushed = true;
     const bool showHud = hudEnabled();
     // Legacy bare FPS readout: overlay on, HUD not claiming the corner.
     const bool showFps = enabled() && !showHud;
@@ -525,16 +709,7 @@ void flush(const Context& ctx, const la::float4x4& worldToClip) {
         drawRun(g.lines, s.lineVerts.data(), int(s.lineVerts.size()), worldToClip);
 
     if (!s.texts.empty() || showFps || showHud) {
-        if (!g.fontTried) {
-            g.fontTried = true;
-            try {
-                g.font   = resolveFont("system:monospace");
-                g.fontOk = true;
-            } catch (const std::exception& e) {
-                SPDLOG_WARN("ge::debug: no monospace font for text overlay: {}",
-                            e.what());
-            }
-        }
+        ensureFont();
         if (g.fontOk) {
             const float ppt  = ctx.pixelsPerPt();
             const Rect  full = ctx.fullRectInPts();
@@ -567,38 +742,8 @@ void flush(const Context& ctx, const la::float4x4& worldToClip) {
             // translucent backing box, at the imperative placement (which
             // the game may have re-set this very frame).
             if (showHud) {
-                auto& h = s.hud;
-                const std::string label =
-                    hudLabel(ctx.frameTime(), ctx.fps(),
-                             h.provider ? h.provider() : std::string{});
-                Sprite sp = rasterizeText(label, g.font, sizePx, kTextColor);
-                if (!sp.isNull()) {
-                    const float padPx = kHudPadPt * ppt;
-                    const float boxW  = float(sp.width) + 2.0f * padPx;
-                    const float boxH  = float(sp.height) + 2.0f * padPx;
-                    const float surW  = full.w * ppt;
-                    const float surH  = full.h * ppt;
-                    const la::float2 offPx = h.offsetPt * ppt;
-                    la::float2 boxPos;  // top-left of the backing box, px
-                    switch (h.anchor) {
-                        case HudAnchor::TopLeft:     boxPos = offPx; break;
-                        case HudAnchor::TopRight:    boxPos = {surW - boxW - offPx.x, offPx.y}; break;
-                        case HudAnchor::BottomLeft:  boxPos = {offPx.x, surH - boxH - offPx.y}; break;
-                        case HudAnchor::BottomRight: boxPos = {surW - boxW - offPx.x, surH - boxH - offPx.y}; break;
-                        case HudAnchor::Custom:      boxPos = offPx; break;
-                    }
-                    const uint32_t bg = packAbgr(kHudBackColor);
-                    const float x0 = boxPos.x, y0 = boxPos.y;
-                    const float x1 = x0 + boxW, y1 = y0 + boxH;
-                    const DebugVertex box[6] = {
-                        {x0, y0, 0, bg}, {x1, y0, 0, bg}, {x1, y1, 0, bg},
-                        {x0, y0, 0, bg}, {x1, y1, 0, bg}, {x0, y1, 0, bg},
-                    };
-                    drawRun(g.tris, box, 6, px);
-                    const Rect rect{x0 + padPx, y0 + padPx,
-                                    float(sp.width), float(sp.height)};
-                    sp.draw(la::mul(px, frame(rect)));
-                }
+                drawHud(ctx);
+                s.hudDrawn = true;
             }
         }
     }

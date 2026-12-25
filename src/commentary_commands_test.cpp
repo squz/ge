@@ -1,0 +1,811 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+//
+// Spoken play-test commands: what is one and what is talk
+// (commentary_commands.h), what reaches the Mac when a burst is a command
+// and when it is a note (commentary.cpp, through commentary_testing.h), the
+// registration API, and the pictures a command takes.
+
+#include <doctest.h>
+
+#ifndef NDEBUG
+
+#include <ge/appchannel.h>
+#include <ge/commentary.h>
+
+#include "appchannel_internal.h"
+#include "commentary_commands.h"
+#include "commentary_ears.h"
+#include "commentary_picture.h"
+#include "commentary_testing.h"
+#include "render/ScreenshotBridge.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <future>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace cmd = ge::commentary::spoken;
+namespace pic = ge::commentary::picture;
+using Verdict = cmd::Judge::Verdict;
+
+namespace {
+
+std::vector<cmd::Phrase> phrases() {
+    std::vector<cmd::Phrase> out;
+    for (const auto& c : ge::commentary::commands())
+        for (const auto& p : c.phrases) out.push_back({c.id, p, cmd::spelt(p), c.disruptive});
+    return out;
+}
+
+std::string toast() { return ge::appchannel::detail::commentaryToast(); }
+
+std::string commandIn(const std::string& words) {
+    static const auto all = phrases();
+    const cmd::Phrase* p = cmd::match(all, words);
+    return p ? p->id : "";
+}
+
+// A buzz with the pitch and level of a speaking voice, or silence.
+std::vector<std::int16_t> sound(int ms, bool voice) {
+    std::vector<std::int16_t> out(std::size_t(ms) * 16);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const double t = double(i) / 16000.0;
+        double v = 0;
+        for (int h = 1; h <= 8; ++h) v += std::sin(2 * 3.14159265 * 130 * h * t) / h;
+        out[i] = std::int16_t(voice ? v * 5000 : double(i % 7) - 3);
+    }
+    return out;
+}
+
+// A listen whose Mac and recogniser are this test.
+struct Rig {
+    struct Push {
+        std::string method;
+        nlohmann::json p;
+    };
+    std::vector<Push> sent;
+    int burst = 0, ended = 0, cancelled = 0;
+    std::size_t fed = 0;
+    std::vector<std::string> leaning;
+    bool there = true, starts = true;
+    std::function<void()> asked = [] {};  // at every call to the recogniser
+
+    explicit Rig(bool ears = true) : there(ears) {
+        ge::commentary::testing::listen(
+            [this](const std::string& m, nlohmann::json p) { sent.push_back({m, std::move(p)}); },
+            {[this](std::string&) { asked(); return there; },
+             [this](int id, const std::vector<std::string>& say) { asked(); burst = id; leaning = say; return starts; },
+             [this](int, const std::int16_t*, std::size_t n) { asked(); fed += n; }, [this](int) { asked(); ++ended; },
+             [this](int) { asked(); ++cancelled; }});
+        hear(1000, false);
+        sent.clear();
+    }
+    ~Rig() { ge::commentary::testing::stop(); }
+
+    void hear(int ms, bool voice) {
+        const auto pcm = sound(ms, voice);
+        ge::commentary::testing::hear(pcm.data(), pcm.size());
+    }
+    void words(const std::string& w, bool last = false) {
+        ge::commentary::ears::heard(burst, {w}, last);
+        ge::commentary::testing::settled();
+    }
+    // The whole of a spoken command, run.
+    void command(const std::string& w) {
+        hear(900, true);
+        words(w);
+        hear(1000, false);
+        frame();
+    }
+    // The run loop's pass; `state` is the game's slice.
+    void frame(nlohmann::json state = {{"speed", 12}}) {
+        ge::appchannel::detail::commentaryFrame([&](const std::string& n) { return n == "commentary" ? state : nlohmann::json(); });
+    }
+    std::string order() const {
+        std::string out;
+        for (const Push& x : sent) {
+            const std::string one = x.method == "mic" ? "a" : x.method == "mic_context" ? "c"
+                                  : x.method == "mic_speech" ? (x.p["on"].get<bool>() ? "(" : ")") : "?";
+            if (out.empty() || one != "a" || out.back() != 'a') out += one;
+        }
+        return out;
+    }
+    int frames() const {
+        return int(std::count_if(sent.begin(), sent.end(), [](const Push& x) { return x.method == "mic"; }));
+    }
+};
+
+} // namespace
+
+TEST_CASE("commentary commands: the whole of what was said, however it is dressed") {
+    CHECK(commandIn("take a screenshot") == "screenshot");
+    CHECK(commandIn("Take a screenshot.") == "screenshot");
+    CHECK(commandIn("Okay, take a screen shot please") == "screenshot");
+    CHECK(commandIn("um can you take the screenshot now") == "screenshot");
+    CHECK(commandIn("Show game stats") == "stats_show");
+    CHECK(commandIn("show me the stats") == "stats_show");
+    CHECK(commandIn("hide the game stats") == "stats_hide");
+    CHECK(commandIn("Pause the game!") == "pause");
+    CHECK(commandIn("un-pause the game") == "resume");
+    CHECK(commandIn("slow-motion") == "slow");
+    CHECK(commandIn("What can I say?") == "help");
+}
+
+TEST_CASE("commentary commands: talk that holds a command's words is a note") {
+    for (const char* talk : {
+             "", "okay", "please", "we could take a screenshot of that", "take a screenshot of the bridge",
+             "I took a screenshot", "the stats are wrong", "show game stats in the corner", "pause",
+             "the game should pause when I hit the wall", "pause the game when I die", "slow", "it feels like slow motion",
+             "the normal speed is too slow", "resume", "that was a normal speed bump", "go", "next", "the next frame is late",
+             "mute", "stop", "I can't show game stats", "so pause the game", "and pause the game", "right, pause the game",
+             "you can pause the game", "can pause the game", "pause the game again"})
+        CHECK_MESSAGE(commandIn(talk) == "", talk);
+}
+
+TEST_CASE("commentary commands: numbers compare however they are written") {
+    CHECK(cmd::spelt("go to level three") == cmd::spelt("Go to level 3"));
+    CHECK(cmd::spelt("go to level three") != cmd::spelt("go to level four"));
+}
+
+TEST_CASE("commentary commands: the engine's phrases are distinct and unshared") {
+    const auto all = phrases();
+    for (const auto& a : all) {
+        CHECK_MESSAGE(cmd::distinct(a.text), a.text);
+        CHECK_MESSAGE(cmd::match(all, a.text)->id == a.id, a.text);
+    }
+}
+
+TEST_CASE("commentary commands: a misheard command is taken for the one it is nearest to") {
+    const auto all = phrases();
+    const auto id = [&](const char* words) {
+        const cmd::Phrase* p = cmd::nearest(all, words);
+        return p ? p->id : std::string{};
+    };
+    // As an Android phone wrote it.
+    CHECK(id("Hi debug drawing") == "debug_hide");
+    CHECK(id("Paused the game") == "pause");
+    CHECK(id("Pause again") == "");
+    CHECK(id("Pose the game") == "");
+    // Short remarks that only sound a little like one.
+    for (const char* talk : {"Nice stats", "Low stats", "That game", "Great game", "Next time", "Slow down",
+                             "Good speed", "Some picture", "Show me", "The stats are wrong"})
+        CHECK_MESSAGE(id(talk) == "", talk);
+    // Two letters off in a short phrase, or in the word that says what is
+    // wanted, is another remark.
+    std::vector<cmd::Phrase> game;
+    for (const char* p : {"give me boost", "give me wings", "go to lava", "next stage", "go to the next stage"})
+        game.push_back({p, p, cmd::spelt(p)});
+    CHECK(cmd::nearest(game, "give me boosts") == &game[0]);
+    for (const char* talk : {"Give me a boat", "give me a bolt", "give me things", "go to live", "go to left", "next page",
+                             "go to the next page", "go to the next place"})
+        CHECK_MESSAGE(cmd::nearest(game, talk) == nullptr, talk);
+    // As near to one command as to another: neither.
+    const std::vector<cmd::Phrase> two{{"a", "", "gotolevela"}, {"b", "", "gotolevelb"}};
+    CHECK(cmd::nearest(two, "go to level c") == nullptr);
+    // Only once the recogniser has written its last: "go to la" is half of
+    // more than one command.
+    cmd::Judge j;
+    j.begin(400);
+    j.words({"hide stat"}, false);
+    for (int i = 0; i < 70; ++i) j.audio(false);
+    CHECK(j.verdict(all, 0) == Verdict::Waiting);
+    j.ended(10);
+    CHECK(j.verdict(all, 11) == Verdict::Waiting);
+    j.words({}, true);
+    CHECK(j.verdict(all, 12) == Verdict::Command);
+    CHECK(j.command(all)->id == "stats_hide");
+}
+
+TEST_CASE("commentary judge: a command waits for quiet, not for the end") {
+    const auto all = phrases();
+    cmd::Judge j;
+    j.begin(400);
+    j.words({"take a screenshot"}, false);
+    for (int i = 0; i < 29; ++i) j.audio(false);
+    CHECK(j.verdict(all, 0) == Verdict::Waiting);
+    j.audio(false);
+    CHECK(j.verdict(all, 0) == Verdict::Command);
+    // More words before the quiet: talk.
+    j.begin(400);
+    j.words({"take a screenshot"}, false);
+    for (int i = 0; i < 20; ++i) j.audio(false);
+    j.audio(true);
+    j.words({"take a screenshot of the bridge"}, false);
+    for (int i = 0; i < 40; ++i) j.audio(false);
+    CHECK(j.verdict(all, 0) == Verdict::Waiting);
+    j.ended(1000);
+    CHECK(j.verdict(all, 1000 + cmd::Judge::kAnswerMs - 1) == Verdict::Waiting);
+    CHECK(j.verdict(all, 1000 + cmd::Judge::kAnswerMs) == Verdict::Note);
+    j.words({}, true);
+    CHECK(j.verdict(all, 1001) == Verdict::Note);
+}
+
+TEST_CASE("commentary judge: the recogniser's second thoughts count once it has finished") {
+    const auto all = phrases();
+    cmd::Judge j;
+    j.begin(400);
+    j.words({"high stats", "hide stats", "hi stats"}, false);
+    for (int i = 0; i < 60; ++i) j.audio(false);
+    CHECK(j.verdict(all, 0) == Verdict::Waiting);
+    j.ended(10);
+    CHECK(j.verdict(all, 11) == Verdict::Waiting);
+    j.words({"high stats", "hide stats", "hi stats"}, true);
+    CHECK(j.verdict(all, 12) == Verdict::Command);
+    CHECK(j.command(all)->id == "stats_hide");
+    CHECK(j.heard() == "high stats");
+    CHECK(j.readings() == "\"high stats\", \"hide stats\", \"hi stats\"");
+    // A last answer with nothing in it leaves what was written before.
+    j.begin(400);
+    j.words({"hide stats"}, false);
+    j.ended(10);
+    j.words({}, true);
+    CHECK(j.command(all)->id == "stats_hide");
+}
+
+TEST_CASE("commentary judge: a command that costs the player waits until the speaker has finished") {
+    const std::vector<cmd::Phrase> all{{"restart", "restart the game", cmd::spelt("restart the game"), true}};
+    cmd::Judge j;
+    j.begin(400);
+    j.words({"restart the game"}, false);
+    for (int i = 0; i < 60; ++i) j.audio(false);
+    CHECK(j.verdict(all, 0) == Verdict::Waiting);
+    // "... takes too long": the pause was not the end.
+    j.audio(true);
+    j.words({"restart the game takes too long"}, false);
+    j.ended(5);
+    j.words({}, true);
+    CHECK(j.verdict(all, 6) == Verdict::Note);
+    j.begin(400);
+    j.words({"restart the game"}, false);
+    j.ended(5);
+    CHECK(j.verdict(all, 5) == Verdict::Command);
+}
+
+TEST_CASE("commentary judge: long talk and a broken recogniser are notes") {
+    const auto all = phrases();
+    cmd::Judge j;
+    j.begin(500);
+    for (int i = 0; i < (cmd::Judge::kMostMs - 500) / 10 - 1; ++i) j.audio(true);
+    CHECK(j.verdict(all, 0) == Verdict::Waiting);
+    j.audio(true);
+    CHECK(j.verdict(all, 0) == Verdict::Note);
+    // It wrote the command, then broke: the command stands.
+    j.begin(500);
+    j.words({"pause the game"}, false);
+    j.failed();
+    j.ended(5);
+    CHECK(j.verdict(all, 5) == Verdict::Command);
+    j.begin(500);
+    j.failed();
+    j.ended(5);
+    CHECK(j.verdict(all, 5) == Verdict::Note);
+}
+
+TEST_CASE("commentary: a spoken command runs at once and none of it is sent") {
+    int ran = 0;
+    REQUIRE(ge::commentary::addCommand({"test_go", {"go to the lava"}, [&] { ++ran; return "At the lava"; }}));
+    {
+        Rig rig;
+        rig.hear(1200, true);
+        CHECK(rig.burst > 0);
+        CHECK(rig.fed >= 1200 * 16);  // from before the voice was noticed
+        CHECK(std::find(rig.leaning.begin(), rig.leaning.end(), "go to the lava") != rig.leaning.end());
+        rig.frame();
+        rig.words("go to");
+        rig.words("Go to lava");
+        CHECK(rig.sent.empty());
+        rig.hear(290, false);
+        rig.frame();
+        CHECK(ran == 0);
+        rig.hear(60, false);
+        rig.frame();
+        CHECK(ran == 1);
+        CHECK(toast() == "At the lava");
+        CHECK(rig.cancelled == 1);
+        // Not its tail either, and it runs once.
+        rig.words("go to lava", true);
+        rig.hear(2000, false);
+        rig.frame();
+        CHECK(ran == 1);
+        CHECK(rig.order() == "");
+
+        // The next note says what was done, dated from when it was said.
+        rig.hear(1500, true);
+        rig.frame();
+        rig.words("the car is too fast here");
+        rig.hear(900, false);
+        rig.words("", true);
+        CHECK(rig.order() == "(ca)");
+        const auto& state = rig.sent[1].p["state"];
+        CHECK(state["speed"] == 12);
+        CHECK(state["Voice commands"].get<std::string>().find("go to the lava") != std::string::npos);
+        CHECK(rig.sent[1].p["t_ms"] == rig.sent[0].p["t_ms"]);
+        CHECK(rig.frames() >= 15);
+        // Told again until the note's picture is asked for, and then not.
+        nlohmann::json out;
+        CHECK_FALSE(ge::appchannel::detail::commentaryPicture({{"format", "jpeg"}, {"max_side", 480}}, out));
+        rig.sent.clear();
+        rig.hear(1500, true);
+        rig.frame();
+        rig.hear(900, false);
+        rig.words("", true);
+        REQUIRE(rig.order() == "(ca)");
+        CHECK_FALSE(rig.sent[1].p["state"].contains("Voice commands"));
+    }
+    ge::commentary::removeCommand("test_go");
+}
+
+TEST_CASE("commentary: a note loses nothing to the wait, and keeps its times") {
+    Rig rig;
+    // Talk has gaps between words; without any, the detector takes it for the room.
+    const auto talk = [&](int words) {
+        for (int i = 0; i < words; ++i) {
+            rig.hear(400, true);
+            rig.hear(100, false);
+        }
+    };
+    talk(2);
+    CHECK(rig.sent.empty());
+    talk(7);  // past any command: it goes out as it is said from here
+    CHECK(rig.order() == "(a");
+    rig.hear(1000, false);
+    CHECK(rig.order() == "(a)");
+    std::int64_t next = rig.sent.front().p["t_ms"];
+    std::uint64_t seq = 0;
+    for (const auto& x : rig.sent) {
+        if (x.method != "mic") continue;
+        CHECK(x.p["t_ms"] == next);
+        CHECK(x.p["seq"] == seq++);
+        next += 100;
+    }
+    CHECK(rig.sent.back().p["t_ms"] == next);
+    CHECK(rig.frames() >= 45);
+}
+
+TEST_CASE("commentary: the device reading a step aloud neither commands the game nor cuts off what was said") {
+    Rig rig;
+    rig.hear(1000, true);
+    rig.words("the corner is");
+    // Review mode starts to speak: "Pause the game."
+    const int before = rig.burst;
+    ge::appchannel::detail::commentaryHearForTest(sound(1000, true), 1, true);
+    ge::commentary::testing::settled();
+    CHECK(rig.burst == before);
+    CHECK(rig.ended == 1);
+    rig.words("the corner is slippery", true);
+    ge::appchannel::detail::commentaryHearForTest(sound(10, false), 1, true);
+    CHECK(rig.order() == "(a)");
+    ge::appchannel::detail::commentaryHearForTest(sound(10, false), 1, false);
+}
+
+TEST_CASE("commentary: speaking again before the last burst is settled loses neither") {
+    Rig rig;
+    rig.hear(800, true);
+    rig.hear(900, false);
+    CHECK(rig.ended == 1);
+    CHECK(rig.sent.empty());
+    rig.hear(800, true);
+    CHECK(rig.order() == "(a)");
+    rig.hear(900, false);
+    rig.words("too slippery", true);
+    CHECK(rig.order() == "(a)(a)");
+}
+
+TEST_CASE("commentary: with no recogniser everything is a note, as before") {
+    Rig rig(false);
+    rig.hear(600, true);
+    CHECK(rig.order() == "(a");
+    rig.hear(1000, false);
+    CHECK(rig.order() == "(a)");
+}
+
+TEST_CASE("commentary: a recogniser that keeps failing is rested, and says so") {
+    Rig rig;
+    for (int i = 0; i < 3; ++i) {
+        rig.hear(600, true);
+        ge::commentary::ears::failed(rig.burst, 11);
+        rig.hear(1000, false);
+    }
+    CHECK(rig.order() == "(a)(a)(a)");
+    CHECK(toast().find("not working") != std::string::npos);
+    const int burst = rig.burst;
+    rig.sent.clear();
+    rig.hear(600, true);
+    CHECK(rig.burst == burst);
+    CHECK(rig.order() == "(a");
+}
+
+TEST_CASE("commentary: time a command changed is given back when nobody is listening") {
+    {
+        Rig rig;
+        rig.hear(800, true);
+        rig.words("pause the game");
+        rig.hear(400, false);
+        rig.frame();
+        CHECK(ge::appchannel::detail::timeControl().paused);
+        ge::commentary::setMuted(true);
+        rig.frame();
+        CHECK_FALSE(ge::appchannel::detail::timeControl().paused);
+        ge::commentary::setMuted(false);
+    }
+    CHECK(ge::appchannel::detail::timeControl().speed == 1.f);
+}
+
+TEST_CASE("commentary: what addCommand refuses, and replacing one of the engine's") {
+    using ge::commentary::addCommand;
+    const auto run = [] { return std::string(); };
+    const std::size_t before = ge::commentary::commands().size();
+    CHECK_FALSE(addCommand({"", {"go to lava"}, run}));
+    CHECK_FALSE(addCommand({"x", {"go to lava"}, nullptr}));
+    CHECK_FALSE(addCommand({"x", {}, run}));
+    CHECK_FALSE(addCommand({"x", {"go to lava", "lava"}, run}));
+    CHECK_FALSE(addCommand({"x", {"Pause the game, please"}, run}));
+    CHECK(ge::commentary::commands().size() == before);
+
+    const auto all = ge::commentary::commands();
+    const auto pause = *std::find_if(all.begin(), all.end(), [](const auto& c) { return c.id == "pause"; });
+    CHECK(addCommand({"pause", {"hold everything"}, run}));
+    CHECK(ge::commentary::commands().size() == before);
+    CHECK(addCommand(pause));
+}
+
+TEST_CASE("commentary: the recogniser is asked with no lock held, and not on the thread that brings the audio") {
+    Rig rig;
+    std::atomic<int> calls{0}, onCaller{0}, blocked{0};
+    const auto caller = std::this_thread::get_id();
+    rig.asked = [&] {
+        ++calls;
+        if (std::this_thread::get_id() == caller) ++onCaller;
+        // What the game thread and the recogniser's own do meanwhile.
+        auto other = std::make_shared<std::promise<void>>();
+        auto done = other->get_future();
+        std::thread([other] { ge::commentary::status(); other->set_value(); }).detach();
+        if (done.wait_for(std::chrono::seconds(2)) != std::future_status::ready) ++blocked;
+    };
+    rig.hear(300, true);
+    rig.words("take a");
+    rig.hear(900, false);
+    rig.words("", true);
+    rig.asked = [] {};
+    CHECK(calls > 10);
+    CHECK(onCaller == 0);
+    CHECK(blocked == 0);
+    CHECK(rig.ended == 1);
+    CHECK(rig.cancelled == 1);
+}
+
+TEST_CASE("commentary: a recogniser that will not start leaves a note") {
+    Rig rig;
+    rig.starts = false;
+    rig.hear(900, true);
+    rig.hear(1000, false);
+    CHECK(rig.order() == "(a)");
+}
+
+TEST_CASE("commentary: once a command is removed or replaced its handler is not running and will not") {
+    using ge::commentary::addCommand;
+    for (const bool replace : {false, true}) {
+        auto state = std::make_unique<std::atomic<bool>>(true);
+        std::atomic<bool>* alive = state.get();
+        std::promise<void> in, out;
+        std::atomic<bool> finished{false};
+        REQUIRE(addCommand({"test_slow", {"take your time"}, [&, alive] {
+            in.set_value();
+            out.get_future().wait();
+            finished = alive->load();
+            return std::string("done");
+        }}));
+        Rig rig;
+        rig.hear(900, true);
+        rig.words("take your time");
+        rig.hear(400, false);
+        std::atomic<bool> gone{false};
+        std::thread remover([&] {
+            in.get_future().wait();
+            if (replace) addCommand({"test_slow", {"take your time"}, [] { return std::string(); }});
+            else ge::commentary::removeCommand("test_slow");
+            gone = true;
+            state->store(false);
+        });
+        std::thread release([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            CHECK_FALSE(gone);
+            out.set_value();
+        });
+        rig.frame();
+        release.join();
+        remover.join();
+        CHECK(finished);
+        ge::commentary::removeCommand("test_slow");
+    }
+}
+
+TEST_CASE("commentary: a handler may take itself away, and what it held may do the same") {
+    struct Screen {
+        ~Screen() { ge::commentary::removeCommand("test_other"); }
+    };
+    using ge::commentary::addCommand;
+    const std::size_t before = ge::commentary::commands().size();
+    REQUIRE(addCommand({"test_other", {"another one"}, [] { return std::string(); }}));
+    REQUIRE(addCommand({"test_self", {"close this screen"}, [s = std::make_shared<Screen>()] {
+        ge::commentary::removeCommand("test_self");
+        return std::string("closed");
+    }}));
+    Rig rig;
+    rig.command("close this screen");
+    CHECK(toast() == "closed");
+    CHECK(ge::commentary::commands().size() == before);
+    // The same with nothing else holding it.
+    for (const bool replace : {false, true}) {
+        REQUIRE(addCommand({"test_other", {"another one"}, [] { return std::string(); }}));
+        REQUIRE(addCommand({"test_self", {"close this screen"}, [s = std::make_shared<Screen>()] { return std::string(); }}));
+        if (replace) CHECK(addCommand({"test_self", {"close this screen"}, [] { return std::string(); }}));
+        ge::commentary::removeCommand("test_self");
+        CHECK(ge::commentary::commands().size() == before);
+    }
+}
+
+TEST_CASE("commentary: when the game ends its commands go with it, heard or not") {
+    int ran = 0;
+    const std::size_t before = ge::commentary::commands().size();
+    const auto held = std::make_shared<int>(0);
+    REQUIRE(ge::commentary::addCommand({"test_go", {"go to the lava"}, [&ran, held] { ++ran; return std::string(); }}));
+    REQUIRE(ge::commentary::addCommand({"pause", {"hold everything"}, [&ran] { ++ran; return std::string(); }}));
+    Rig rig;
+    rig.command("slow motion");
+    CHECK(ge::appchannel::detail::timeControl().speed < 1.f);
+    rig.hear(900, true);
+    rig.words("go to the lava");
+    rig.hear(400, false);
+    rig.hear(900, true);
+    rig.words("hold everything");
+    rig.hear(400, false);  // both heard, and the run loop ends before its next pass
+    ge::appchannel::detail::commentaryShutdown();
+    CHECK(held.use_count() == 1);
+    CHECK(ge::commentary::commands().size() == before);
+    CHECK(commandIn("pause the game") == "pause");
+    CHECK(ge::appchannel::detail::timeControl().speed == 1.f);
+    rig.frame();
+    CHECK(ran == 0);
+    CHECK_FALSE(ge::appchannel::detail::timeControl().paused);
+    CHECK(toast() == "");
+    CHECK_FALSE(ge::commentary::listening());
+}
+
+TEST_CASE("commentary: what was done is told until a note has really carried it") {
+    Rig rig;
+    rig.command("normal speed");
+    // The next burst takes the game's state while it is judged, and turns out
+    // to be a command: that state goes nowhere.
+    rig.hear(900, true);
+    rig.frame();
+    rig.words("take it easy, no: next frame");
+    rig.words("next frame");
+    rig.hear(1000, false);
+    rig.frame();
+    CHECK(rig.order() == "");
+    nlohmann::json out;
+    ge::appchannel::detail::commentaryPicture({{"format", "jpeg"}, {"max_side", 480}}, out);
+    rig.hear(900, true);
+    rig.frame();
+    rig.words("too slippery");
+    rig.hear(1000, false);
+    rig.words("", true);
+    REQUIRE(rig.order() == "(ca)");
+    const std::string told = rig.sent[1].p["state"].value("Voice commands", std::string{});
+    CHECK(told.find("normal speed") != std::string::npos);
+    CHECK(told.find("next frame") != std::string::npos);
+    rig.command("normal speed");
+}
+
+TEST_CASE("commentary: every command says what it did, whoever registered it") {
+    const auto all = ge::commentary::commands();
+    const auto engine = [&](const char* id) {
+        return *std::find_if(all.begin(), all.end(), [&](const auto& c) { return c.id == id; });
+    };
+    // Each can be handed back as it was given.
+    for (const auto& c : all) {
+        REQUIRE_MESSAGE(bool(c.run), c.id);
+        CHECK_MESSAGE(ge::commentary::addCommand(c), c.id);
+    }
+    Rig rig;
+    REQUIRE(ge::commentary::addCommand({"help", {"what can I say"}, [] { return std::string("Ask the driver"); }}));
+    rig.command("what can I say");
+    CHECK(toast() == "Ask the driver");
+    REQUIRE(ge::commentary::addCommand(engine("help")));
+    // A list is shown five lines at a time, all of them in turn.
+    rig.command("what can I say");
+    const std::string list = toast();
+    CHECK(list.find("take a screenshot") != std::string::npos);
+    CHECK(std::count(list.begin(), list.end(), '\n') < 5);
+    ge::commentary::toast("a\nb\nc\nd\ne\nf", 0.15f);
+    CHECK(toast() == "a\nb\nc\nd\ne   (1 of 2)");
+    SDL_Delay(200);
+    CHECK(toast() == "f   (2 of 2)");
+    SDL_Delay(150);
+    CHECK(toast() == "");
+
+    // Paused by voice, and the microphone turned off: both are said.
+    rig.command("pause the game");
+    rig.command("microphone off");
+    CHECK(toast().find("Microphone off") != std::string::npos);
+    CHECK(toast().find("Normal speed") != std::string::npos);
+    ge::commentary::setMuted(false);
+}
+
+TEST_CASE("commentary: whatever is to be seen or done wakes a game that draws on demand") {
+    REQUIRE(SDL_InitSubSystem(SDL_INIT_EVENTS));
+    Rig rig;
+    const auto woken = [] {
+        bool any = false;
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) any |= e.type == SDL_EVENT_USER && e.user.code == ge::Context::kRedrawEventCode;
+        return any;
+    };
+    woken();
+    CHECK_FALSE(woken());
+    ge::commentary::toast("Saved");
+    CHECK(woken());
+    for (int i = 0; i < 3; ++i) {
+        rig.hear(600, true);
+        CHECK_FALSE(woken());
+        ge::commentary::ears::failed(rig.burst, 11);
+        rig.hear(1000, false);
+    }
+    CHECK(woken());
+    SDL_QuitSubSystem(SDL_INIT_EVENTS);
+}
+
+TEST_CASE("commentary: the run loop is told to draw for every command it ran, shown anew or not") {
+    Rig rig;
+    const auto hearOnly = [&](const std::string& w) {
+        rig.hear(900, true);
+        rig.words(w);
+        rig.hear(1000, false);
+    };
+    const auto tick = [] { return ge::appchannel::detail::commentaryTick(); };
+    hearOnly("next frame");
+    CHECK(tick());
+    CHECK_FALSE(tick());  // nothing new, nothing to draw
+    const std::string shown = toast();
+    hearOnly("next frame");
+    CHECK(tick());  // the same words on screen, but a frame to step
+    CHECK(toast() == shown);
+    CHECK_FALSE(tick());
+    ge::appchannel::detail::commentaryShutdown();
+}
+
+TEST_CASE("commentary: what a command's handler held is let go with no lock held") {
+    // A destructor that waits for another thread's command call: held under
+    // either lock, that thread never gets in.
+    struct Screen {
+        std::shared_ptr<std::atomic<int>> blocked;
+        ~Screen() {
+            auto done = std::make_shared<std::promise<void>>();
+            auto in = done->get_future();
+            std::thread([done] {
+                ge::commentary::removeCommand("test_elsewhere");
+                done->set_value();
+            }).detach();
+            if (in.wait_for(std::chrono::seconds(2)) != std::future_status::ready) ++*blocked;
+        }
+    };
+    const auto blocked = std::make_shared<std::atomic<int>>(0);
+    const auto add = [&](const char* id, const char* say) {
+        auto screen = std::make_shared<Screen>();
+        screen->blocked = blocked;
+        return ge::commentary::addCommand({id, {say}, [screen] { return std::string(); }});
+    };
+    const auto plain = [] { return std::string(); };
+    REQUIRE(add("test_held", "close this screen"));
+    ge::commentary::removeCommand("test_held");
+    CHECK(*blocked == 0);  // removed
+    REQUIRE(add("test_held", "close this screen"));
+    REQUIRE(ge::commentary::addCommand({"test_held", {"close this screen"}, plain}));
+    CHECK(*blocked == 0);  // replaced
+    REQUIRE(add("test_held", "close this screen"));
+    ge::appchannel::detail::commentaryShutdown();
+    CHECK(*blocked == 0);  // at the game's end
+    Rig rig;  // a listen of its own: the end of the game closes the microphone
+    const std::size_t before = ge::commentary::commands().size();
+    auto screen = std::make_shared<Screen>();
+    screen->blocked = blocked;
+    REQUIRE(ge::commentary::addCommand({"test_self", {"go to the lava"}, [screen] {
+        ge::commentary::removeCommand("test_self");
+        return std::string();
+    }}));
+    screen.reset();
+    rig.command("go to the lava");
+    CHECK(ge::commentary::commands().size() == before);  // it ran
+    CHECK(*blocked == 0);  // gone by its own handler
+}
+
+TEST_CASE("commentary: a command the game got to too late is not sprung on the player") {
+    int ran = 0;
+    REQUIRE(ge::commentary::addCommand({"test_go", {"go to the lava"}, [&ran] { ++ran; return std::string(); }}));
+    {
+        Rig rig;
+        const auto hearThenFrame = [&](std::uint64_t ago) {
+            rig.hear(900, true);
+            rig.words("go to the lava");
+            rig.hear(1000, false);
+            ge::commentary::testing::ageHeard(ago);
+            rig.frame();
+        };
+        hearThenFrame(4000);  // late, and not too late
+        CHECK(ran == 1);
+        hearThenFrame(5001);
+        CHECK(ran == 1);
+        CHECK(toast().find("Too late for \"go to the lava\"") != std::string::npos);
+    }
+    ge::commentary::removeCommand("test_go");
+}
+
+TEST_CASE("commentary: a step stays pending, so a frame is drawn, until a frame has run it") {
+    Rig rig;
+    ge::Context ctx(64, 64, ge::DeviceClass::Desktop, ":memory:", "");
+    CHECK_FALSE(ge::appchannel::detail::stepPending(ctx));
+    rig.command("next frame");
+    CHECK(ge::appchannel::detail::stepPending(ctx));
+    CHECK(ge::appchannel::applyTimeControl(ctx, 0.5f) > 0.f);
+    CHECK_FALSE(ge::appchannel::detail::stepPending(ctx));
+    ge::appchannel::detail::commentaryShutdown();
+}
+
+TEST_CASE("commentary: a capture cancelled as it is armed leaves nothing armed") {
+    // A picture an earlier case asked for may still be waiting for a frame.
+    ge::appchannel::detail::commentaryShutdown();
+    std::atomic<bool> over{false};
+    std::thread canceller([&] {
+        while (!over) ge::detail::cancelScreenshot();
+    });
+    std::vector<std::uint8_t> rgba;
+    int w = 0, h = 0, stuck = 0;
+    for (int i = 0; i < 20000 && !stuck; ++i) {
+        if (i % 2) ge::detail::captureFrameRGBA(rgba, w, h);
+        else ge::detail::captureFrameRGBASync([] {}, rgba, w, h);
+        stuck += ge::detail::screenshotArmed();
+    }
+    over = true;
+    canceller.join();
+    CHECK(stuck == 0);
+    CHECK_FALSE(ge::detail::screenshotArmed());
+}
+
+TEST_CASE("commentary pictures: shrunk whole, captioned, and within the size asked for") {
+    const auto noise = [](int w, int h) {
+        pic::Image i{std::vector<std::uint8_t>(std::size_t(w) * std::size_t(h) * 4, 255), w, h};
+        std::uint32_t r = 1;
+        for (std::size_t k = 0; k < i.rgba.size(); ++k)
+            if (k % 4 != 3) i.rgba[k] = std::uint8_t((r = r * 1664525 + 1013904223) >> 24);
+        return i;
+    };
+    const pic::Image half = pic::shrink(noise(1340, 800), 700);
+    CHECK(half.w == 670);
+    CHECK(half.h == 400);
+    CHECK(pic::shrink(noise(60, 40), 480).w == 60);
+
+    const pic::Image wide = pic::sheet({{noise(640, 300), "Asked for at 00:42"}, {noise(640, 300), "Asked for at 00:50"}});
+    CHECK(wide.w == 640);
+    CHECK(wide.h == 2 * (300 + 20));
+    CHECK(wide.rgba.size() == std::size_t(wide.w) * std::size_t(wide.h) * 4);
+    const pic::Image tall = pic::sheet({{noise(300, 640), "a"}, {noise(300, 640), "b"}});
+    CHECK(tall.w == 600);
+    CHECK(tall.h == 660);
+
+    int w = 0, h = 0;
+    const auto jpeg = pic::sheetJpeg({{noise(1200, 540), "a"}, {noise(1200, 540), "b"}, {noise(1200, 540), "c"}}, 180000, w, h);
+    CHECK(jpeg.size() > 1000);
+    CHECK(jpeg.size() <= 180000);
+    CHECK(w > 0);
+}
+
+#endif // NDEBUG

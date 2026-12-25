@@ -67,6 +67,8 @@ DEX_MARKERS = [
     ('self-updater environment', 'GE_UPDATE_DIR'),
     ('reopen notification channel', 'ge_dev_update'),
     ('reopen token', 'ge-update-reopen'),
+    ('spoken command class ge.GeCommandEars', 'Lge/GeCommandEars;'),
+    ('spoken command log tag', 'ge.commands'),
     # Review mode's speech (ge.GeTts): the class, and its log tag.
     ('review speech class ge.GeTts', 'Lge/GeTts;'),
     ('review speech log tag', 'ge.review.tts'),
@@ -82,13 +84,14 @@ NATIVE_MARKERS = [
     ('self-updater environment', 'GE_UPDATE_DIR'),
     ('self-updater fetch', 'build_chunk'),
     ('self-updater native entry', 'Java_ge_GeDevUpdate'),
-    # Review mode (src/review.cpp) and its speech (src/tts*.cpp).
-    ('review mode method', 'review_step'),
-    ('review speech class', 'ge.GeTts'),
     # Spoken commentary (src/commentary.cpp): the microphone and the voice
     # detector are debug only.
     ('commentary lease method', 'commentary_heard'),
     ('commentary speech push', 'mic_speech'),
+    ('spoken command native entry', 'Java_ge_GeCommandEars'),
+    # Review mode (src/review.cpp) and its speech (src/tts*.cpp).
+    ('review mode method', 'review_step'),
+    ('review speech class', 'ge.GeTts'),
 ]
 
 

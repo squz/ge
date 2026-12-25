@@ -944,10 +944,10 @@ class RenderOnDemandTests(Case):
         app.chmod(0o755)
         return root / "tools/render-on-demand-check.sh"
 
-    def run_desktop(self, app_body: str):
+    def run_desktop(self, app_body: str, *, path: str = BASE_PATH):
         script = self.tree(app_body)
         return subprocess.run(["bash", str(script), "--settle", "1", "--window", "1"],
-                              env={"PATH": BASE_PATH, "HOME": str(self.tmp)},
+                              env={"PATH": path, "HOME": str(self.tmp)},
                               capture_output=True, text=True, timeout=60)
 
     def test_idle_with_ticks_passes(self) -> None:
@@ -964,7 +964,15 @@ class RenderOnDemandTests(Case):
         self.assertNotEqual(r.returncode, 0, r.stdout)
 
     def test_busy_cpu_fails(self) -> None:
-        r = self.run_desktop('echo "render-on-demand ON"; echo "tick: 1"; while :; do :; done\n')
+        # The CPU reading is a stand-in: a real busy loop's share depends on
+        # what else the machine is doing (10.7% at a load of 188 on 16 cores).
+        stubs = self.tmp / "ps-bin"  # not self.bin: its `sleep` returns at once
+        stubs.mkdir()
+        ps = stubs / "ps"
+        ps.write_text('#!/bin/bash\ncase "$*" in *%cpu*) echo " 98.0" ;; *) exec /bin/ps "$@" ;; esac\n')
+        ps.chmod(0o755)
+        r = self.run_desktop('echo "render-on-demand ON"; echo "tick: 1"; exec /bin/sleep 30\n',
+                             path=f"{stubs}:{BASE_PATH}")
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("exceeds 15%", r.stdout)
 

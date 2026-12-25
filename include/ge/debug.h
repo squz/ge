@@ -135,7 +135,12 @@ void text(la::float2 posPx, std::string_view str, Color color = kTextColor);
 //                                {panel.x, panel.y1() + 4});
 //
 // Custom anchors interpret offsetPt as the absolute top-left of the
-// strip in point space; corner anchors inset from that corner.
+// strip in point space; corner anchors inset from that corner of the safe
+// area (Context::uiSafeRectInPts), clear of cutouts and system bars.
+//
+// maxWidthPt is how much room there is; 0, as far as the safe area goes. A
+// strip that needs more is drawn smaller, so it never reaches what is beside
+// it.
 //
 // Game segments come from a provider queried once per flush:
 //
@@ -147,7 +152,7 @@ enum class HudAnchor { TopLeft, TopRight, BottomLeft, BottomRight, Custom };
 
 bool hudEnabled();
 void setHudEnabled(bool on);
-void setHudPlacement(HudAnchor anchor, la::float2 offsetPt = {8.0f, 8.0f});
+void setHudPlacement(HudAnchor anchor, la::float2 offsetPt = {8.0f, 8.0f}, float maxWidthPt = 0.0f);
 // Empty function clears. Called on the game thread from flush(); keep it
 // allocation-light — its string is appended after the engine dt/fps text.
 void setHudProvider(std::function<std::string()> provider);
@@ -183,6 +188,26 @@ namespace internal {
 // Bind `ctx`'s session as the target of the free functions above,
 // creating its state lazily. Engine-internal; called by the hosts.
 void bindContext(const Context& ctx);
+// The engine's own layer, drawn by the host at the end of the game's
+// swapchain pass in debug builds: the perf HUD when it is enabled and the
+// game's own flush() did not draw it this frame (so it works in a game that
+// never calls flush), and `toast`, lines of text near the bottom of the safe
+// area, when there is any. toastBelow: a y in points the lines stay above; 0:
+// none. A no-op with neither.
+void drawOverlay(const Context& ctx, std::string_view toast, float toastBelow = 0.f);
+
+// Where those two go (points; pure, for the tests). textPt is the text's size
+// as set; scale is what it is drawn at, to fit.
+struct Placed {
+    Rect  box;
+    float scale = 1.0f;
+};
+Placed placeHud(HudAnchor anchor, la::float2 offsetPt, float maxWidthPt, la::float2 textPt, const Rect& safe);
+// hud: the strip as placed; empty when it is not showing.
+Placed placeToast(la::float2 textPt, const Rect& safe, const Rect& hud, float below);
+// Whether this session's game has called flush() at all: without it nothing
+// the overlay accumulates is ever seen.
+bool everFlushed();
 } // namespace internal
 
 // Test introspection — queued counts since the last flush / clear, for the

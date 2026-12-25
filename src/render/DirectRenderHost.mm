@@ -20,6 +20,7 @@
 #include "../Attitude.h"
 #include "ParallaxFilter.h"
 #include "../CutoutInsets.h"
+#include "../RunLoopWake.h"
 #include "LayoutState.h"
 #include "PresentRotation.h"
 #include "SystemEdgeGuard.h"
@@ -28,6 +29,9 @@
 
 #include <ge/AccelScreen.h>
 #include <ge/audio.h>
+#ifndef NDEBUG
+#include <ge/debug.h>
+#endif
 #include <ge/FileIO.h>
 #include <ge/Protocol.h>
 #include <ge/RefreshRateBoost.h>
@@ -61,6 +65,7 @@
 #include <chrono>
 #include <future>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #if defined(__APPLE__)
@@ -251,18 +256,9 @@ struct ScreenshotRequest {
     int* h = nullptr;
     std::promise<bool> done;
 };
-std::mutex        g_ssMu;
+std::mutex&        g_ssMu = *new std::mutex;  // never destroyed: a capture may wait on it at exit
 ScreenshotRequest* g_ssReq = nullptr;
 std::atomic<bool>  g_ssArmed{false};
-
-// Wakes an idle (render-on-demand) loop blocked in SDL_WaitEventTimeout.
-// pumpEvents drops this sentinel; the caller's own state carries the request.
-static void wakeLoop() {
-    SDL_Event ev{};
-    ev.type = SDL_EVENT_USER;
-    ev.user.code = Context::kRedrawEventCode;
-    SDL_PushEvent(&ev);
-}
 
 // 🎯T92.2 / 🎯T154 injection — same atomics OS paths use; pumpEvents drains.
 namespace detail {
@@ -271,7 +267,7 @@ void injectMemoryWarning(MemoryPressureLevel level) {
 }
 void injectBackPressed() {
     g_backPresses.inject();
-    wakeLoop();
+    wakeRunLoop();
 }
 void injectAudioFocus(bool gained) {
     g_pendingAudioFocusChange.store(gained ? 1 : -1);
@@ -297,18 +293,46 @@ bool screenshotArmed() { return g_ssArmed.load(); }
 
 void deliverScreenshot(const std::uint8_t* rgba, int w, int h) {
     std::lock_guard<std::mutex> lk(g_ssMu);
-    if (!g_ssReq) return;
+    // Disarmed before the caller is woken, and whether or not one is waiting:
+    // armed with no request would stay so, drawing and reading back every frame.
+    ScreenshotRequest* req = std::exchange(g_ssReq, nullptr);
+    g_ssArmed.store(false);
+    if (!req) return;
     if (rgba && w > 0 && h > 0) {
-        g_ssReq->rgba->assign(rgba, rgba + static_cast<std::size_t>(w) * h * 4);
-        *g_ssReq->w = w;
-        *g_ssReq->h = h;
-        g_ssReq->done.set_value(true);
+        req->rgba->assign(rgba, rgba + static_cast<std::size_t>(w) * h * 4);
+        *req->w = w;
+        *req->h = h;
+        req->done.set_value(true);
     } else {
-        g_ssReq->done.set_value(false);
+        req->done.set_value(false);
     }
+}
+
+namespace {
+
+// Make `req` the capture that is waiting. False: there is one already. Armed
+// under the same lock: armed after a cancel had taken the request would stay
+// armed for good.
+bool armScreenshot(ScreenshotRequest& req) {
+    std::lock_guard<std::mutex> lk(g_ssMu);
+    if (g_ssReq) return false;
+    g_ssReq = &req;
+    g_ssArmed.store(true);
+    return true;
+}
+
+// Take `req` back. True: it was delivered to, so its future holds the answer.
+// Holding the lock also means the deliverer has finished with `req`, which is
+// about to go with the caller's stack.
+bool disarmScreenshot(ScreenshotRequest& req) {
+    std::lock_guard<std::mutex> lk(g_ssMu);
+    if (g_ssReq != &req) return true;  // the slot may be another's already
     g_ssReq = nullptr;
     g_ssArmed.store(false);
+    return false;
 }
+
+}  // namespace
 
 bool captureFrameRGBA(std::vector<std::uint8_t>& rgba, int& w, int& h) {
     ScreenshotRequest req;
@@ -316,20 +340,15 @@ bool captureFrameRGBA(std::vector<std::uint8_t>& rgba, int& w, int& h) {
     req.w = &w;
     req.h = &h;
     auto fut = req.done.get_future();
-    {
-        std::lock_guard<std::mutex> lk(g_ssMu);
-        if (g_ssReq) return false;
-        g_ssReq = &req;
-    }
-    g_ssArmed.store(true);
-    if (fut.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
-        std::lock_guard<std::mutex> lk(g_ssMu);
-        g_ssReq = nullptr;
-        g_ssArmed.store(false);
-        return false;
-    }
-    return fut.get();
+    if (!armScreenshot(req)) return false;
+    // A game that renders on demand draws nothing by itself: the run loop
+    // draws a frame while a capture is armed.
+    wakeRunLoop();
+    fut.wait_for(std::chrono::seconds(2));
+    return disarmScreenshot(req) && fut.get();
 }
+
+void cancelScreenshot() { deliverScreenshot(nullptr, 0, 0); }
 
 bool captureFrameRGBASync(const std::function<void()>& renderOneFrame,
                           std::vector<std::uint8_t>& rgba, int& w, int& h) {
@@ -338,18 +357,9 @@ bool captureFrameRGBASync(const std::function<void()>& renderOneFrame,
     req.w    = &w;
     req.h    = &h;
     auto fut = req.done.get_future();
-    {
-        std::lock_guard<std::mutex> lk(g_ssMu);
-        if (g_ssReq) return false;
-        g_ssReq = &req;
-    }
-    g_ssArmed.store(true);
+    if (!armScreenshot(req)) return false;
     renderOneFrame();
-    if (fut.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-        return fut.get();
-    std::lock_guard<std::mutex> lk(g_ssMu);
-    if (g_ssReq == &req) { g_ssReq = nullptr; g_ssArmed.store(false); }
-    return false;
+    return disarmScreenshot(req) && fut.get();
 }
 } // namespace detail
 
@@ -368,7 +378,7 @@ static void storePlatformFold(const detail::PlatformFold& f) {
         g_platformFold = f;
     }
     g_layoutWake.store(true);
-    wakeLoop();
+    detail::wakeRunLoop();
 }
 
 // 🎯T227 Android: the largest window the app could have on its current
@@ -472,7 +482,7 @@ extern "C" {
 JNIEXPORT jint JNICALL
 Java_ge_GeActivity_nativeOnBackPressed(JNIEnv*, jclass) {
     const auto answer = g_backPresses.press();
-    if (answer == detail::BackPresses::Answer::Queued) wakeLoop();
+    if (answer == detail::BackPresses::Answer::Queued) detail::wakeRunLoop();
     return static_cast<jint>(answer);
 }
 
@@ -1057,14 +1067,27 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
             i_->sokolCtx->beginFrame(i_->clearColor);
         }
         return makePass([this, rot]() {
+            // Read once: a capture armed while this frame is being finished
+            // is the next frame's, or the picture would hold the toast and
+            // review overlay this one has already drawn.
+            const bool shot = ge::detail::screenshotArmed();
 #ifndef NDEBUG
-            // Review mode's pill and caption go over the app's frame, in the
-            // frame the app draws. Not in a frame a screenshot captures: a
-            // finding's picture shows the game only. Not when streaming.
-            if (!ge::detail::screenshotArmed() && !(i_->serverActive && i_->serverActive->load())) {
-                const bool turned = rot != PresentRotation::None && i_->rotator;
-                ge::appchannel::detail::reviewDraw(*i_->ctx, turned ? i_->frameW : i_->sokolCtx->width(),
-                                                   turned ? i_->frameH : i_->sokolCtx->height());
+            // Over the app's frame, in the frame the app draws. Not when
+            // streaming: that frame is the glass's.
+            if (!(i_->serverActive && i_->serverActive->load())) {
+                // Review mode's pill and caption. Not in a frame a screenshot
+                // captures: a finding's picture shows the game only.
+                if (!shot) {
+                    const bool turned = rot != PresentRotation::None && i_->rotator;
+                    ge::appchannel::detail::reviewDraw(*i_->ctx, turned ? i_->frameW : i_->sokolCtx->width(),
+                                                       turned ? i_->frameH : i_->sokolCtx->height());
+                }
+                // Spoken commands: game stats the game does not draw itself,
+                // and the line that says a command was heard. A picture has
+                // the stats and not the line.
+                ge::debug::internal::drawOverlay(
+                    *i_->ctx, shot ? std::string{} : ge::appchannel::detail::commentaryToast(),
+                    ge::appchannel::detail::reviewCaptionTop());
             }
 #endif
             if (rot != PresentRotation::None && i_->rotator) {
@@ -1072,7 +1095,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
                 i_->sokolCtx->beginFrame(i_->clearColor);
                 i_->rotator->blit(rot);
             }
-            if (ge::detail::screenshotArmed()) {
+            if (shot) {
                 // 🎯T231 App-channel screenshots are the app's frame: a
                 // rotated capture is turned back before delivery.
                 i_->sokolCtx->captureNextFrame(

@@ -216,4 +216,14 @@ TEST_CASE("review: ending the run clears the pill and stops the speech") {
     CHECK(s["caption"] == false);
 }
 
+TEST_CASE("review: where the caption was is forgotten with the caption") {
+    Rig rig;
+    rig.call("review_step", {{"run", 3}, {"seq", 1}, {"pill", "1/96"}, {"say", "Step 1."}, {"caption", "Step 1."}});
+    ge::appchannel::detail::reviewLayoutForTest({400, 800}, {10, 100, 60, 30}, nullptr, {20, 700, 360, 60});
+    CHECK(ge::appchannel::detail::reviewCaptionTop() == 700.f);
+    // The run ends, and nothing draws the review any more.
+    rig.call("review_state", {{"run", 0}});
+    CHECK(ge::appchannel::detail::reviewCaptionTop() == 0.f);
+}
+
 #endif

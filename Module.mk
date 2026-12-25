@@ -334,9 +334,10 @@ ge/TEST_SRC = \
 	$(ge)/src/sprite_test.cpp \
 	$(ge)/src/appchannel_test.cpp \
 	$(ge)/src/appchannel_dialin_test.cpp \
+	$(ge)/src/commentary_commands_test.cpp \
+	$(ge)/src/commentary_detect_test.cpp \
 	$(ge)/src/review_test.cpp \
 	$(ge)/src/tts_state_test.cpp \
-	$(ge)/src/commentary_detect_test.cpp \
 	$(ge)/src/commentary_test.cpp \
 	$(ge)/src/peer_proof_test.cpp \
 	$(ge)/src/devupdate_test.cpp \
@@ -837,7 +838,7 @@ ge/check-identity = python3 $(ge)/tools/check_app_identity.py --app-id "$(APP_ID
 ge/TEST_BIN = bin/ge-test
 
 .PHONY: unit-test
-unit-test: $(ge/TEST_BIN) ge/astc-pitch-test ge/iap-java-test ge/launch-env-java-test
+unit-test: $(ge/TEST_BIN) ge/astc-pitch-test ge/iap-java-test ge/launch-env-java-test ge/command-ears-java-test
 	$(ge/TEST_BIN)
 
 ifeq ($(shell uname -s),Darwin)
@@ -877,6 +878,17 @@ ge/launch-env-java-test:
 	javac -Xlint:all -Werror -d $(BUILD_DIR)/ge-launch-env-java-test \
 		$(ge)/android-shared/src/debug/java/ge/GeLaunchEnv.java $(ge)/tools/GeLaunchEnvTest.java
 	java -cp $(BUILD_DIR)/ge-launch-env-java-test ge.GeLaunchEnvTest
+
+# The hand-over between bursts in the recogniser bridge (GeCommandEars), on
+# the host, against stand-ins for the few Android classes it touches.
+.PHONY: ge/command-ears-java-test
+ge/command-ears-java-test:
+	@rm -rf $(BUILD_DIR)/ge-command-ears-java-test
+	@mkdir -p $(BUILD_DIR)/ge-command-ears-java-test
+	javac -d $(BUILD_DIR)/ge-command-ears-java-test \
+		$$(find $(ge)/tools/android-stubs -name '*.java') \
+		$(ge)/android-shared/src/debug/java/ge/GeCommandEars.java $(ge)/tools/GeCommandEarsTest.java
+	java -cp $(BUILD_DIR)/ge-command-ears-java-test ge.GeCommandEarsTest
 
 .PHONY: ge/astc-pitch-test
 ge/astc-pitch-test: $(BUILD_DIR)/ge-astc-pitch-test

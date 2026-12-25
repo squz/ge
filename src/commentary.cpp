@@ -13,9 +13,17 @@
 #ifndef NDEBUG
 
 #include <ge/audio.h>
+#include <ge/debug.h>
 #include <ge/tts.h>
 
+#include "commentary_commands.h"
 #include "commentary_detect.h"
+#include "commentary_ears.h"
+#include "commentary_picture.h"
+#include "commentary_testing.h"
+#include "commentary_worker.h"
+#include "RunLoopWake.h"
+#include "render/ScreenshotBridge.h"
 #include "render/SensorControl.h"  // kAppChannelTouchId: injected touches
 
 #include <SDL3/SDL.h>
@@ -32,10 +40,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -46,6 +57,8 @@ namespace ge::commentary {
 namespace {
 
 namespace det = ge::commentary::detect;
+namespace cmd = ge::commentary::spoken;
+namespace pic = ge::commentary::picture;
 
 // What goes on the wire: signed 16-bit little-endian mono at 16 kHz, the
 // format the recogniser takes as is, in frames of a tenth of a second.
@@ -89,6 +102,37 @@ constexpr const char* kMutedFile = "ge-commentary-muted";
 // Injected audio (commentary_feed) is bounded per call: ten seconds.
 constexpr std::size_t kMaxFeedBytes = std::size_t(kSampleRate) * kBytesPerSample * 10;
 
+// Spoken commands. After this many bursts in a row that the recogniser failed
+// on, commands rest this long and everything said is a note.
+constexpr int kEarFailures = 3;
+constexpr std::uint64_t kEarRestMs = 60000;
+constexpr std::size_t kMaxCommands = 200;
+// A command the game thread did not get to for this long (the app was in the
+// background, or loading) is not sprung on the player.
+constexpr std::uint64_t kStaleMs = 5000;
+// How long the game's end waits for a screenshot or the recogniser to let go.
+constexpr std::chrono::milliseconds kShutdownWait{2000};
+
+// Text on screen: this many lines at once, so it stays below the top of a
+// phone held sideways, and the rest after it.
+constexpr std::size_t kToastLines = 5;
+constexpr std::size_t kListLine = 56;  // letters to a line of "what can I say"
+// Commands named under the next note; Jevons shows about 80 characters of it.
+constexpr std::size_t kMaxDone = 20;
+constexpr std::size_t kDoneChars = 78;
+
+// Pictures asked for by voice, kept for the next note. Bigger than the one a
+// note gets by itself (the developer asked to see something), and small
+// enough for the thread's attachment (190 KB).
+constexpr int kShotSide = 1400;
+constexpr std::size_t kMaxShots = 3;
+constexpr std::size_t kShotBytes = 180 * 1000;
+constexpr int kShotFiles = 20;  // kept on the device, the oldest overwritten
+
+// "Slow motion" and "double speed".
+constexpr float kSlowSpeed = 0.25f;
+constexpr float kFastSpeed = 2.f;
+
 // The microphone: off -> opening -> open; opening -> denied | error.
 enum class Mic { Off, Opening, Open, Denied, Error };
 
@@ -108,8 +152,56 @@ struct Frame {
     std::vector<std::uint8_t> pcm;
 };
 
+std::vector<Command> engineCommands();
+
+// The game's state as it was in a burst, and the last Done it tells of.
+struct GameState {
+    nlohmann::json params;
+    std::uint64_t upTo = 0;
+};
+
+// A command that was heard, on its way to the game thread.
+struct Heard {
+    std::string id;
+    std::string words;
+    std::int64_t tMs = 0;       // when the burst began, audio time
+    int sinceVoiceMs = 0;       // from the last voiced frame to the decision
+    std::uint64_t decided = 0;  // SDL ticks at the decision
+};
+
+struct Done {
+    std::int64_t tMs;
+    std::string what;
+    std::uint64_t n = 0;
+    bool told = false;  // sent under a note; forgotten once that note's picture is asked for
+};
+
 struct M {
-    std::mutex mu;  // guards everything below but the atomics
+    std::mutex mu;  // guards everything below but the atomics and the workers
+
+    // Held while a command's handler is looked up and run, and while one is
+    // replaced or removed: whoever took a handler away knows it is not running.
+    // Taken before mu. A handler may itself add and remove commands.
+    std::recursive_mutex running;
+
+    // What must not be done under mu, or on SDL's audio thread: calls to the
+    // recogniser (other processes, Java) and closing the audio device.
+    Worker jobs;
+    Worker shooting;  // screenshots: each waits for a frame
+    std::atomic<bool> ending{false};
+
+    M() : book(engineCommands()) { rephrase(); }
+
+    // The app channel and the recogniser, or a unit test's stand-ins
+    // (commentary_testing.h).
+    testing::Sink sink;
+    std::shared_ptr<const testing::Ears> ears = deviceEars();
+    static std::shared_ptr<const testing::Ears> deviceEars() {
+        return std::make_shared<testing::Ears>(
+            testing::Ears{ears::available, ears::start, ears::feed, ears::end, ears::cancel});
+    }
+    static void push(const char* method, nlohmann::json params);  // caller holds mu
+    static bool channelUp();
 
     // Until the host has said where the mute is kept (commentaryUseStore) it
     // is not known whether the owner muted an earlier run: stay closed.
@@ -151,6 +243,44 @@ struct M {
     std::uint64_t lastContextMs = 0;
     bool contextDue = false;
 
+    // Commands. `book` is what may be said, `phrases` the same as compared.
+    std::vector<Command> book;
+    std::vector<cmd::Phrase> phrases;
+    std::optional<bool> earsThere;  // whether this device can hear them; asked at each open
+    std::string earsWhy;            // and why not
+    int earFailures = 0;            // in a row
+    std::uint64_t earsRestUntil = 0;
+    // A burst being judged: its frames and game states wait here until it is
+    // a command (dropped) or a note (sent).
+    bool judging = false;
+    int burst = 0;                  // names it to the recogniser
+    cmd::Judge judge;
+    std::vector<Frame> held;
+    std::vector<GameState> heldContexts;
+    std::int64_t burstStart = 0;    // audio time of the burst's first frame
+    std::vector<Heard> heard;       // for the game thread to run
+    std::vector<Done> done;         // since the last note, for the next one
+    std::uint64_t doneCount = 0;
+    std::int64_t runningAt = -1;    // when the command now running was said
+    std::string lastCommand;        // for commentary_status
+    int lastLatencyMs = -1;
+    std::string lastNote;  // what the last burst taken as a note was heard as
+    // Time control a spoken command changed. Given back when nobody is
+    // listening any more: "resume the game" could not be heard then.
+    bool timeHeld = false;
+
+    std::vector<pic::Captioned> shots;
+    int shotFile = 0;
+
+    std::vector<std::string> toast;  // a screenful each, one after the other
+    std::uint64_t toastAt = 0;
+    std::uint64_t toastEachMs = 0;
+    // The screenful showing now, or "".
+    std::string toastNow(std::uint64_t now) const {
+        const std::uint64_t i = toastEachMs ? (now - toastAt) / toastEachMs : toast.size();
+        return i < toast.size() ? toast[std::size_t(i)] : std::string{};
+    }
+
     // What the game shows.
     Mark shown = Mark::None;
     std::string shownReason;
@@ -160,12 +290,26 @@ struct M {
     std::uint64_t lastTick = 0;
 
     std::atomic<bool> listening{false};
+
+    void rephrase() {
+        phrases.clear();
+        for (const Command& c : book)
+            for (const std::string& p : c.phrases) phrases.push_back({c.id, p, cmd::spelt(p), c.disruptive});
+    }
 };
 
+// Never destroyed: SDL's audio thread, the recogniser's and the workers' may
+// still be in here when the process exits.
 M& m() {
-    static M inst;
+    static M& inst = *new M;
     return inst;
 }
+
+void M::push(const char* method, nlohmann::json params) {
+    if (m().sink) m().sink(method, std::move(params));
+    else ge::appchannel::push(method, std::move(params));
+}
+bool M::channelUp() { return m().sink || ge::appchannel::active(); }
 
 // Tests stand in for the channel's peer. Guarded by M::mu.
 std::function<ge::appchannel::detail::VoicePeer()> g_peerForTest;
@@ -182,7 +326,9 @@ bool canListen();
 
 // Caller holds mu.
 ge::appchannel::detail::VoicePeer currentPeer() {
-    return g_peerForTest ? g_peerForTest() : ge::appchannel::detail::voicePeer();
+    if (g_peerForTest) return g_peerForTest();
+    if (m().sink) return ge::appchannel::detail::VoicePeer::Owner;  // commentary_testing.h
+    return ge::appchannel::detail::voicePeer();
 }
 
 // Caller holds mu. Set the mute and keep it for the next run. The file is
@@ -224,7 +370,7 @@ std::int64_t wallMs() {
 
 // Caller holds mu. Where the listen stands, for the Mac.
 void pushState(M& s, const char* state) {
-    ge::appchannel::push("mic_state", nlohmann::json{
+    M::push("mic_state", nlohmann::json{
         {"state", state},
         {"source", s.source},
         {"rate", kSampleRate},
@@ -236,7 +382,7 @@ void pushState(M& s, const char* state) {
 
 // Caller holds mu.
 void sendFrame(M& s, Frame f) {
-    ge::appchannel::push("mic", nlohmann::json{
+    M::push("mic", nlohmann::json{
         {"seq", s.seq},
         {"t_ms", f.tMs},
         {"pcm", nlohmann::json::binary(std::move(f.pcm))},
@@ -247,12 +393,177 @@ void sendFrame(M& s, Frame f) {
 // Caller holds mu. Speech started or stopped at audio time tMs.
 void pushSpeech(M& s, bool on, std::int64_t tMs) {
     s.sending = on;
-    ge::appchannel::push("mic_speech", nlohmann::json{{"on", on}, {"t_ms", tMs}});
+    M::push("mic_speech", nlohmann::json{{"on", on}, {"t_ms", tMs}});
     if (on) s.contextDue = true;
 }
 
+std::string clock(std::int64_t ms) {
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%02d:%02d", int(ms / 60000), int(ms / 1000 % 60));
+    return buf;
+}
+
+// Caller holds mu. Text on screen from now, each screenful for `seconds`.
+void showToast(M& s, const std::string& text, float seconds) {
+    std::vector<std::string> lines;
+    for (std::size_t from = 0; from <= text.size();) {
+        const std::size_t nl = std::min(text.find('\n', from), text.size());
+        if (nl > from) lines.push_back(text.substr(from, nl - from));
+        from = nl + 1;
+    }
+    s.toast.clear();
+    const std::size_t pages = (lines.size() + kToastLines - 1) / kToastLines;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i % kToastLines == 0) s.toast.emplace_back();
+        std::string& page = s.toast.back();
+        page += (page.empty() ? "" : "\n") + lines[i];
+        if (pages > 1 && (i % kToastLines == kToastLines - 1 || i + 1 == lines.size()))
+            page += "   (" + std::to_string(s.toast.size()) + " of " + std::to_string(pages) + ")";
+    }
+    s.toastAt = SDL_GetTicks();
+    s.toastEachMs = std::uint64_t(std::max(0.f, seconds) * 1000.f);
+    ge::detail::wakeRunLoop();
+}
+
+// Long enough to read: two seconds for a line, more for a list.
+float readingTime(const std::string& text) {
+    const auto lines = 1 + std::size_t(std::count(text.begin(), text.end(), '\n'));
+    return 1.4f + 0.6f * float(std::min(lines, kToastLines));
+}
+
+// Caller holds mu. A command for the game thread to run.
+void hear(M& s, Heard h) {
+    s.heard.push_back(std::move(h));
+    ge::detail::wakeRunLoop();
+}
+
+// Caller holds mu. Find out whether this device can hear commands; until it is
+// known, what is said is a note.
+void askEars(M& s) {
+    s.jobs.post([ears = s.ears] {
+        std::string why;
+        const bool there = ears->available(why);
+        M& s = m();
+        std::lock_guard lk(s.mu);
+        if (s.ears != ears) return;
+        if (s.earsThere != there || s.earsWhy != why) {
+            if (there) SPDLOG_INFO("commentary: {} spoken commands, heard on this device", s.book.size());
+            else SPDLOG_WARN("commentary: no spoken commands: {}", why);
+        }
+        s.earsThere = there;
+        s.earsWhy = std::move(why);
+    });
+}
+
+// Caller holds mu. Whether the next burst can be judged on the device.
+bool earsReady(const M& s) {
+    return !s.phrases.empty() && s.earsThere.value_or(false) && SDL_GetTicks() >= s.earsRestUntil;
+}
+
+// Caller holds mu, as for the three after it. The recogniser is asked on the
+// worker, in the order things happened.
+void earsStart(M& s) {
+    std::vector<std::string> say;
+    for (const cmd::Phrase& p : s.phrases) say.push_back(p.text);
+    s.jobs.post([ears = s.ears, id = s.burst, say = std::move(say)] {
+        if (!ears->start(id, say)) ears::failed(id, -2);
+    });
+}
+void earsFeed(M& s, const std::int16_t* pcm, std::size_t samples) {
+    s.jobs.post([ears = s.ears, id = s.burst, x = std::vector<std::int16_t>(pcm, pcm + samples)] {
+        ears->feed(id, x.data(), x.size());
+    });
+}
+void earsEnd(M& s) {
+    s.jobs.post([ears = s.ears, id = s.burst] { ears->end(id); });
+}
+void earsCancel(M& s) {
+    s.jobs.post([ears = s.ears, id = s.burst] { ears->cancel(id); });
+}
+
+// Caller holds mu. The game's state goes out under the note now being sent,
+// and with it what it says was done by voice.
+void sendContext(M& s, GameState c) {
+    M::push("mic_context", std::move(c.params));
+    if (!M::channelUp()) return;
+    for (Done& d : s.done) d.told = d.told || d.n <= c.upTo;
+}
+
+// Caller holds mu. The burst being judged is play-test talk: what was held
+// goes out, and the rest of it as it is said.
+void settleNote(M& s) {
+    if (!s.judging) return;
+    s.judging = false;
+    earsCancel(s);
+    const bool over = s.judge.over();
+    // What the device's recogniser wrote, so a command that was not taken can
+    // be told from one that was misheard.
+    s.lastNote = s.judge.heard();
+    SPDLOG_INFO("commentary: a note at {}, heard here as {}{}", clock(s.burstStart), s.judge.readings(),
+                over ? s.judge.answered() ? "" : " with no last answer" : " so far");
+    std::vector<Frame> held = std::move(s.held);
+    s.held.clear();
+    pushSpeech(s, true, s.burstStart);
+    // A state taken while the burst was judged is the one it began in.
+    if (!s.heldContexts.empty()) s.contextDue = false;
+    for (GameState& c : s.heldContexts) sendContext(s, std::move(c));
+    s.heldContexts.clear();
+    std::int64_t endMs = s.burstStart;
+    for (Frame& f : held) {
+        endMs = f.tMs + kFrameMs;
+        sendFrame(s, std::move(f));
+    }
+    if (over) pushSpeech(s, false, endMs);
+}
+
+// Caller holds mu. The burst being judged is a command: it is not sent, and
+// the game thread runs it. What is said next is a burst of its own.
+void settleCommand(M& s, const cmd::Phrase& p) {
+    s.judging = false;
+    earsCancel(s);
+    s.earFailures = 0;
+    s.held.clear();
+    s.heldContexts.clear();
+    s.contextDue = false;
+    s.vad.endBurst();
+    s.frameSpeech = false;  // the frame being filled is its tail, not the next words
+    hear(s, {p.id, s.judge.readings(), s.burstStart, s.judge.quietMs(), SDL_GetTicks()});
+}
+
+// Caller holds mu.
+void judge(M& s) {
+    if (!s.judging) return;
+    switch (s.judge.verdict(s.phrases, SDL_GetTicks())) {
+    case cmd::Judge::Verdict::Waiting: return;
+    case cmd::Judge::Verdict::Command: return settleCommand(s, *s.judge.command(s.phrases));
+    case cmd::Judge::Verdict::Note:    return settleNote(s);
+    }
+}
+
+// Caller holds mu. Speech began: `s.preRoll` and then `f` hold it so far.
+void beginBurst(M& s, Frame f) {
+    std::vector<Frame> first(std::make_move_iterator(s.preRoll.begin()), std::make_move_iterator(s.preRoll.end()));
+    s.preRoll.clear();
+    first.push_back(std::move(f));
+    s.burstStart = first.front().tMs;
+    if (earsReady(s)) {
+        ++s.burst;
+        earsStart(s);
+        for (const Frame& x : first)
+            earsFeed(s, reinterpret_cast<const std::int16_t*>(x.pcm.data()), x.pcm.size() / kBytesPerSample);
+        s.judging = true;
+        s.judge.begin(int(first.size()) * kFrameMs);
+        s.held = std::move(first);
+        s.contextDue = true;
+        return;
+    }
+    pushSpeech(s, true, s.burstStart);
+    for (Frame& x : first) sendFrame(s, std::move(x));
+}
+
 // Caller holds mu. Ten milliseconds of audio through the detector; a full
-// 100 ms frame is sent when it holds speech, or kept as pre-roll.
+// 100 ms frame is sent (or held, while its burst may be a command) when it
+// holds speech, or kept as pre-roll.
 void takeVadFrame(M& s, const std::int16_t* x) {
     if (s.ownVoice.holds(SDL_GetTicks())) {
         // The device is reading aloud: none of this is the owner's, and none
@@ -263,6 +574,12 @@ void takeVadFrame(M& s, const std::int16_t* x) {
         s.frameSpeech = false;
         s.preRoll.clear();
         if (s.sending) pushSpeech(s, false, s.capturedMs);
+        // What the owner had said until then is still a command or a note.
+        if (s.judging && !s.judge.over()) {
+            s.judge.ended(SDL_GetTicks());
+            earsEnd(s);
+            judge(s);
+        }
         return;
     }
     const det::VadFrame v = s.vad.push(x, ge::audio::outputLevelDb());
@@ -270,6 +587,12 @@ void takeVadFrame(M& s, const std::int16_t* x) {
     s.frame.insert(s.frame.end(), bytes, bytes + det::kFrameSamples * kBytesPerSample);
     s.frameSpeech = s.frameSpeech || v.active;
     s.capturedMs += 10;
+    if (s.judging && !s.judge.over()) {
+        // The recogniser hears each step at once, not a tenth of a second late.
+        earsFeed(s, x, det::kFrameSamples);
+        s.judge.audio(v.speech);
+        judge(s);
+    }
     if (s.frame.size() < std::size_t(kFrameBytes)) return;
 
     Frame f{s.capturedMs - kFrameMs, std::move(s.frame)};
@@ -282,18 +605,31 @@ void takeVadFrame(M& s, const std::int16_t* x) {
         if (!v.active) pushSpeech(s, false, s.capturedMs);
         return;
     }
+    if (s.judging && !s.judge.over()) {
+        s.held.push_back(std::move(f));
+        if (!v.active) {
+            s.judge.ended(SDL_GetTicks());
+            earsEnd(s);
+            judge(s);
+        }
+        return;
+    }
     if (!speech) {
         s.preRoll.push_back(std::move(f));
         while (s.preRoll.size() > kPreRollFrames) s.preRoll.pop_front();
         return;
     }
-    pushSpeech(s, true, s.preRoll.empty() ? f.tMs : s.preRoll.front().tMs);
-    while (!s.preRoll.empty()) {
-        sendFrame(s, std::move(s.preRoll.front()));
-        s.preRoll.pop_front();
+    // Speech again before the last burst was settled: that one is a note.
+    settleNote(s);
+    beginBurst(s, std::move(f));
+    if (!v.active) {
+        if (s.judging) {
+            s.judge.ended(SDL_GetTicks());
+            earsEnd(s);
+        } else {
+            pushSpeech(s, false, s.capturedMs);
+        }
     }
-    sendFrame(s, std::move(f));
-    if (!v.active) pushSpeech(s, false, s.capturedMs);
 }
 
 // Caller holds mu.
@@ -323,6 +659,7 @@ void closeMic(M& s, Mic to, const char* state) {
     SDL_AudioStream* stream = s.stream;
     s.stream = nullptr;
     const bool was = s.mic == Mic::Open || s.mic == Mic::Opening;
+    settleNote(s);  // what was said before the microphone closed is sent
     if (s.sending) pushSpeech(s, false, s.capturedMs);
     s.listening.store(false);
     s.mic = to;
@@ -331,7 +668,7 @@ void closeMic(M& s, Mic to, const char* state) {
     if (was && state) pushState(s, state);
     // SDL waits for a running callback, and the callback takes mu: destroy
     // the stream on another thread so the two never meet.
-    if (stream) std::thread([stream] { SDL_DestroyAudioStream(stream); }).detach();
+    if (stream) s.jobs.post([stream] { SDL_DestroyAudioStream(stream); });
 }
 
 // Caller holds mu. Mute: the microphone closes now, the mute is kept, and
@@ -340,7 +677,7 @@ void muteLocked(M& s) {
     closeMic(s, Mic::Off, nullptr);
     s.leaseUntil = 0;
     keepMute(s, true);
-    if (ge::appchannel::active()) {
+    if (M::channelUp()) {
         const std::string kept = std::exchange(s.error, "muted");
         pushState(s, "off");
         s.error = kept;
@@ -384,7 +721,8 @@ bool microphoneDeclared() {
 
 // Opening the default recording device asks for the microphone the first
 // time, and SDL blocks the caller until the owner answers. Never on the game
-// thread, never on the channel's reader.
+// thread, never on the channel's reader, and not on a worker the game's end
+// waits for.
 void openMic(std::uint64_t session) {
     if (!microphoneDeclared()) {
         std::lock_guard lk(m().mu);
@@ -392,14 +730,6 @@ void openMic(std::uint64_t session) {
             SPDLOG_WARN("commentary: this build has no NSMicrophoneUsageDescription; the microphone stays closed");
             m().error = "this build declares no microphone use";
             closeMic(m(), Mic::Denied, "denied");
-        }
-        return;
-    }
-    if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-        std::lock_guard lk(m().mu);
-        if (m().session == session) {
-            m().error = SDL_GetError();
-            closeMic(m(), Mic::Error, "error");
         }
         return;
     }
@@ -441,6 +771,7 @@ void openLocked(M& s) {
     if (s.clockOrigin == 0) s.clockOrigin = now;
     s.capturedMs = std::max(s.capturedMs, std::int64_t((now - s.clockOrigin) / 10 * 10));
     s.error.clear();
+    askEars(s);
     if (s.source == "feed") {
         s.mic = Mic::Open;
         s.listening.store(true);
@@ -448,6 +779,14 @@ void openLocked(M& s) {
         return;
     }
     s.mic = Mic::Opening;
+    // SDL's subsystems are started on the main thread only, which this is;
+    // the thread below just opens the device.
+    if (microphoneDeclared() && !SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        s.error = SDL_GetError();
+        SPDLOG_WARN("commentary: no audio for the microphone: {}", s.error);
+        closeMic(s, Mic::Error, "error");
+        return;
+    }
     std::thread(openMic, s.session).detach();
 }
 
@@ -474,7 +813,7 @@ std::pair<Mark, std::string> markOf(const M& s, std::uint64_t now) {
     if (now < s.leaseUntil) {
         // The device is reading aloud and drops what the owner says.
         if (s.mic == Mic::Open && s.ownVoice.holds(now)) return {Mark::Held, "reading aloud"};
-        if (s.mic == Mic::Open) return {s.sending ? Mark::Sending : Mark::Listening, ""};
+        if (s.mic == Mic::Open) return {s.sending || s.judging ? Mark::Sending : Mark::Listening, ""};
         return {Mark::Listening, ""};  // opening: the prompt may be up
     }
     if (!s.leaseReason.empty()) return {Mark::NotHeard, s.leaseReason};
@@ -499,6 +838,16 @@ nlohmann::json statusJson(M& s) {
         {"duck", s.duck},
         {"rate", kSampleRate},
         {"error", s.error},
+        {"commands", {
+            {"available", s.earsThere ? nlohmann::json(*s.earsThere) : nlohmann::json(nullptr)},
+            {"why", s.earsWhy},
+            {"resting", SDL_GetTicks() < s.earsRestUntil},
+            {"judging", s.judging},
+            {"last", s.lastCommand},
+            {"latency_ms", s.lastLatencyMs},
+            {"note", s.lastNote},
+            {"shots", s.shots.size()},
+        }},
     };
 }
 
@@ -526,6 +875,348 @@ bool decodeBase64(const std::string& in, std::vector<std::uint8_t>& out) {
 }
 
 } // namespace
+
+// ── The engine's own commands ──────────────────────────────────────────
+
+namespace {
+
+namespace chan = ge::appchannel::detail;
+
+std::string setTime(bool paused, float speed, std::string say) {
+    chan::setTimeControl(paused, speed);
+    std::lock_guard lk(m().mu);
+    m().timeHeld = paused || speed != 1.f;
+    return say;
+}
+
+// Where this app may keep a file, or "".
+std::string storageDir() {
+#if defined(__ANDROID__)
+    const char* d = SDL_GetAndroidInternalStoragePath();
+    return d ? d : "";
+#else
+    char* d = SDL_GetPrefPath("ge", "playtest");
+    std::string out = d ? d : "";
+    SDL_free(d);
+    if (!out.empty() && (out.back() == '/' || out.back() == '\\')) out.pop_back();
+    return out;
+#endif
+}
+
+// The frame after this one, kept for the next note and as a file. The
+// capture waits for the render loop, so it has a thread of its own.
+void takeScreenshot(std::int64_t tMs) {
+    m().shooting.post([tMs] {
+        M& s = m();
+        pic::Image shot;
+        bool ok = false;
+        // Another capture may be under way (one at a time): ask again.
+        for (int tries = 0; tries < 5 && !ok && !s.ending; ++tries) {
+            ok = ge::detail::captureFrameRGBA(shot.rgba, shot.w, shot.h) && shot.w > 0 && shot.h > 0;
+            if (!ok) SDL_Delay(50);
+        }
+        if (s.ending) return;
+        if (!ok) {
+            SPDLOG_WARN("commentary: the screenshot asked for was not taken");
+            std::lock_guard lk(s.mu);
+            if (!s.ending) showToast(s, "Screenshot failed", 2.f);
+            return;
+        }
+        std::string file;
+        {
+            std::lock_guard lk(s.mu);
+            file = "playtest-shot-" + std::to_string(s.shotFile++ % kShotFiles) + ".jpg";
+        }
+        const std::vector<std::uint8_t> full = pic::jpeg(shot, 90);
+        const std::string dir = storageDir();
+        bool saved = false;
+        if (!full.empty() && !dir.empty()) {
+            std::ofstream out(dir + "/" + file, std::ios::binary | std::ios::trunc);
+            saved = bool(out.write(reinterpret_cast<const char*>(full.data()), std::streamsize(full.size())));
+        }
+        SPDLOG_INFO("commentary: screenshot {}x{} at {} kept for the next note{}{}", shot.w, shot.h, clock(tMs),
+                    saved ? ", saved as " : ", not saved", saved ? dir + "/" + file : "");
+        pic::Image small = pic::shrink(std::move(shot), kShotSide);
+        std::lock_guard lk(s.mu);
+        // The game may have ended while the picture was being made: its
+        // shots were cleared then and must stay so.
+        if (s.ending) return;
+        s.shots.push_back({std::move(small), "Asked for at " + clock(tMs)});
+        if (s.shots.size() > kMaxShots) s.shots.erase(s.shots.begin());
+        showToast(s, s.shots.size() == 1 ? "Screenshot: goes with your next note"
+                                         : std::to_string(s.shots.size()) + " screenshots: go with your next note", 2.f);
+    });
+}
+
+std::vector<Command> engineCommands() {
+    namespace dbg = ge::debug;
+    std::vector<Command> c;
+    c.push_back({"screenshot",
+                 {"take a screenshot", "take screenshot", "screenshot", "grab a screenshot", "save a screenshot",
+                  "take a picture", "capture the screen"},
+                 [] {
+                     std::int64_t at;
+                     {
+                         std::lock_guard lk(m().mu);
+                         at = m().runningAt >= 0 ? m().runningAt : m().capturedMs;
+                     }
+                     takeScreenshot(at);  // says so itself, once it is taken
+                     return std::string("Taking a screenshot");
+                 }});
+    c.push_back({"stats_show", {"show game stats", "show stats", "game stats on", "stats on"},
+                 [] { dbg::setHudEnabled(true); return std::string("Game stats on"); }});
+    c.push_back({"stats_hide", {"hide game stats", "hide stats", "game stats off", "stats off"},
+                 [] { dbg::setHudEnabled(false); return std::string("Game stats off"); }});
+    c.push_back({"debug_show",
+                 {"show debug drawing", "debug drawing on", "show wireframe", "wireframe on", "show physics shapes",
+                  "show collision shapes"},
+                 [] {
+                     dbg::setEnabled(true);
+                     return std::string(dbg::internal::everFlushed() ? "Debug drawing on"
+                                                                     : "This game has no debug drawing");
+                 }});
+    c.push_back({"debug_hide",
+                 {"hide debug drawing", "debug drawing off", "hide wireframe", "wireframe off", "hide physics shapes",
+                  "hide collision shapes"},
+                 [] { dbg::setEnabled(false); return std::string("Debug drawing off"); }});
+    c.push_back({"pause", {"pause the game", "pause game", "freeze the game"},
+                 [] { return setTime(true, chan::timeControl().speed, "Paused: say \"resume the game\""); }});
+    c.push_back({"resume", {"resume the game", "resume game", "unpause the game", "unpause", "unfreeze the game"},
+                 [] { return setTime(false, 1.f, "Resumed"); }});
+    c.push_back({"step", {"next frame", "step one frame", "advance one frame"},
+                 [] {
+                     setTime(true, chan::timeControl().speed, "");
+                     chan::stepFrames(1);
+                     return std::string("One frame on, paused");
+                 }});
+    c.push_back({"slow", {"slow motion", "slow motion on", "go slow motion"},
+                 [] { return setTime(false, kSlowSpeed, "Slow motion: say \"normal speed\""); }});
+    c.push_back({"fast", {"double speed", "fast forward"},
+                 [] { return setTime(false, kFastSpeed, "Double speed: say \"normal speed\""); }});
+    c.push_back({"normal", {"normal speed", "back to normal speed", "slow motion off", "regular speed"},
+                 [] { return setTime(false, 1.f, "Normal speed"); }});
+    c.push_back({"sound_off", {"mute the game", "game sound off", "turn the sound off"},
+                 [] { ge::audio::setOutputMuted(true); return std::string("Game sound off"); }});
+    c.push_back({"sound_on", {"unmute the game", "game sound on", "turn the sound on"},
+                 [] { ge::audio::setOutputMuted(false); return std::string("Game sound on"); }});
+    c.push_back({"mic_off", {"microphone off", "mic off", "mike off", "stop listening"},
+                 [] { setMuted(true); return std::string("Microphone off: hold three fingers for on"); },
+                 /*disruptive=*/true});
+    c.push_back({"help", {"what can I say", "list commands", "show commands", "list the commands", "voice commands"},
+                 [] {
+                     // Several to a line: a line each would cover the game.
+                     std::string all;
+                     std::size_t line = 0;
+                     for (const Command& x : commands()) {
+                         if (x.id == "help") continue;
+                         const std::string& p = x.phrases.front();
+                         const bool wrap = line && line + p.size() + 3 > kListLine;
+                         all += all.empty() ? "" : wrap ? "\n" : "   ";
+                         line = (wrap || !line ? 0 : line + 3) + p.size();
+                         all += p;
+                     }
+                     return all;
+                 }});
+    return c;
+}
+
+// The game thread: run what was heard. True: a command ran.
+bool runHeard() {
+    M& s = m();
+    bool ran = false;
+    std::vector<Heard> heard;
+    {
+        std::lock_guard lk(s.mu);
+        heard.swap(s.heard);
+    }
+    for (const Heard& h : heard) {
+        Command c;  // goes after the locks, as in addCommand
+        // Until the handler has returned, nobody can take it away.
+        std::lock_guard running(s.running);
+        {
+            std::lock_guard lk(s.mu);
+            const auto it = std::find_if(s.book.begin(), s.book.end(), [&](const Command& x) { return x.id == h.id; });
+            if (it == s.book.end()) continue;  // removed since
+            c = *it;
+            if (SDL_GetTicks() - h.decided > kStaleMs) {
+                SPDLOG_WARN("commentary: command {} not run: heard {} ms ago", h.id, SDL_GetTicks() - h.decided);
+                showToast(s, "Too late for \"" + c.phrases.front() + "\": say it again", 3.f);
+                continue;
+            }
+            s.lastCommand = h.id;
+            s.lastLatencyMs = h.sinceVoiceMs + int(SDL_GetTicks() - h.decided);
+            s.runningAt = h.tMs;
+            s.done.push_back({h.tMs, c.phrases.front(), ++s.doneCount});
+            if (s.done.size() > kMaxDone) s.done.erase(s.done.begin());
+            SPDLOG_INFO("commentary: command {} at {}, heard as {}, acted on {} ms after the last word", h.id,
+                        clock(h.tMs), h.words, s.lastLatencyMs);
+        }
+        ran = true;
+        std::string say;
+        try {
+            say = c.run();
+        } catch (const std::exception& e) {
+            SPDLOG_ERROR("commentary: command {} threw: {}", h.id, e.what());
+            say = "Failed: " + c.phrases.front();
+        }
+        if (say.empty()) say = c.phrases.front();
+        std::lock_guard lk(s.mu);
+        s.runningAt = -1;
+        showToast(s, say, readingTime(say));
+    }
+    return ran;
+}
+
+// Caller holds mu. What was done by voice since the last note, as one short
+// line: the newest that fit, in the order they were said.
+std::string doneLine(const std::vector<Done>& done) {
+    std::string out;
+    std::size_t kept = 0;
+    for (auto it = done.rbegin(); it != done.rend(); ++it, ++kept) {
+        std::string one = clock(it->tMs) + " " + it->what;
+        if (out.size() + one.size() + 2 > kDoneChars - 8) break;
+        out = out.empty() ? one : one + ", " + out;
+    }
+    if (kept < done.size()) out = "+" + std::to_string(done.size() - kept) + (out.empty() ? " done" : ", ") + out;
+    return out;
+}
+
+} // namespace
+
+bool addCommand(Command c) {
+    M& s = m();
+    // Declared before the locks, so it goes after both: what its handler holds
+    // may come back here, or wait for a thread that does.
+    Command old;
+    std::lock_guard running(s.running);
+    std::lock_guard lk(s.mu);
+    // On screen as well: a command that is not there otherwise looks like one
+    // that is not heard.
+    const auto refuse = [&](const std::string& why) {
+        SPDLOG_WARN("commentary: command \"{}\" refused: {}", c.id, why);
+        showToast(s, "Voice command \"" + c.id + "\" refused:\n" + why, 5.f);
+        return false;
+    };
+    if (c.id.empty()) return refuse("it has no id");
+    if (!c.run) return refuse("it has no handler");
+    if (c.phrases.empty()) return refuse("it has no phrases");
+    for (const std::string& p : c.phrases) {
+        if (!cmd::distinct(p)) return refuse("\"" + p + "\" is too short to be told from chatter");
+        const cmd::Phrase* other = cmd::match(s.phrases, p);
+        if (other && other->id != c.id) return refuse("\"" + p + "\" is already said for " + other->id);
+    }
+    const auto it = std::find_if(s.book.begin(), s.book.end(), [&](const Command& x) { return x.id == c.id; });
+    if (it != s.book.end()) old = std::exchange(*it, std::move(c));
+    else if (s.book.size() >= kMaxCommands) return refuse("there are too many commands");
+    else s.book.push_back(std::move(c));
+    s.rephrase();
+    return true;
+}
+
+void removeCommand(const std::string& id) {
+    M& s = m();
+    Command old;  // as in addCommand
+    std::lock_guard running(s.running);
+    std::lock_guard lk(s.mu);
+    const auto it = std::find_if(s.book.begin(), s.book.end(), [&](const Command& c) { return c.id == id; });
+    if (it == s.book.end()) return;
+    old = std::move(*it);
+    s.book.erase(it);
+    s.rephrase();
+}
+
+std::vector<Command> commands() {
+    M& s = m();
+    std::lock_guard lk(s.mu);
+    return s.book;
+}
+
+void toast(std::string text, float seconds) {
+    M& s = m();
+    std::lock_guard lk(s.mu);
+    showToast(s, text, seconds);
+}
+
+// ── The recogniser's answers (commentary_ears.h), on its thread ────────
+
+void ears::heard(int id, std::vector<std::string> readings, bool last) {
+    M& s = m();
+    std::lock_guard lk(s.mu);
+    if (!s.judging || id != s.burst) return;
+    s.earFailures = 0;
+    s.judge.words(std::move(readings), last);
+    judge(s);
+}
+
+void ears::failed(int id, int code) {
+    M& s = m();
+    std::lock_guard lk(s.mu);
+    if (!s.judging || id != s.burst) return;
+    SPDLOG_WARN("commentary: the recogniser failed on a burst ({})", code);
+    if (++s.earFailures >= kEarFailures) {
+        s.earFailures = 0;
+        s.earsRestUntil = SDL_GetTicks() + kEarRestMs;
+        SPDLOG_WARN("commentary: spoken commands rest for {} s: {} failures in a row", kEarRestMs / 1000, kEarFailures);
+        showToast(s, "Voice commands are not working; notes still are", 4.f);
+    }
+    s.judge.failed();
+    judge(s);
+}
+
+void testing::listen(Sink sink, Ears with) {
+    M& s = m();
+    {
+        std::lock_guard lk(s.mu);
+        s.ownVoice = {};
+        s.sink = std::move(sink);
+        s.ears = std::make_shared<Ears>(std::move(with));
+        s.earsThere.reset();
+        s.earFailures = 0;
+        s.earsRestUntil = 0;
+        s.muted = false;
+        s.source = "feed";
+        s.channel = true;
+        s.leaseUntil = SDL_GetTicks() + 3600 * 1000;
+        s.done.clear();
+        s.shots.clear();
+        openLocked(s);
+    }
+    settled();
+}
+
+void testing::hear(const std::int16_t* pcm, std::size_t samples) {
+    {
+        M& s = m();
+        std::lock_guard lk(s.mu);
+        takeAudio(s, reinterpret_cast<const std::uint8_t*>(pcm), samples * sizeof *pcm);
+    }
+    settled();
+}
+
+void testing::ageHeard(std::uint64_t ms) {
+    M& s = m();
+    std::lock_guard lk(s.mu);
+    for (Heard& h : s.heard) h.decided -= ms;
+}
+
+bool testing::settled() { return m().jobs.idle(std::chrono::seconds(10)); }
+
+void testing::stop() {
+    M& s = m();
+    {
+        std::lock_guard lk(s.mu);
+        closeMic(s, Mic::Off, nullptr);
+    }
+    settled();
+    std::lock_guard lk(s.mu);
+    s.leaseUntil = 0;
+    s.sink = nullptr;
+    s.ears = M::deviceEars();
+    s.earsThere.reset();
+    s.source = "mic";
+    s.channel = false;
+    s.done.clear();
+}
 
 namespace {
 bool canListen() {
@@ -625,6 +1316,24 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
         std::lock_guard lk(m().mu);
         return ge::commentary::statusJson(m());
     });
+    // {say}: act as if these words had been heard, for checks and for an agent
+    // at the Mac. {} lists the commands. Answers which command it was.
+    reg("commentary_command", [](const nlohmann::json& p) {
+        namespace c = ge::commentary;
+        auto& s = m();
+        std::lock_guard lk(s.mu);
+        if (!p.contains("say")) {
+            nlohmann::json all = nlohmann::json::array();
+            for (const c::Command& x : s.book) all.push_back({{"id", x.id}, {"phrases", x.phrases}});
+            return nlohmann::json{{"commands", std::move(all)}};
+        }
+        if (!p["say"].is_string()) throw Error{-32602, "commentary_command: say is text"};
+        const std::string say = p["say"].get<std::string>();
+        const auto* hit = c::spoken::match(s.phrases, say);
+        if (!hit) throw Error{-32602, "commentary_command: \"" + say + "\" is no command"};
+        c::hear(s, {hit->id, "\"" + say + "\"", s.capturedMs, 0, SDL_GetTicks()});
+        return nlohmann::json{{"command", hit->id}};
+    });
     // {pcm: bin | base64 text}: audio in the wire format, taken as if the
     // microphone had heard it: through the same detector, so silence in it
     // sends nothing. Only while a "feed" listen is open.
@@ -646,22 +1355,26 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
     });
 }
 
-void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& slice) {
+bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& slice) {
     namespace c = ge::commentary;
     auto& s = c::m();
     std::string sliceName;
     std::int64_t tMs = 0;
     bool wantContext = false;
     float duck = 1.f;
+    std::string done;
+    std::uint64_t doneUpTo = 0;
+    s.ending = false;
+    bool acted = c::runHeard();
     const ge::tts::Status voice = ge::tts::status();
     auto mute = c::det::MuteControl::Action::None;
     {
         std::lock_guard lk(s.mu);
         const std::uint64_t now = SDL_GetTicks();
-        s.ownVoice.tick(voice.utterance,
-                        voice.phase == ge::tts::Phase::Pending || voice.phase == ge::tts::Phase::Speaking, now);
         const float dt = s.lastTick ? float(now - s.lastTick) / 1000.f : 0.f;
         s.lastTick = now;
+        s.ownVoice.tick(voice.utterance,
+                        voice.phase == ge::tts::Phase::Pending || voice.phase == ge::tts::Phase::Speaking, now);
         if (const auto act = c::muteControl().tick(s.muted, now); act != c::det::MuteControl::Action::None)
             mute = act;
         s.peer = c::currentPeer();
@@ -690,6 +1403,20 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
             }
         }
 
+        // A burst whose recogniser never answered is a note.
+        c::judge(s);
+        // Paused or slowed by voice, and nobody to hear "resume": give the
+        // game its time back.
+        if (s.timeHeld && (s.muted || !channel || now >= s.leaseUntil)) {
+            s.timeHeld = false;
+            acted = true;
+            setTimeControl(false, 1.f);
+            // Beside what ended it ("Microphone off"), not in its place.
+            const std::string also = now - s.toastAt < 1000 ? s.toastNow(now) : std::string{};
+            c::showToast(s, (also.empty() ? "" : also + "\n") + "Normal speed: nobody is listening", 3.f);
+            SPDLOG_INFO("commentary: time control given back, nobody is listening");
+        }
+
         // The mark, and when it changed.
         // Listening and Sending are one state to the owner (heard); the
         // age counts from the last change between heard, muted and not.
@@ -700,35 +1427,105 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
         s.shownReason = std::move(reason);
 
         // Duck the game while speech is going out.
-        const float target = s.sending ? c::kDuckGain : 1.f;
+        const float target = s.sending || s.judging ? c::kDuckGain : 1.f;
         const float rate = target < s.duck ? c::kDuckAttackPerS : c::kDuckReleasePerS;
         if (dt > 0.f) {
             s.duck = target < s.duck ? std::max(target, s.duck - rate * dt) : std::min(target, s.duck + rate * dt);
         }
         duck = s.duck;
 
-        // The game's state rides along with speech, once a second.
-        if (s.sending && channel) {
-            tMs = s.capturedMs;
+        // The game's state rides along with speech, once a second. The first
+        // is dated from the burst's first frame, so it is the note's own.
+        if ((s.sending || s.judging) && channel) {
             if (s.contextDue || now - s.lastContextMs >= c::kContextEveryMs) {
+                tMs = s.contextDue ? s.burstStart : s.capturedMs;
                 s.contextDue = false;
                 s.lastContextMs = now;
                 wantContext = true;
                 sliceName = s.contextSlice;
+                done = c::doneLine(s.done);
+                doneUpTo = s.doneCount;
             }
         }
     }
     if (mute != c::det::MuteControl::Action::None) c::setMuted(mute == c::det::MuteControl::Action::Mute);
     if (std::abs(ge::audio::outputDucked() - duck) > 0.01f || (duck == 1.f && ge::audio::outputDucked() != 1.f))
         ge::audio::setOutputDucked(duck);
-    if (!wantContext) return;
+    if (!wantContext) return acted;
     // The getter is the game's own; it runs here, on the game thread. With no
     // slice named, a game's "commentary" slice (the few values worth a line
     // under a note) is preferred to its whole "game" slice.
     nlohmann::json state = sliceName.empty() ? slice("commentary") : slice(sliceName);
     if (state.is_null() && sliceName.empty()) state = slice("game");
-    if (state.is_null()) return;
-    ge::appchannel::push("mic_context", nlohmann::json{{"t_ms", tMs}, {"state", std::move(state)}});
+    // What was done by voice since the last note goes under this one. Jevons
+    // writes the values in key order and a capital sorts first, so a long
+    // state cannot push it off the line.
+    if (!done.empty() && (state.is_null() || state.is_object())) state["Voice commands"] = done;
+    if (state.is_null()) return acted;
+    nlohmann::json context{{"t_ms", tMs}, {"state", std::move(state)}};
+    std::lock_guard lk(s.mu);
+    if (s.judging) s.heldContexts.push_back({std::move(context), doneUpTo});
+    else if (s.sending) c::sendContext(s, {std::move(context), doneUpTo});
+    return acted;
+}
+
+void commentaryShutdown() {
+    namespace c = ge::commentary;
+    auto& s = c::m();
+    s.ending = true;
+    {
+        std::vector<c::Command> gone;  // goes after the locks, as in addCommand
+        std::lock_guard running(s.running);
+        std::lock_guard lk(s.mu);
+        if (s.mic != Mic::Off) c::closeMic(s, Mic::Off, "off");
+        s.leaseUntil = 0;
+        s.heard.clear();
+        s.done.clear();
+        s.shots.clear();
+        s.toast.clear();
+        if (std::exchange(s.timeHeld, false)) setTimeControl(false, 1.f);
+        gone = std::exchange(s.book, c::engineCommands());
+        s.rephrase();
+    }
+    // A screenshot waits for a frame that will not come now. It may be about
+    // to ask for one still, so it is told more than once.
+    bool free = false;
+    for (int i = 0; i < 40 && !free; ++i) {
+        ge::detail::cancelScreenshot();
+        free = s.shooting.idle(c::kShutdownWait / 40);
+    }
+    if (!s.jobs.idle(c::kShutdownWait) || !free)
+        SPDLOG_WARN("commentary: a screenshot, the microphone or the recogniser did not let go in time");
+}
+
+std::string commentaryToast() {
+    auto& s = ge::commentary::m();
+    std::lock_guard lk(s.mu);
+    return s.toastNow(SDL_GetTicks());
+}
+
+bool commentaryPicture(const nlohmann::json& p, nlohmann::json& out) {
+    namespace c = ge::commentary;
+    // Only the listener's request for a note's picture looks like this
+    // (Jevons, through spyder: a small JPEG, while it holds the lease).
+    if (p.value("format", std::string{}) != "jpeg" || p.value("max_side", 0) <= 0 || p.value("fresh", false)) return false;
+    std::vector<c::picture::Captioned> shots;
+    {
+        auto& s = c::m();
+        std::lock_guard lk(s.mu);
+        if (SDL_GetTicks() >= s.leaseUntil) return false;
+        // Notes are being sent now: what they already told of is done with.
+        std::erase_if(s.done, [](const c::Done& d) { return d.told; });
+        if (s.shots.empty()) return false;
+        shots.swap(s.shots);
+    }
+    int w = 0, h = 0;
+    std::vector<std::uint8_t> jpeg = c::picture::sheetJpeg(shots, c::kShotBytes, w, h);
+    if (jpeg.empty()) return false;
+    SPDLOG_INFO("commentary: {} asked-for screenshot(s) sent with the note ({} bytes)", shots.size(), jpeg.size());
+    out = nlohmann::json{{"format", "jpeg"}, {"width", w}, {"height", h}, {"asked_for", shots.size()},
+                         {"data", nlohmann::json::binary(std::move(jpeg))}};
+    return true;
 }
 
 nlohmann::json commentaryHearForTest(const std::vector<std::int16_t>& pcm, std::uint64_t utterance, bool speaking) {
@@ -856,6 +1653,10 @@ Status status() { return {}; }
 bool listening() { return false; }
 void setMuted(bool) {}
 bool muted() { return false; }
+bool addCommand(Command) { return false; }
+void removeCommand(const std::string&) {}
+std::vector<Command> commands() { return {}; }
+void toast(std::string, float) {}
 } // namespace ge::commentary
 namespace ge::appchannel::detail {
 void commentaryUseStore(const std::string&) {}

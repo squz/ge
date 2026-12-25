@@ -26,12 +26,19 @@
 // mutes the microphone; holding three fingers down for a second unmutes it.
 // The mute outlives the app: it is kept until the owner lifts it.
 //
+// A few short phrases are not notes but commands: "take a screenshot", "show
+// game stats", "pause the game". The device's own recogniser hears them, with
+// no network, and they act at once; the words are not sent as a note, and the
+// next note says what was done. A game adds its own with addCommand.
+//
 // Compiled out under NDEBUG, like the app channel it rides on: a release
 // build has no capture code and never asks for the microphone.
 
 #pragma once
 
+#include <functional>
 #include <string>
+#include <vector>
 
 namespace ge::commentary {
 
@@ -65,5 +72,60 @@ bool listening();
 // microphone at once. Unmute only from a control the owner touched.
 void setMuted(bool muted);
 bool muted();
+
+// ── Spoken commands ────────────────────────────────────────────────────
+
+struct Command {
+    // Names the command in logs and in the line under the next note. A game
+    // that registers one of the engine's ids replaces it (docs/commentary.md
+    // lists them).
+    std::string id;
+    // What may be said for it. A phrase is heard only when it is the whole of
+    // what was said, so ordinary talk that contains it stays a note. Case,
+    // punctuation, articles and a leading "okay" or trailing "please" do not
+    // matter, and a letter or two misheard is allowed for. Two words or more,
+    // or one of at least seven letters.
+    std::vector<std::string> phrases;
+    // Runs on the game thread, between frames. What it returns is shown on
+    // screen for a moment (a long list a screenful at a time); "" shows the
+    // first phrase.
+    std::function<std::string()> run;
+    // It ends or moves the run, so a false alarm costs the player: it acts
+    // once the speaker has plainly finished, 0.7 s after the last word, where
+    // the others take 0.3.
+    bool disruptive = false;
+};
+
+// Register a command, or replace the one with the same id. Any thread; before
+// ge::run is usual. False, with the reason in the log and on screen, and
+// nothing changed: no id, no handler, no phrases, a phrase too short to be
+// told from chatter, or a phrase another command already has. Always false in
+// a release build.
+//
+// A handler is kept until its command is removed or replaced, or ge::run ends:
+// the game's commands go then, before onShutdown, and must be registered again
+// for another run. What a handler captures must live that long, and a handler
+// that uses what the factory makes must allow for a game that is not there
+// yet. Once removeCommand, or an addCommand that replaced it, has returned,
+// the old handler is not running and will not run again (unless the call came
+// from inside it), so what it captured may go. Both therefore wait for a
+// handler that is running: hold no lock it takes.
+//
+//     ge::commentary::addCommand({
+//         .id = "go_to_lava",
+//         .phrases = {"go to lava", "take me to the lava"},
+//         .run = [&] { game.warpToLava(); return "At the lava"; },
+//     });
+bool addCommand(Command c);
+void removeCommand(const std::string& id);
+
+// Every command there is now, the engine's first.
+std::vector<Command> commands();
+
+// Show text on screen for `seconds`, over the game, without stopping it. More
+// than five lines are shown five at a time, `seconds` each. The
+// engine draws it at the end of the game's swapchain pass. It is left out of
+// screenshots. No-op in a release build.
+void toast(std::string text, float seconds = 2.f);
 
 } // namespace ge::commentary

@@ -7,8 +7,6 @@
 
 #include <ge/appchannel.h>
 #include <ge/commentary.h>
-
-#include <stb_image_write.h>
 #include <ge/SessionHost.h>  // 🎯T175 Context / liveSessionIds
 #include <ge/MemoryFootprint.h>
 #include <ge/metrics.h>
@@ -56,6 +54,7 @@
 #include "render/SensorControl.h"     // fine-grained accel stream authority
 #include "render/ScreenshotBridge.h"  // ge::detail::captureFrameRGBA
 #include "sokol_gfx.h"                 // 🎯T205.1 gfx_stats
+#include "commentary_picture.h"        // small JPEGs for play-test notes
 #include "devupdate.h"                 // 🎯T254 dev builds update themselves
 
 #endif  // NDEBUG
@@ -1340,6 +1339,9 @@ void registerBuiltins() {
         const int maxSide = p.value("max_side", 0);
         if (scaled && maxSide < kMinShotSide)
             throw Error{-32602, "screenshot_app: max_side must be at least " + std::to_string(kMinShotSide)};
+        // Pictures the developer asked for by voice stand in for the one a
+        // note gets by itself.
+        if (nlohmann::json asked; detail::commentaryPicture(p, asked)) return asked;
         std::vector<std::uint8_t> rgba;
         int w = 0, h = 0;
         if (!ge::detail::captureFrameRGBA(rgba, w, h) || w <= 0 || h <= 0)
@@ -1348,34 +1350,16 @@ void registerBuiltins() {
         // {max_side, format: "jpeg", quality}: a small picture for a note
         // (spoken commentary attaches one to each batch), not a pixel-exact
         // frame. Box-filtered down so the longer side is at most max_side.
-        if (scaled && std::max(w, h) > maxSide) {
-            const int f = (std::max(w, h) + maxSide - 1) / maxSide;
-            // A long thin frame may have less than one box across.
-            const int dw = std::max(1, w / f), dh = std::max(1, h / f);
-            std::vector<std::uint8_t> small(std::size_t(dw) * std::size_t(dh) * 4);
-            const int bh = std::min(f, h), bw = std::min(f, w);
-            for (int y = 0; y < dh; ++y)
-                for (int x = 0; x < dw; ++x)
-                    for (int c = 0; c < 4; ++c) {
-                        unsigned sum = 0;
-                        for (int yy = 0; yy < bh; ++yy)
-                            for (int xx = 0; xx < bw; ++xx)
-                                sum += rgba[(std::size_t(y * f + yy) * std::size_t(w) + std::size_t(x * f + xx)) * 4 + std::size_t(c)];
-                        small[(std::size_t(y) * std::size_t(dw) + std::size_t(x)) * 4 + std::size_t(c)] = std::uint8_t(sum / unsigned(bh * bw));
-                    }
-            rgba = std::move(small);
-            w = dw;
-            h = dh;
+        if (scaled) {
+            auto small = ge::commentary::picture::shrink({std::move(rgba), w, h}, maxSide);
+            rgba = std::move(small.rgba);
+            w = small.w;
+            h = small.h;
         }
         if (p.value("format", std::string{"png"}) == "jpeg") {
-            const int quality = std::clamp(p.value("quality", 70), 10, 95);
-            std::vector<std::uint8_t> jpeg;
-            const auto put = [](void* ctx, void* data, int n) {
-                auto* out = static_cast<std::vector<std::uint8_t>*>(ctx);
-                out->insert(out->end(), static_cast<std::uint8_t*>(data), static_cast<std::uint8_t*>(data) + n);
-            };
-            if (!stbi_write_jpg_to_func(put, &jpeg, w, h, 4, rgba.data(), quality) || jpeg.empty())
-                throw Error{-32000, "screenshot_app: JPEG encode failed"};
+            std::vector<std::uint8_t> jpeg =
+                ge::commentary::picture::jpeg({std::move(rgba), w, h}, p.value("quality", 70));
+            if (jpeg.empty()) throw Error{-32000, "screenshot_app: JPEG encode failed"};
             return nlohmann::json{
                 {"format", "jpeg"},
                 {"width",  w},
@@ -1532,6 +1516,18 @@ float applyTimeControl(const Context& ctx, float realDt) {
     return applyTimeControlFor(ctx.sessionId(), realDt);
 }
 
+detail::TimeControl detail::timeControl() {
+    auto sc = scopedFor(lenientCurrentId());
+    return {sc->tcPaused.load(), sc->tcSpeed.load()};
+}
+void detail::setTimeControl(bool paused, float speed) {
+    auto sc = scopedFor(lenientCurrentId());
+    sc->tcStepFrames.store(0);
+    sc->tcSpeed.store(speed);
+    sc->tcPaused.store(paused);
+}
+void detail::stepFrames(int frames) { scopedFor(lenientCurrentId())->tcStepFrames.store(frames); }
+
 bool timeControlEngaged() {
     return scopedFor(lenientCurrentId())->tcPaused.load();
 }
@@ -1559,12 +1555,16 @@ nlohmann::json perfAccumulate(float frameMs) {
 }
 }  // namespace detail
 
+bool detail::stepPending(const Context& ctx) { return scopedFor(ctx.sessionId())->tcStepFrames.load() > 0; }
+
 // Spoken commentary (src/commentary.cpp), every pass of the run loop whether
 // or not a frame is drawn: the lease, the microphone, the duck, and the
-// game's state riding along with speech. True when the game's mark changed.
+// game's state riding along with speech. True when a frame is wanted: a command
+// acted on the game, or what it shows of commentary changed.
 bool detail::commentaryTick() {
+    static std::string toast;  // as last seen: a line that came or went is worth a frame
     const auto before = ge::commentary::status();
-    detail::commentaryFrame([](const std::string& slice) -> nlohmann::json {
+    const bool acted = detail::commentaryFrame([](const std::string& slice) -> nlohmann::json {
         const uint32_t sid = lenientCurrentId();
         auto sc = scopedFor(sid);
         auto d  = scopedFor(0);
@@ -1578,7 +1578,8 @@ bool detail::commentaryTick() {
         return out;
     });
     const auto after = ge::commentary::status();
-    return after.mark != before.mark || after.reason != before.reason;
+    const std::string was = std::exchange(toast, detail::commentaryToast());
+    return acted || after.mark != before.mark || after.reason != before.reason || was != toast;
 }
 
 void perfTick(float frameMs) {
@@ -1937,6 +1938,8 @@ void perfEmit(const std::string&, double) {}
 void perfEmit(const Context&, const std::string&, double) {}
 void perfTick(float) {}
 bool detail::commentaryTick() { return false; }
+bool detail::stepPending(const Context&) { return false; }
+void detail::commentaryShutdown() {}
 void registerStateSlice(std::string, StateGetter, nlohmann::json) {}
 void registerStateSlice(const Context&, std::string, StateGetter, nlohmann::json) {}
 void registerStateSerializer(StateGetter, StateRestorer) {}

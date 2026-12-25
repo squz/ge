@@ -35,6 +35,10 @@ bool captureFrameRGBASync(const std::function<void()>& renderOneFrame,
 // decide whether to arm SokolContext::captureNextFrame for the current frame.
 bool screenshotArmed();
 
+// Fail the capture that is waiting, if one is: the run loop has ended and no
+// frame will come.
+void cancelScreenshot();
+
 // Deliver captured pixels from the SokolContext capture sink (game thread).
 void deliverScreenshot(const std::uint8_t* rgba, int w, int h);
 

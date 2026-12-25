@@ -150,6 +150,11 @@ VadFrame Vad::push(const std::int16_t* samples, float outputDbfs) {
     return f;
 }
 
+void Vad::endBurst() {
+    active_ = false;
+    recent_ = 0;
+}
+
 void ThreeFingerPress::moved(Down& d, float x, float y) {
     d.x = x;
     d.y = y;

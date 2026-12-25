@@ -4,6 +4,10 @@ Talk while you play a development build. What you say reaches the thread
 that works on that game as play-test notes, each with the moment it was
 said, what the game was doing, and a small picture of the screen.
 
+A few short phrases ("take a screenshot", "show game stats") are commands
+instead: the device hears those itself and acts at once. See "Spoken
+commands".
+
 It is commentary, not a chat: nothing comes back to the device, and there is
 no transcript on screen. There is nothing to turn on: a debug build listens
 whenever someone on the Mac is listening, and sends audio only while you
@@ -12,6 +16,8 @@ speak.
 Status (2026-12-25): on branches, installed once on the owner's Fold in Your
 World Dev. A security review asked for changes; they are made (the app proves
 who it is talking to, the mute is kept) and wait for the confirming review.
+Spoken commands (Android only) are built beside it, and add nothing to what
+leaves the device except the pictures asked for.
 
 ## The path
 
@@ -30,7 +36,7 @@ who it is talking to, the mute is kept) and wait for the confirming review.
 
 | Where | What runs | What it must never hold |
 |---|---|---|
-| The app (ge, debug builds only) | Opens the microphone while it holds a lease, detects speech, sends only speech as 16 kHz mono PCM in 100 ms frames with the game's state, ducks the game while sending, draws nothing itself | A speech key, a transcription library, a network connection of its own |
+| The app (ge, debug builds only) | Opens the microphone while it holds a lease, detects speech, sends only speech as 16 kHz mono PCM in 100 ms frames with the game's state, ducks the game while sending, hears spoken commands with the device's own recogniser | A speech key, a transcription library, a network connection of its own |
 | spyder | Files the pushes in a bounded in-memory stream; forwards the listener's lease and screenshot requests to the app | A speech key. It does not transcribe |
 | Jevons service | Reads the stream, leases each device it can hear, sends speech to Soniox with the service's key and monthly budget, sends notes with a picture to the game's thread, keeps one notice per game | Nothing new: the key and the T3 sign-in are the ones it already has |
 
@@ -159,7 +165,126 @@ Pushes (app to spyder):
 | `mic_context` | `t_ms`, `state` (the slice's value) |
 
 Methods (Mac to app): `commentary_heard`, `commentary_set`,
-`commentary_status`, `commentary_feed`, `screenshot_app`.
+`commentary_status`, `commentary_feed`, `commentary_command`,
+`screenshot_app`.
+
+## Spoken commands
+
+`src/commentary_commands.*` (which words are a command, and when),
+`src/commentary_ears*` and `android-shared/src/debug/java/ge/GeCommandEars.java`
+(the recogniser), 🎯T257. Debug builds only, like the rest.
+
+Say one while playing. It acts within about half a second of the last word,
+with no network, and a line near the bottom of the screen says what it did.
+**"What can I say"** lists every command there is.
+
+| Say | What it does |
+|---|---|
+| take a screenshot | Keeps the frame, at full size on the device and for the next note (below) |
+| show / hide game stats | The performance HUD: frame time, fps, and the line the game gives `ge::debug::setHudProvider`. Works in a game that never draws `ge::debug` |
+| show / hide debug drawing (or "wireframe", "physics shapes") | `ge::debug`'s overlay. A game that draws none is told so |
+| pause / resume the game; next frame | The engine's time control, the same as `app_pause` and `app_step` |
+| slow motion; double speed; normal speed | Quarter speed, twice, and back |
+| mute / unmute the game | The game's sound |
+| microphone off | Mutes the microphone. Only holding three fingers down for a second turns it on again, and it stays off across launches until then |
+| what can I say | The list, five lines at a time, "(1 of 2)" after the first, each up long enough to read |
+
+Each has a few other wordings: `engineCommands()` in `src/commentary.cpp`, or
+`commentary_command {}` over the app channel, which lists the game's too.
+
+### A game's own
+
+```cpp
+#include <ge/commentary.h>
+
+ge::commentary::addCommand({
+    .id = "go_to_lava",
+    .phrases = {"go to lava", "take me to the lava"},
+    .run = [&] { game.warpToLava(); return "Beside the lava"; },
+});
+```
+
+- `run` is called on the game thread, between frames. What it returns is
+  shown on screen; an empty string shows the first phrase.
+- What `run` captures must live until the command is removed or replaced, or
+  `ge::run` ends: the host clears the game's commands just before
+  `onShutdown`. When `removeCommand` returns, the handler is not running and
+  will not run again. A handler that uses what the factory makes must allow
+  for a game that is not there yet.
+- `.disruptive = true` for one that moves the player or ends the run: it acts
+  only once the speaker has plainly finished (below).
+- Phrases are two words or more, or one of at least seven letters. Choose
+  ones nobody says by themselves while talking about the game.
+- A refused command (too short, or a phrase another command has) returns
+  false and says why in the log and on screen.
+- The id of an engine command replaces it. `removeCommand(id)` takes one
+  away, and `commands()` lists them.
+- `ge::commentary::toast(text)` shows a line for something else.
+- In a release build all of it is empty; put the registration under
+  `#ifndef NDEBUG` so the phrases are not in the binary either.
+
+Carbon Rally's are in `addVoiceCommands` in its `src/main.cpp`.
+
+### How a command is told from talk
+
+Speech is held on the device while the device's own recogniser writes it
+down, and settles one of two ways:
+
+- **A command**: the words are a whole phrase, and there have been 300 ms
+  without a voice. "Take a screenshot" is one; "take a screenshot of the
+  bridge" is a note. Case, articles, a leading "okay" or "can you" and a
+  trailing "please" do not matter; a leading "so", "and" or "right" does,
+  because it joins a remark to the one before. It acts at once, and none of
+  its audio is sent.
+- **A disruptive command** (restart, the warps, a change of stage, microphone
+  off) waits for the end of the speech, 700 ms after the last voice, so
+  "restart the game ... takes too long" is a note unless the pause is longer
+  than that.
+- **Another reading**: the recogniser gives up to five, likeliest first. Once
+  it has finished, one of the others that is a whole phrase, letter for
+  letter, counts too.
+- **Misheard**: the recogniser has finished, no reading is a phrase, and the
+  likeliest is one letter off one: eight letters or more, the same first
+  letter, and nearer to it than to any other command. Two letters may be off
+  in a phrase of twelve or more, one of them at most in its last word, which
+  is where commands differ. "Paused the game" pauses; "give me a boat" is a
+  note.
+- **A note**: anything else, or speech that runs past 3.5 s, or no answer
+  within 1.5 s of its end. The held audio is then sent unchanged, with its
+  own times, so a note loses nothing and arrives up to 4.5 s later.
+
+What the device itself says (review mode reading a step aloud) is never a
+command, nor a note: the detector is held shut meanwhile.
+
+### What the agent sees
+
+- The next note's state line begins with what was done:
+  `Voice commands=00:42 show game stats, 00:51 take a screenshot`.
+- **A screenshot goes with the next note**, in place of the picture that
+  note would have had, captioned "Asked for at 00:51". Up to three share one
+  picture. If nothing more is said it stays on the device, as
+  `playtest-shot-N.jpg` in the app's own files (the last 20).
+  `screenshot_app {fresh: true}` skips it and takes one now.
+- The device log says what was heard, and how long it took:
+  `commentary: command pause at 00:42, heard as "Pause the game", "Paws the
+  game", acted on 303 ms after the last word`, or `commentary: a note at 00:42,
+  heard here as "..."`, with every reading. `commentary_status` has the last of
+  each.
+
+### Which devices
+
+Android 13 and later, with the system's on-device recogniser
+(`SpeechRecognizer.createOnDeviceSpeechRecognizer`; Google's on Pixels and
+on the lab's Samsung and ASUS devices). It is fed the audio the detector
+already has, so it never opens the microphone itself, chimes, or sends
+anything anywhere. The commands are English.
+
+**iPhone, iPad and Mac have no commands yet**: everything said there is a
+note. Nor does a device without that recogniser; `commentary_status` says
+why under `commands`.
+
+A command needs the open microphone, and that needs a listener: while the
+mark says "not heard", nothing is heard here either.
 
 ## Who may open it
 
@@ -287,6 +412,11 @@ unless `jevons.json` has:
 | Spyder launched the app | Not heard: opened by spyder, reopen to talk | |
 | The mute cannot be saved | Muted for this run | An error in the log and in `commentary_status` |
 | Owner mutes | Muted | The words already said are sent |
+| The device's recogniser fails | Nothing: what was said is a note | Three times in a row: "Voice commands are not working; notes still are", and it is tried again after a minute |
+| A screenshot cannot be taken | "Screenshot failed" | |
+| The game was stopped for more than 5 s when a command was heard | `Too late for "restart the game": say it again` | It is not run |
+| A game's command throws | "Failed: go to lava" | The reason is in the log |
+| Nobody listens any more while the game is paused or slowed by voice | "Normal speed: nobody is listening", under what ended it ("Microphone off") | The game goes back to normal speed: no spoken "resume" could be heard |
 
 ## Measured
 
@@ -321,6 +451,48 @@ squz music and effect files plus a synthetic engine buzz. Utterances are
   the quiet ends of words). Ducking helps only after speech is detected.
 - Pre-roll and hangover cover the first and last syllables: in quiet scenes
   nothing is missed.
+
+### Spoken commands
+
+2026-12-25, Carbon Rally's dev build, two lab devices reserved through
+spyder at media volume 0, speech injected as data (`commentary_feed`) in real
+time. The speech is six macOS `say` voices (Australian, British, American,
+Irish, Indian, South African), **not the owner's voice and not through a
+microphone**; on the A9 it has steady noise under it. 468 utterances a
+device.
+
+"Before" is the same utterances under the first rules: one reading, a quarter
+of the letters wrong allowed, 300 ms for every command.
+
+| | ASUS phone (Snapdragon 8 Elite), clean: before | now | Tab A9 (cheap tablet), noise: before | now |
+|---|---|---|---|---|
+| Commands heard, of 168 | 157 (93%) | 159 (95%) | 157 (93%) | 156 (93%) |
+| Taken for another command | 0 | 0 | 0 | 0 |
+| Last word to action, median | 0.33 s | 0.39 s | 0.40 s | 0.49 s |
+| the slowest tenth, from | 0.66 s | 0.79 s | 0.74 s | 0.81 s |
+| slowest | 0.82 s | 0.81 s | 0.92 s | 0.86 s |
+| False triggers: play-test talk, of 120 | 0 | 0 | 0 | 0 |
+| False triggers: talk that holds a command's words, of 72 | 0 | 0 | 0 | 0 |
+| False triggers: short remarks, of 90 | 3 | 0 | 1 | 0 |
+| False triggers: a command, a half-second pause, then more talk, of 18 | 16 | 13 | 18 | 13 |
+
+- 300 ms of the time is the quiet that shows the phrase is finished. The
+  median is up because the restart, the warps and the stages now take about
+  0.8 s; the others are at 0.31 s on the phone and 0.40 s on the tablet.
+- The other readings make up for the stricter spelling: "Close the game" was
+  also read "Pause the game", "Hey go to lover" also "Hey go to lava". A
+  command still missed ("Restock the game", "Hard stats") goes out as a note,
+  and can be said again or in another of its wordings.
+- The short remarks were chosen to sound like commands. "Give me a boat",
+  the one that used to give a boost, is a note in all six cases.
+- **A pause in the middle of a sentence can still fire a command**: "Slow
+  motion ... would be good there" does, after half a second. Of those that
+  move the player or restart, "restart the game" fell from five of the six to two
+  and "go to lava" from five to none; "next stage ... has the wrong colour",
+  with a pause of 600 ms and a soft "h" after it, still fires in all six. The rest goes
+  out as a note, and the note says the command was done.
+- A note's audio now leaves the device about 2.7 s after the words begin (at
+  most 4.5 s), where it used to leave at once. Its times are unchanged.
 
 ### Cost
 
@@ -431,7 +603,9 @@ label speakers it doubts. That is a small change and not built.
 | Repo | Branch | Commits |
 |---|---|---|
 | ge | `commentary-mic` (on `master`) | capture, docs; voice detection, lease, duck, pictures; detector compiled out of store builds; device fixes (one clock, the floor, the shared permission) |
+| ge | `voice-commands` (on `integrate/commentary-mic`) | spoken commands, their screenshots and on-screen lines |
 | carbonrally | `commentary-mic` (on `master`) | the mark and the `commentary` slice, ge pinned to the branch |
+| carbonrally | `voice-commands` (on `shield-pickup`) | its own spoken commands, where the game stats go |
 | spyder | `commentary-mic` (on `master`) | stream, endpoint, trust rule; heard and screenshot calls, `mic_speech` |
 | jevons | `jevons/commentary` (from `jevons/live`) | transcriber, config, tests; leases, bursts, pictures, keyless lab; linger |
 

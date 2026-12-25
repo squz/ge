@@ -73,6 +73,9 @@ public:
     VadFrame push(const std::int16_t* samples, float outputDbfs = -120.f);
 
     bool active() const { return active_; }
+    // The burst was taken for a command: what comes next starts one of its
+    // own. The room's floor and the game's level are kept.
+    void endBurst();
     void reset();
 
     // The microphone is hearing the device's own voice: end any burst and

@@ -5,7 +5,7 @@
 #include <sqlpipe.h>
 #include <spdlog/spdlog.h>
 
-#include <SDL3/SDL_events.h>
+#include "RunLoopWake.h"
 
 #include <atomic>
 #include <cstdint>
@@ -269,10 +269,7 @@ void Context::requestRedraw() const {
     // thread-safe, so this is safe from any thread; the host filters the
     // sentinel out before delivering to onEvent.
     if (!m->redraw.exchange(true, std::memory_order_relaxed)) {
-        SDL_Event e{};
-        e.type = SDL_EVENT_USER;
-        e.user.code = kRedrawEventCode;
-        SDL_PushEvent(&e);
+        ge::detail::wakeRunLoop();
     }
 }
 void Context::markRedraw() const { m->redraw.store(true, std::memory_order_relaxed); }

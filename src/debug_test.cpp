@@ -205,6 +205,47 @@ TEST_CASE("ge::debug HUD enable is independent and imperative") {
     ge::debug::setHudProvider({});  // clear
 }
 
+// Phones held both ways, a small one, a tablet, a cutout at the left and a
+// gesture bar below, and a window too low for anything.
+TEST_CASE("ge::debug overlay: the strip and the message fit, and keep clear of each other") {
+    namespace in = ge::debug::internal;
+    using ge::Rect;
+    using ge::debug::HudAnchor;
+    const auto inside = [](const Rect& a, const Rect& b) {
+        return a.x >= b.x - 0.01f && a.y >= b.y - 0.01f && a.x + a.w <= b.x + b.w + 0.01f &&
+               a.y + a.h <= b.y + b.h + 0.01f;
+    };
+    const auto apart = [](const Rect& a, const Rect& b) {
+        return a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+    };
+    for (const Rect safe : {Rect{0, 0, 800, 360}, Rect{0, 0, 360, 800}, Rect{0, 0, 667, 320}, Rect{0, 0, 1280, 800},
+                            Rect{44, 0, 756, 336}, Rect{0, 40, 360, 720}}) {
+        for (const HudAnchor a : {HudAnchor::TopLeft, HudAnchor::TopRight, HudAnchor::BottomLeft, HudAnchor::BottomRight}) {
+            for (const float most : {0.0f, 300.0f}) {
+                const auto hud = in::placeHud(a, {8, 12}, most, {500, 16}, safe);
+                CHECK(inside(hud.box, safe));
+                if (most > 0.0f) CHECK(hud.box.w <= most + 0.01f);
+                // A line, five of them, and a list nobody should write.
+                for (const float2 text : {float2{200, 21}, float2{600, 121}, float2{449, 900}}) {
+                    for (const float caption : {0.0f, safe.y + safe.h - 90.0f}) {
+                        const auto toast = in::placeToast(text, safe, hud.box, caption);
+                        CHECK(inside(toast.box, safe));
+                        CHECK(apart(toast.box, hud.box));
+                        if (caption > 0.0f) CHECK(toast.box.y + toast.box.h <= caption);
+                        CHECK(toast.scale > 0.0f);
+                        CHECK(toast.scale <= 1.0f);
+                    }
+                }
+            }
+        }
+    }
+    // With room for it a line is its own size, above a phone's bottom buttons.
+    const auto line = in::placeToast({200, 21}, {0, 0, 800, 360}, {}, 0);
+    CHECK(line.scale == 1.0f);
+    CHECK(line.box.y + line.box.h <= 360 - 56);
+    CHECK(inside(in::placeToast({200, 21}, {0, 0, 300, 50}, {}, 0).box, {0, 0, 300, 50}));
+}
+
 // ── 🎯T174 per-session scoping ───────────────────────────────────────
 
 TEST_CASE("🎯T174: debug queues and HUD config are per-session") {

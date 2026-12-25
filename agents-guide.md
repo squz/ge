@@ -319,7 +319,8 @@ using ge::debug::HudAnchor;
 
 // Anywhere, any time (per-frame is fine):
 ge::debug::setHudEnabled(true);
-ge::debug::setHudPlacement(HudAnchor::BottomLeft, {8, 8});      // corner + inset (pt)
+ge::debug::setHudPlacement(HudAnchor::BottomLeft, {8, 8});      // corner of the safe area + inset (pt)
+ge::debug::setHudPlacement(HudAnchor::BottomLeft, {8, 8}, 400); // drawn smaller if wider than 400 pt
 ge::debug::setHudPlacement(HudAnchor::Custom, {panelX, panelY}); // absolute pt position
 
 // Game-supplied segments, appended after "dt 16.7 ms  60.0 fps":
