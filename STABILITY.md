@@ -2,7 +2,7 @@
 
 **Pre-1.0 stability tracking for the `ge` engine.**
 
-Snapshot as of: **v0.96.0** (server builds independent of consumer CXXFLAGS; relay hello advertises the orientation lock 🎯T100.4; H.264 rung carries SP2F FrameMeta; command stream bounded to ASTC ≤ 4x4 until 🎯T240; device stream matrix with parity 🎯T204.8; v0.95.0: Android IAP waits for the billing connection 🎯T65.8; protocol v12).
+Snapshot as of: **v0.97.0** (dev and store builds have separate identities, with one checked iOS upload door 🎯T252; dev builds dial spyder 🎯T253 and update themselves 🎯T254; Dropship client; IAP ownership states; `ge::tts` and review mode; `ge::commentary` with the app channel's peer proof; v0.96.0: orientation lock in the relay hello 🎯T100.4, device stream matrix 🎯T204.8; protocol v12).
 
 ---
 
@@ -105,6 +105,11 @@ All public API lives under `include/ge/*.h`.
 - App-channel engine slices `system_ui` (🎯T162), `sensor_frame` (🎯T232) and method `gfx_stats` (🎯T205.1). Dev-only (compiled out under `NDEBUG`). **Fluid**.
 - `VideoEncoder::Frame::captureUs` (v0.96.0, 🎯T128.11): wall-clock capture time of each encoded frame, sent as SP2F on the H.264 rung. **Fluid**.
 - App-channel engine slice `layout` (v0.94.0, 🎯T205.1): the session's last layout pass; published unless the app registers its own `layout`. Dev-only. **Fluid**.
+- `<ge/commentary.h>` (v0.97.0): `ge::commentary::status()` with the marks None, Muted, Listening, Sending, NotHeard and Held, `listening`, `setMuted`, `muted`. Dev-only. **Fluid**.
+- `<ge/tts.h>` (v0.97.0): speech for review mode. Dev-only. **Fluid**.
+- `<ge/dropship.h>` (v0.97.0): the Dropship v1 client; inert in production builds. **Needs review**.
+- `<ge/iap.h>` (v0.97.0): `Ownership` / `ownership()`, `Operation` ids on results, `coveredBy`, `Result::alreadyOwned`. **Needs review**.
+- App-channel hello (v0.97.0): a debug build serves only a spyder that signs its nonce (needs spyder v0.147.0); a refusal for that reason is error -32005. **Fluid**.
 
 ### Rendering
 
