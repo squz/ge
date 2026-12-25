@@ -174,15 +174,15 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
                 .build();
         }
 
-        // 🎯T44: predictive-back gesture (API 33+). The callback only
-        // fires when nativeOnBackPressed returns true — i.e. when the
-        // game has registered RunConfig.onBackPressed. Otherwise we
-        // don't register and the OS default (Activity.finish) fires.
+        // 🎯T44: predictive-back gesture (API 33+). The callback takes every
+        // Back, so handleBack must itself leave when the game has no use for
+        // it: swallowing it leaves Back dead.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                () -> nativeOnBackPressed());
+                this::handleBack);
         }
+        logCaller(getIntent());
     }
 
     // 🎯T227: hinge tracking runs while the activity is visible, as Jetpack
@@ -383,14 +383,37 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
     // element float array (x, y, z, w).
     public float[] getAttitude() { return attitude; }
 
-    // 🎯T44: legacy back-press handler (pre-API 33). On API 33+ the
-    // OnBackInvokedDispatcher path takes precedence and this is not
-    // called. nativeOnBackPressed returns true if the engine consumed
-    // the event; otherwise we fall through to super for the OS default.
+    // 🎯T44: legacy back-press handler (pre-API 33, or without predictive
+    // back). On the predictive-back path this is not called.
     @Override
     public void onBackPressed() {
+        if (mBrokenLibraries) {
+            super.onBackPressed();  // no native code to ask
+            return;
+        }
+        handleBack();
+    }
+
+    // Back goes to the game's RunConfig.onBackPressed when it has one, stays
+    // with SDL when the game traps the button, and otherwise moves the task
+    // to the back: the player returns to whatever opened the game (another
+    // app that launched it, else home) and finds it as they left it.
+    private void handleBack() {
+        if (mBrokenLibraries) {
+            moveTaskToBack(true);
+            return;
+        }
         if (nativeOnBackPressed()) return;
-        super.onBackPressed();
+        if (nativeGetHintBoolean("SDL_ANDROID_TRAP_BACK_BUTTON", false)) return;
+        moveTaskToBack(true);
+    }
+
+    // Who started or resumed the game: the launching app (getReferrer) and,
+    // from Jevons, the place it was opened from (extra "jevons.return_to").
+    private void logCaller(Intent intent) {
+        String returnTo = intent == null ? null : intent.getStringExtra("jevons.return_to");
+        android.util.Log.i("ge", "opened by " + getReferrer()
+            + (returnTo == null ? "" : ", jevons.return_to=" + returnTo));
     }
 
     // 🎯T45: OS memory-pressure warning. The native side maps the
@@ -432,6 +455,7 @@ public class GeActivity extends SDLActivity implements SensorEventListener {
         super.onNewIntent(intent);
         setIntent(intent);
         queueLink(intent);
+        logCaller(intent);
     }
 
     // 🎯T119 / dial-in: development builds bridge spyder's launch extras and
