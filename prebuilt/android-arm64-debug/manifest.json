@@ -220,7 +220,7 @@
     "src/SessionHost.mm": "d35de4817f33769c36b4447a339402903315bf5fd3acc9668ca405fc3e311d9e",
     "src/Signal.cpp": "2e6e04294d561310aea1a60f0b3ead68d6e91389a2c78c25e935141cce44d9e5",
     "src/SokolContext_android.cpp": "d4ecbc97cb8cb9016d90458727df56e1a535034617f2db300c8c24ebede00005",
-    "src/appchannel.cpp": "8a8350bce5d0eb09aa8b1cf040a19f003a53cac94de9e2fc46bfb58529e70cc3",
+    "src/appchannel.cpp": "74e8f1fc33cd1dcf463c7eb35b42496cab8e6daa55f31f452168e33aee6b6ae3",
     "src/appchannel_internal.h": "ae1120f0ee478bea545f44901d7da72c51af49df7003fc29651957d7d3620b74",
     "src/audio.cpp": "2ff7d96b8cf0cf9e513a125614780ad886b527044803898cb73adc79cb2895aa",
     "src/button.cpp": "a5f5697518599c26979b288f68f94c073e37619c1beb0fde2ae42bbd31b51a42",

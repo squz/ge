@@ -814,8 +814,9 @@ private:
     }
 
     static constexpr std::size_t kMaxQueued = 4096;
-    // spyder's ErrCodeOwnerOnly: the method is not for this peer.
-    static constexpr int kErrRefusedPeer = -32004;
+    // spyder's ErrCodePeerUnproved, and not its own refusal of a caller
+    // (-32004): the method is not for this peer (peer_proof.h).
+    static constexpr int kErrRefusedPeer = -32005;
 
     // A pending app → spyder call (see call()).
     struct Reply {

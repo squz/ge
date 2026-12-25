@@ -137,7 +137,8 @@ microphone without one, so the app looks for the key first and shows
   changed, for a word that shows briefly.
 - **Pictures**: `screenshot_app {max_side, format: "jpeg", quality}` returns
   a box-filtered, downscaled JPEG.
-- **Checks without a room**: over a proved dial-in,
+- **Checks without a room**: over a proved dial-in, from a caller with
+  spyder's local credential,
   `commentary_set {on: true, source: "feed"}` opens no device;
   `commentary_feed {pcm}` then takes audio through the same detector, so
   silence in it sends nothing.
@@ -214,7 +215,8 @@ itself included.
   spyder signs that only for a device Tailscale itself vouches for.
 
 A phone whose spyder is too old to sign, or that was built by another Mac,
-shows "Mac not recognised", and every method answers -32004.
+shows "Mac not recognised", and every method answers -32005 (spyder's own refusal of a
+caller without the owner's credential is -32004).
 
 ## The road (spyder)
 
@@ -384,6 +386,22 @@ microphone was measured, never played.
 | Listener refuses (`-refuse "budget spent"`) | "NOT HEARD: budget spent" at once; feeding refused |
 | Three-finger tap, before the hold to unmute (as SDL finger events through `input_inject`) | Muted in 0.05 s, grey dot, "MIC OFF"; a second tap unmutes |
 | Real microphone, lab room | 0 frames in 2 minutes at the −45 dBFS floor (307 in 30 s at −62) |
+
+2026-12-25, Galaxy S21 Ultra (SM-G9980, USB), Your World Dev built with a
+throwaway key, media volume 0, a lab peer made of spyder's own app-channel
+code at the baked address. What Android itself says of the microphone is
+`appops get <package> RECORD_AUDIO`.
+
+| What | Seen |
+|---|---|
+| Peer signs with another key; peer sends no proof; peer replays the proof of an earlier connection | Lease, `commentary_status`, `screenshot_app` refused, -32005 (wrong key: also `input_inject`, `state_query`, `commentary_set`); Android records no use of the microphone; "NOT HEARD: Mac not recognised" |
+| Peer relays a genuine launch proof | The same refusals |
+| The right key | Leased; Android: running |
+| The peer changes to an impostor while the microphone is open | Android: stopped |
+| Home, then back | Android: stopped, then running again |
+| Three real fingers tapped; tapped again; held 1.3 s | Muted; still muted; listening |
+| Muted, updated to a higher version, reopened | Still muted, microphone closed under a live lease; a hold unmutes |
+| A review step read aloud (at volume 0) | Amber ring, "MIC WAITS: reading aloud" |
 
 Found on the device and fixed: the audio clock restarted at every open, so
 notes from two listens shared times and game states; RECORD_AUDIO was in

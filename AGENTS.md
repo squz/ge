@@ -83,7 +83,7 @@ app or open its microphone (`src/peer_proof.h`; which peer gets what:
 `docs/commentary.md`, "Who may open it"). A build with an address and no key
 fails: the installed spyder must know `app-channel-key`, and the running one
 must be new enough to sign, or the app says "Mac not recognised" and answers
--32004. The app then opens the
+-32005. The app then opens the
 ordinary app channel to spyder on every start and redials when it drops, so
 agents find and drive it through spyder's MCP exactly as a launched app. A
 launch's `SPYDER_APP_CHANNEL` is served first, for about a second when the

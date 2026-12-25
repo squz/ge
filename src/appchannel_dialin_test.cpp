@@ -114,7 +114,7 @@ void checkServedNothing(int fd) {
         CAPTURE(m);
         const auto f = request(fd, id++, m, {{"ready", true}, {"ttl_ms", 5000}, {"on", true}, {"slice", "layout"}});
         REQUIRE(f.contains("error"));
-        CHECK(f["error"]["code"] == -32004);
+        CHECK(f["error"]["code"] == -32005);
     }
     CHECK(ge::appchannel::detail::invokeMethodForTest("commentary_status", nlohmann::json::object())["leased"] == false);
     CHECK(ge::appchannel::detail::voicePeer() == ge::appchannel::detail::VoicePeer::Unproven);
