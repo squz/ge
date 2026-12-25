@@ -150,33 +150,58 @@ VadFrame Vad::push(const std::int16_t* samples, float outputDbfs) {
     return f;
 }
 
-bool ThreeFingerTap::feed(Kind kind, std::uint64_t finger, float x, float y, std::uint64_t ms) {
-    auto it = std::find_if(down_.begin(), down_.end(), [&](const Finger& f) { return f.id == finger; });
+void ThreeFingerPress::moved(Down& d, float x, float y) {
+    d.x = x;
+    d.y = y;
+    if (std::fabs(x - d.x0) > kSlop || std::fabs(y - d.y0) > kSlop) spent_ = true;
+}
+
+ThreeFingerPress::Result ThreeFingerPress::feed(Kind kind, std::uint64_t finger, float x, float y, std::uint64_t ms) {
+    Result out;
+    out.fired = tick(ms);  // a hold reached between two passes of the run loop
+    auto it = std::find_if(down_.begin(), down_.end(), [&](const Down& d) { return d.id == finger; });
     switch (kind) {
     case Kind::Down:
         if (down_.empty()) {
-            peak_ = 0;
-            spoiled_ = false;
+            downs_ = 0;
             firstMs_ = ms;
+            claimed_ = spent_ = false;
         }
-        if (it == down_.end()) down_.push_back({finger, x, y, false});
-        peak_ = std::max(peak_, int(down_.size()));
-        if (peak_ > 3) spoiled_ = true;
-        return false;
+        if (it != down_.end()) break;  // a repeat
+        ++downs_;
+        if (downs_ == 3 && down_.size() == 2 && !spent_ && ms - firstMs_ <= kGatherMs) {
+            claimed_ = true;
+            heldMs_ = ms;
+            for (const Down& d : down_) out.takeBack.push_back({d.id, d.x, d.y});
+        } else if (downs_ >= 3) {
+            spent_ = true;
+        }
+        down_.push_back({finger, x, y, x, y});
+        break;
     case Kind::Motion:
-        if (it != down_.end() && (std::fabs(x - it->x0) > kSlop || std::fabs(y - it->y0) > kSlop)) spoiled_ = true;
-        return false;
+        if (it != down_.end()) moved(*it, x, y);
+        break;
     case Kind::Cancel:
-        spoiled_ = true;
-        if (it != down_.end()) down_.erase(it);
-        return false;
-    case Kind::Up:
-        if (it == down_.end()) return false;
-        if (std::fabs(x - it->x0) > kSlop || std::fabs(y - it->y0) > kSlop) spoiled_ = true;
+        if (it == down_.end()) break;
+        spent_ = true;
         down_.erase(it);
-        return down_.empty() && !spoiled_ && peak_ == 3 && ms - firstMs_ <= kTapMs;
+        break;
+    case Kind::Up:
+        if (it == down_.end()) break;
+        moved(*it, x, y);
+        down_.erase(it);
+        if (claimed_ && !spent_ && down_.empty()) out.fired = Fired::Tap;
+        break;
     }
-    return false;
+    out.consumed = claimed_;
+    if (down_.empty()) claimed_ = false;
+    return out;
+}
+
+ThreeFingerPress::Fired ThreeFingerPress::tick(std::uint64_t ms) {
+    if (!claimed_ || spent_ || down_.size() != 3 || ms < heldMs_ + kHoldMs) return Fired::None;
+    spent_ = true;
+    return Fired::Hold;
 }
 
 } // namespace ge::commentary::detect

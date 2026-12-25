@@ -294,6 +294,13 @@ again, restore the LGPL-2.1 relinking notice here in the same change.
 - Copyright: © Yann Collet. All rights reserved.
 - Notice: See `vendor/LICENSE.lz4` and the file headers.
 
+### monocypher (monocypher.{h,c}, monocypher-ed25519.{h,c})
+- Source: https://monocypher.org (https://github.com/LoupVaillant/Monocypher)
+- Version: 4.0.2
+- Licence: BSD 2-Clause or CC0-1.0, at your choice
+- Copyright: © 2017-2023 Loup Vaillant and contributors. All rights reserved.
+- Notice: See `vendor/LICENSE.monocypher`. Compiled into debug builds only.
+
 ### minimp3.h / minimp3_ex.h
 - Source: https://github.com/lieff/minimp3
 - Licence: CC0-1.0 (public domain dedication)

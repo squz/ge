@@ -890,7 +890,7 @@ module GE
           # This is the iOS counterpart of the Android release-clean check,
           # and it runs for every Release build and archive.
           if [ "${CONFIGURATION:-}" != "Debug" ]; then
-            DEV_MARKERS='SPYDER_APP_CHANNEL|SPYDER_DIAL|appchannel: dialing spyder|GE_IAP_MODE|GE_BUNDLE_ID|build_chunk|review_step|AVSpeechSynthesizer|commentary_heard|mic_speech'
+            DEV_MARKERS='SPYDER_APP_CHANNEL|SPYDER_DIAL|SPYDER_KEY|spyder app-channel peer|appchannel: dialing spyder|GE_IAP_MODE|GE_BUNDLE_ID|build_chunk|review_step|AVSpeechSynthesizer|commentary_heard|mic_speech'
             if LC_ALL=C grep -aqE "$DEV_MARKERS" "${PREBUILT}/libge.a"; then
               echo "error: ${PREBUILT}/libge.a carries development code (${DEV_MARKERS})." >&2
               echo "  A ${CONFIGURATION} build needs the NDEBUG cook: ${ENSURE} ${KEY}" >&2

@@ -17,7 +17,8 @@ things out. A release or Play build must not:
   - hold RECORD_AUDIO unless the game's own manifest declares it
     (--source-manifest; spoken play-test commentary is the only reason ge
     adds it, to debug builds only);
-  - carry the baked spyder dial-in address (resource ge_spyder_dial);
+  - carry the baked spyder dial-in address or its spyder's key (resources
+    ge_spyder_dial, ge_spyder_key);
   - carry ge's dev bridge or self-updater in dex: the class names and the
     string constants they use (R8 renames classes, never these strings);
   - carry native code compiled without NDEBUG: the app channel, its
@@ -49,14 +50,17 @@ RECORD_AUDIO = 'android.permission.RECORD_AUDIO'
 # (what, marker) per file class. Markers are searched as UTF-8 and UTF-16LE.
 RESOURCE_MARKERS = [
     ('spyder dial-in address resource', 'ge_spyder_dial'),
+    ('spyder key resource', 'ge_spyder_key'),
 ]
 DEX_MARKERS = [
     ('dev bridge class ge.GeDevBridge', 'Lge/GeDevBridge;'),
     ('self-updater class ge.GeDevUpdate', 'Lge/GeDevUpdate;'),
     ('launch-extra gate ge.GeLaunchEnv', 'Lge/GeLaunchEnv;'),
     ('dial-in resource lookup', 'ge_spyder_dial'),
+    ('spyder key resource lookup', 'ge_spyder_key'),
     ('app channel launch extra', 'SPYDER_APP_CHANNEL'),
     ('dial-in environment', 'SPYDER_DIAL'),
+    ('spyder key environment', 'SPYDER_KEY'),
     # GeDevUpdate's own strings: R8 renames the class, never these.
     ('self-updater log tag', 'ge.devupdate'),
     ('self-updater staging directory', 'ge-update-stage'),
@@ -71,6 +75,8 @@ NATIVE_MARKERS = [
     ('app channel dial log', 'appchannel: dialing spyder'),
     ('app channel environment switch', 'SPYDER_APP_CHANNEL'),
     ('dial-in environment switch', 'SPYDER_DIAL'),
+    ('spyder key environment switch', 'SPYDER_KEY'),
+    ('app channel peer proof', 'spyder app-channel peer'),
     ('dial-in identity environment', 'GE_BUNDLE_ID'),
     ('store test switch', 'GE_IAP_MODE'),
     ('self-updater environment', 'GE_UPDATE_DIR'),

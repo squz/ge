@@ -9,6 +9,7 @@
 #include <ge/appchannel.h>
 
 #include "appchannel_internal.h"
+#include "peer_proof.h"
 
 #include <doctest.h>
 
@@ -79,6 +80,46 @@ void writeFrame(int fd, const nlohmann::json& j) {
     REQUIRE(::send(fd, body.data(), body.size(), 0) == ssize_t(body.size()));
 }
 
+const unsigned char* kSpyderSeed = reinterpret_cast<const unsigned char*>("this Mac's spyder, private half");  // 31 + NUL
+const unsigned char* kOtherSeed = reinterpret_cast<const unsigned char*>("somebody else's spyder, not ours");
+
+// A spyder's answer to `hello`; `proof` null sends none.
+void ack(int fd, const nlohmann::json& hello, const nlohmann::json& proof = nullptr) {
+    nlohmann::json result{{"spyder_version", "fake"}, {"accepted_methods", nlohmann::json::array()}};
+    if (!proof.is_null()) result["proof"] = proof;
+    writeFrame(fd, {{"id", hello["id"]}, {"result", result}});
+}
+
+nlohmann::json proofFor(const unsigned char* seed, std::string_view role, const nlohmann::json& hello) {
+    namespace peer = ge::appchannel::peer;
+    return {{"role", role},
+            {"sig", peer::signForTest(seed, peer::statement(role, hello["params"]["bundle_id"].get<std::string>(),
+                                                            hello["params"]["nonce"].get<std::string>()))}};
+}
+
+nlohmann::json request(int fd, int id, const char* method, const nlohmann::json& params = nlohmann::json::object()) {
+    writeFrame(fd, {{"id", id}, {"method", method}, {"params", params}});
+    for (;;) {
+        auto f = readFrame(fd);  // skip pushes
+        if (f.contains("id") && f["id"] == id && !f.contains("method")) return f;
+    }
+}
+
+// Every power is refused on fd, and none of it happened.
+void checkServedNothing(int fd) {
+    int id = 900;
+    CHECK(request(fd, id++, "ping").contains("result"));
+    for (const char* m : {"commentary_heard", "commentary_set", "commentary_feed", "commentary_status", "screenshot_app",
+                          "input_inject", "state_query", "save_state", "tweak_list", "review_step", "game_own"}) {
+        CAPTURE(m);
+        const auto f = request(fd, id++, m, {{"ready", true}, {"ttl_ms", 5000}, {"on", true}, {"slice", "layout"}});
+        REQUIRE(f.contains("error"));
+        CHECK(f["error"]["code"] == -32004);
+    }
+    CHECK(ge::appchannel::detail::invokeMethodForTest("commentary_status", nlohmann::json::object())["leased"] == false);
+    CHECK(ge::appchannel::detail::voicePeer() == ge::appchannel::detail::VoicePeer::Unproven);
+}
+
 } // namespace
 
 TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after a drop") {
@@ -96,6 +137,8 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     ::setenv("SPYDER_DIAL", ("127.0.0.1:" + std::to_string(port)).c_str(), 1);
     ::setenv("GE_BUNDLE_ID", "com.example.dialin", 1);
     ::setenv("GE_DEVICE_MODEL", "Test Phone", 1);
+    ::setenv("SPYDER_KEY", ge::appchannel::peer::publicKeyForTest(kSpyderSeed).c_str(), 1);
+    ge::appchannel::registerMethod("game_own", [](const nlohmann::json&) { return nlohmann::json{{"cheat", true}}; });
 
     ge::appchannel::installFromEnv("dialin-test", "7");
 
@@ -108,13 +151,11 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     CHECK(hello["params"]["app_name"] == "dialin-test");
     CHECK(hello["params"]["bundle_id"] == "com.example.dialin");
     CHECK(hello["params"]["device"]["model"] == "Test Phone");
-    writeFrame(c1, {{"id", hello["id"]}, {"result", {{"spyder_version", "fake"}, {"accepted_methods", nlohmann::json::array()}}}});
-
-    // The same RPC surface as a launched channel: ping answers.
-    writeFrame(c1, {{"id", 42}, {"method", "ping"}, {"params", nlohmann::json::object()}});
-    auto pong = readFrame(c1);
-    while (!pong.contains("id") || pong["id"] != 42) pong = readFrame(c1);  // skip pushes
-    CHECK(pong.contains("result"));
+    CHECK(hello["params"]["nonce"].get<std::string>().size() == 64);
+    // Whoever answers the address can say it is spyder. Saying so opens
+    // nothing: not the microphone, not input, not the screen, not the game.
+    ack(c1, hello);
+    checkServedNothing(c1);
 
     // spyder restarts: the app comes back on its own.
     ::close(c1);
@@ -123,12 +164,18 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     auto again = readFrame(c2);
     CHECK(again["method"] == "hello");
     CHECK(again["params"]["bundle_id"] == "com.example.dialin");
-    writeFrame(c2, {{"id", again["id"]}, {"result", {{"spyder_version", "fake"}, {"accepted_methods", nlohmann::json::array()}}}});
+    CHECK(again["params"]["nonce"] != hello["params"]["nonce"]);
+    // A proof by another key opens nothing either.
+    ack(c2, again, proofFor(kOtherSeed, "dial-in:tailnet", again));
+    checkServedNothing(c2);
     // The receiver handles frames in order: once a ping is answered, the hello
     // ack before it has opened the channel for calls.
     writeFrame(c2, {{"id", 44}, {"method", "ping"}, {"params", nlohmann::json::object()}});
     for (auto f = readFrame(c2); !f.contains("id") || f["id"] != 44;) f = readFrame(c2);
 
+    // The self-updater still talks to it: an update carries its own proof, the
+    // APK's signer (ge.GeDevUpdate), and is how a build with an old key is
+    // replaced.
     // 🎯T254 App → spyder calls: the reply (or error) reaches the caller, and a
     // caller still waiting when the link drops is released, not left hanging.
     auto callOn = [](const char* method, nlohmann::json* result, std::string* err) {
@@ -187,7 +234,14 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     REQUIRE(c3 >= 0);
     auto third = readFrame(c3);
     REQUIRE(third["method"] == "hello");
-    writeFrame(c3, {{"id", third["id"]}, {"result", {{"spyder_version", 3}, {"accepted_methods", nlohmann::json::array()}}}});
+    // spyder's real signature, seen on an earlier connection: its nonce is
+    // spent, and it opens nothing.
+    writeFrame(c3, {{"id", third["id"]}, {"result", {{"spyder_version", 3}, {"accepted_methods", nlohmann::json::array()},
+                                                     {"proof", proofFor(kSpyderSeed, "dial-in:tailnet", hello)}}}});
+    checkServedNothing(c3);
+    // Nor does a second answer, a good one, on a connection already judged.
+    ack(c3, third, proofFor(kSpyderSeed, "dial-in:tailnet", third));
+    checkServedNothing(c3);
     writeFrame(c3, 5);                                          // not a map
     writeFrame(c3, nlohmann::json::array({1, 2}));               // not a map
     writeFrame(c3, {{"method", 12}});                            // push, method not a string
@@ -210,7 +264,29 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     while (!pong3.contains("id") || pong3["id"] != 43) pong3 = readFrame(c3);
     CHECK(pong3.contains("result"));
     ::close(c3);
+
+    // A launch listener's proof, relayed to the dial-in.
+    int c4 = acceptWithin(lfd, 10000);
+    REQUIRE(c4 >= 0);
+    auto fourth = readFrame(c4);
+    ack(c4, fourth, proofFor(kSpyderSeed, "launch", fourth));
+    checkServedNothing(c4);
+    ::close(c4);
+
+    // The owner's spyder: served, and its lease counts.
+    int c5 = acceptWithin(lfd, 10000);
+    REQUIRE(c5 >= 0);
+    auto fifth = readFrame(c5);
+    ack(c5, fifth, proofFor(kSpyderSeed, "dial-in:tailnet", fifth));
+    CHECK(request(c5, 60, "tweak_list").contains("result"));
+    const auto leased = request(c5, 61, "commentary_heard", {{"ready", true}, {"ttl_ms", 5000}});
+    REQUIRE(leased.contains("result"));
+    CHECK(leased["result"]["leased"] == true);
+    CHECK(ge::appchannel::detail::voicePeer() == ge::appchannel::detail::VoicePeer::Owner);
+    ::close(c5);
     ::close(lfd);
+    ge::appchannel::detail::commentaryResetForTest();
+    ::unsetenv("SPYDER_KEY");
     ::unsetenv("SPYDER_DIAL");
     ::unsetenv("SPYDER_APP_CHANNEL");
 }

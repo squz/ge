@@ -32,6 +32,7 @@ GE_SRC_COMMON := \
 	src/tts.cpp \
 	src/commentary.cpp \
 	src/commentary_detect.cpp \
+	src/peer_proof.cpp \
 	src/devupdate.cpp \
 	src/metrics.cpp \
 	src/MemoryFootprint.cpp \

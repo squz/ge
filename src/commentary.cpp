@@ -5,15 +5,16 @@
 // spoken play-test notes. See include/ge/commentary.h and docs/commentary.md.
 // Compiled out entirely under NDEBUG.
 
+#include <ge/appchannel.h>
 #include <ge/commentary.h>
+
+#include "appchannel_internal.h"
 
 #ifndef NDEBUG
 
-#include <ge/appchannel.h>
 #include <ge/audio.h>
 #include <ge/tts.h>
 
-#include "appchannel_internal.h"
 #include "commentary_detect.h"
 #include "render/SensorControl.h"  // kAppChannelTouchId: injected touches
 
@@ -32,9 +33,12 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace ge::commentary {
@@ -74,6 +78,14 @@ constexpr float kDuckGain = 0.25f;
 constexpr float kDuckAttackPerS = 8.f;
 constexpr float kDuckReleasePerS = 1.5f;
 
+// Why the owner is not heard, in the listener's words: short, for the mark.
+constexpr std::size_t kMaxReason = 80;
+constexpr const char* kLaunchedReason = "opened by spyder, reopen to talk";
+
+// The mute, kept: this file in the app's data directory exists while the
+// owner has the microphone muted.
+constexpr const char* kMutedFile = "ge-commentary-muted";
+
 // Injected audio (commentary_feed) is bounded per call: ten seconds.
 constexpr std::size_t kMaxFeedBytes = std::size_t(kSampleRate) * kBytesPerSample * 10;
 
@@ -99,7 +111,12 @@ struct Frame {
 struct M {
     std::mutex mu;  // guards everything below but the atomics
 
+    // Until the host has said where the mute is kept (commentaryUseStore) it
+    // is not known whether the owner muted an earlier run: stay closed.
+    bool muteKnown = false;
+    std::string mutedPath;     // "" when there is nowhere to keep it
     bool muted = false;
+    bool background = false;   // not on the screen: never listening
     std::string source = "mic";  // "mic" | "feed" (injected audio, no device)
     std::string contextSlice;    // state slice sampled while sending
 
@@ -109,7 +126,8 @@ struct M {
     bool everLeased = false;   // this run of the app
     std::uint64_t waitingSince = 0;
     std::uint64_t lastAnnounce = 0;
-    bool channel = false;      // the app channel was live at the last tick
+    ge::appchannel::detail::VoicePeer peer = ge::appchannel::detail::VoicePeer::None;  // at the last tick
+    bool channel = false;      // it was the owner's spyder (VoicePeer::Owner)
 
     Mic mic = Mic::Off;
     std::string error;
@@ -147,6 +165,56 @@ struct M {
 M& m() {
     static M inst;
     return inst;
+}
+
+// Tests stand in for the channel's peer. Guarded by M::mu.
+std::function<ge::appchannel::detail::VoicePeer()> g_peerForTest;
+
+// The three-finger gesture. Game thread only.
+det::MuteControl& muteControl() {
+    static det::MuteControl c;
+    return c;
+}
+
+// Whether this build could ever be listened through: it dials the owner's
+// spyder. Game thread.
+bool canListen();
+
+// Caller holds mu.
+ge::appchannel::detail::VoicePeer currentPeer() {
+    return g_peerForTest ? g_peerForTest() : ge::appchannel::detail::voicePeer();
+}
+
+// Caller holds mu. Set the mute and keep it for the next run. The file is
+// the whole state, so a run that dies at any point leaves one or the other.
+void keepMute(M& s, bool on) {
+    s.muted = on;
+    s.error.clear();
+    if (s.mutedPath.empty()) return;
+    std::error_code ec;
+    if (on) {
+        if (!std::ofstream(s.mutedPath)) ec = std::make_error_code(std::errc::io_error);
+    } else {
+        std::filesystem::remove(s.mutedPath, ec);
+    }
+    if (ec) {
+        // Heard about now, not at the next launch.
+        s.error = on ? "the mute could not be saved: the next launch will not be muted"
+                     : "the unmute could not be saved: the next launch will be muted";
+        SPDLOG_ERROR("commentary: {} ({}: {})", s.error, s.mutedPath, ec.message());
+    }
+}
+
+// What the listener says goes on the screen: one short line of it.
+std::string shortLine(std::string t) {
+    for (char& c : t)
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+    if (t.size() > kMaxReason) {
+        std::size_t cut = kMaxReason;
+        while (cut > 0 && (static_cast<unsigned char>(t[cut]) & 0xC0) == 0x80) --cut;
+        t.resize(cut);
+    }
+    return t;
 }
 
 std::int64_t wallMs() {
@@ -266,23 +334,31 @@ void closeMic(M& s, Mic to, const char* state) {
     if (stream) std::thread([stream] { SDL_DestroyAudioStream(stream); }).detach();
 }
 
-// Caller holds mu. Muted: the microphone closes now and the Mac is told, so
-// it stops listening too.
+// Caller holds mu. Mute: the microphone closes now, the mute is kept, and
+// the Mac is told, so it stops listening too.
 void muteLocked(M& s) {
     closeMic(s, Mic::Off, nullptr);
     s.leaseUntil = 0;
+    keepMute(s, true);
     if (ge::appchannel::active()) {
-        s.error = "muted";
+        const std::string kept = std::exchange(s.error, "muted");
         pushState(s, "off");
-        s.error.clear();
+        s.error = kept;
     }
 }
 
 // SDL's audio thread, whenever the device has new samples.
 void SDLCALL onAudio(void* userdata, SDL_AudioStream* stream, int, int) {
     M& s = m();
-    std::uint8_t buf[kFrameBytes * 4];
+    alignas(std::int16_t) std::uint8_t buf[kFrameBytes * 4];
     std::lock_guard lk(s.mu);
+    // The lease is checked where the audio is taken, not only on the game
+    // thread, which may be stalled in a load or stopped by the OS while this
+    // one runs on.
+    if (s.stream == stream && s.mic == Mic::Open && SDL_GetTicks() >= s.leaseUntil) {
+        SPDLOG_WARN("commentary: the lease ran out; microphone closed");
+        closeMic(s, Mic::Off, "ready");
+    }
     // A stream closed or replaced under us: drop what it holds.
     const bool mine = s.stream == stream && std::uint64_t(reinterpret_cast<std::uintptr_t>(userdata)) == s.session;
     for (;;) {
@@ -377,14 +453,27 @@ void openLocked(M& s) {
 
 // Caller holds mu. The mark the game shows, from where things stand.
 std::pair<Mark, std::string> markOf(const M& s, std::uint64_t now) {
+    using Peer = ge::appchannel::detail::VoicePeer;
     if (s.muted) return {Mark::Muted, ""};
-    if (!s.channel) {
+    switch (s.peer) {
+    case Peer::Owner: break;
+    case Peer::None:
         if (s.everLeased) return {Mark::NotHeard, "spyder not connected"};
         return {Mark::None, ""};
+    // Something answered this build's dial, and is not the owner's spyder.
+    case Peer::Unproven: return {Mark::NotHeard, "Mac not recognised"};
+    case Peer::Local: return {Mark::NotHeard, "not on the tailnet"};
+    // A build that dials in by itself listens when it is opened by hand.
+    case Peer::Launch:
+        if (ge::appchannel::detail::dialsIn()) return {Mark::NotHeard, kLaunchedReason};
+        return {Mark::None, ""};
     }
+    if (s.muteKnown && s.mutedPath.empty()) return {Mark::NotHeard, "nowhere to keep the mute"};
     if (s.mic == Mic::Denied) return {Mark::NotHeard, "microphone not allowed"};
     if (s.mic == Mic::Error) return {Mark::NotHeard, "microphone failed"};
     if (now < s.leaseUntil) {
+        // The device is reading aloud and drops what the owner says.
+        if (s.mic == Mic::Open && s.ownVoice.holds(now)) return {Mark::Held, "reading aloud"};
         if (s.mic == Mic::Open) return {s.sending ? Mark::Sending : Mark::Listening, ""};
         return {Mark::Listening, ""};  // opening: the prompt may be up
     }
@@ -395,12 +484,13 @@ std::pair<Mark, std::string> markOf(const M& s, std::uint64_t now) {
 
 nlohmann::json statusJson(M& s) {
     const auto [mark, reason] = markOf(s, SDL_GetTicks());
-    static constexpr const char* kMarks[] = {"none", "muted", "listening", "sending", "not_heard"};
+    static constexpr const char* kMarks[] = {"none", "muted", "listening", "sending", "not_heard", "held"};
     return nlohmann::json{
         {"mark", kMarks[int(mark)]},
         {"reason", reason},
         {"mic", name(s.mic)},
         {"muted", s.muted},
+        {"background", s.background},
         {"leased", SDL_GetTicks() < s.leaseUntil},
         {"source", s.source},
         {"frames", s.seq},
@@ -437,6 +527,14 @@ bool decodeBase64(const std::string& in, std::vector<std::uint8_t>& out) {
 
 } // namespace
 
+namespace {
+bool canListen() {
+    if (ge::appchannel::detail::dialsIn()) return true;
+    std::lock_guard lk(m().mu);
+    return bool(g_peerForTest);
+}
+} // namespace
+
 bool listening() { return m().listening.load(); }
 
 Status status() {
@@ -450,11 +548,11 @@ void setMuted(bool on) {
     M& s = m();
     std::lock_guard lk(s.mu);
     if (s.muted == on) return;
-    s.muted = on;
     SPDLOG_INFO("commentary: {}", on ? "muted" : "unmuted");
     if (on) {
         muteLocked(s);
     } else {
+        keepMute(s, false);
         // Ask again at once; a refused microphone is asked again too.
         if (s.mic == Mic::Denied || s.mic == Mic::Error) s.mic = Mic::Off;
         s.lastAnnounce = 0;
@@ -483,20 +581,22 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
         std::lock_guard lk(s.mu);
         const std::uint64_t now = SDL_GetTicks();
         if (p["ready"].get<bool>()) {
-            const auto ttl = std::min<std::uint64_t>(p.value("ttl_ms", std::uint64_t{3000}), ge::commentary::kMaxLeaseMs);
+            const auto ttl = std::uint64_t(std::clamp<std::int64_t>(
+                p.value("ttl_ms", std::int64_t{3000}), 0, std::int64_t(ge::commentary::kMaxLeaseMs)));
             s.leaseUntil = now + ttl;
             s.leaseReason.clear();
             s.everLeased = true;
         } else {
             s.leaseUntil = 0;
-            s.leaseReason = p.value("reason", std::string{"nobody listening"});
+            s.leaseReason = ge::commentary::shortLine(p.value("reason", std::string{"nobody listening"}));
         }
         return ge::commentary::statusJson(s);
     });
     // {on, source?: "mic"|"feed", context?: slice name} -> status. on false
-    // mutes. on true sets the source and the context slice; it never
-    // unmutes: the mute is the owner's, and only a three-finger tap on the
-    // device (or the game's own setMuted) lifts it. source "feed" opens no
+    // mutes, and the mute is kept like the owner's own. on true sets the
+    // source and the context slice; it never unmutes: only the owner's
+    // fingers on the device do (or the game's own setMuted, for a control
+    // the owner touches). source "feed" opens no
     // device and takes its audio from commentary_feed, for checks that must
     // not record a room.
     reg("commentary_set", [](const nlohmann::json& p) {
@@ -509,7 +609,7 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
         std::lock_guard lk(s.mu);
         if (p["on"].get<bool>()) {
             if (s.muted)
-                throw Error{-32000, "commentary_set: muted on the device; only a three-finger tap there unmutes"};
+                throw Error{-32000, "commentary_set: muted on the device; only a three-finger hold there unmutes"};
             if (s.source != source || s.mic == Mic::Denied || s.mic == Mic::Error) {
                 ge::commentary::closeMic(s, Mic::Off, "off");
                 s.source = source;
@@ -517,7 +617,6 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
             s.contextSlice = p.value("context", std::string{});
             s.lastAnnounce = 0;
         } else {
-            s.muted = true;
             ge::commentary::muteLocked(s);
         }
         return ge::commentary::statusJson(s);
@@ -539,7 +638,7 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
             throw Error{-32602, "commentary_feed: pcm is 16-bit samples, at most ten seconds"};
         auto& s = m();
         std::lock_guard lk(s.mu);
-        if (s.mic != Mic::Open || s.source != "feed")
+        if (s.mic != Mic::Open || s.source != "feed" || SDL_GetTicks() >= s.leaseUntil)
             throw Error{-32000, "commentary_feed: no feed listen is open (nobody listening, or muted)"};
         const std::uint64_t before = s.seq;
         ge::commentary::takeAudio(s, pcm.data(), pcm.size());
@@ -555,6 +654,7 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
     bool wantContext = false;
     float duck = 1.f;
     const ge::tts::Status voice = ge::tts::status();
+    auto mute = c::det::MuteControl::Action::None;
     {
         std::lock_guard lk(s.mu);
         const std::uint64_t now = SDL_GetTicks();
@@ -562,7 +662,10 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
                         voice.phase == ge::tts::Phase::Pending || voice.phase == ge::tts::Phase::Speaking, now);
         const float dt = s.lastTick ? float(now - s.lastTick) / 1000.f : 0.f;
         s.lastTick = now;
-        const bool channel = ge::appchannel::active();
+        if (const auto act = c::muteControl().tick(s.muted, now); act != c::det::MuteControl::Action::None)
+            mute = act;
+        s.peer = c::currentPeer();
+        const bool channel = s.peer == VoicePeer::Owner;
         if (channel && !s.channel) {
             s.waitingSince = now;
             s.lastAnnounce = 0;
@@ -571,7 +674,8 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
         }
         s.channel = channel;
 
-        if (channel && !s.muted) {
+        // Never open without knowing the mute, or where to keep one.
+        if (channel && !s.muted && !s.background && !s.mutedPath.empty()) {
             const bool leased = now < s.leaseUntil;
             if (leased && s.mic == Mic::Off) c::openLocked(s);
             if (!leased && (s.mic == Mic::Open || s.mic == Mic::Opening)) {
@@ -614,6 +718,7 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
             }
         }
     }
+    if (mute != c::det::MuteControl::Action::None) c::setMuted(mute == c::det::MuteControl::Action::Mute);
     if (std::abs(ge::audio::outputDucked() - duck) > 0.01f || (duck == 1.f && ge::audio::outputDucked() != 1.f))
         ge::audio::setOutputDucked(duck);
     if (!wantContext) return;
@@ -648,26 +753,98 @@ void commentaryChannelDown() {
     ge::commentary::closeMic(s, Mic::Off, nullptr);
 }
 
-void commentaryEvent(const SDL_Event& e) {
-    using Tap = ge::commentary::detect::ThreeFingerTap;
-    using ge::commentary::detect::MuteTap;
-    static MuteTap tap;
-    Tap::Kind kind;
-    switch (e.type) {
-    case SDL_EVENT_FINGER_DOWN:     kind = Tap::Kind::Down; break;
-    case SDL_EVENT_FINGER_UP:       kind = Tap::Kind::Up; break;
-    case SDL_EVENT_FINGER_MOTION:   kind = Tap::Kind::Motion; break;
-    case SDL_EVENT_FINGER_CANCELED: kind = Tap::Kind::Cancel; break;
-    default: return;
+void commentaryUseStore(const std::string& dir) {
+    namespace c = ge::commentary;
+    auto& s = c::m();
+    std::lock_guard lk(s.mu);
+    s.muteKnown = true;
+    s.mutedPath = dir.empty() ? "" : dir + c::kMutedFile;
+    if (dir.empty()) {
+        SPDLOG_WARN("commentary: no data directory to keep the mute in; the microphone stays closed");
+        return;
     }
+    // A mute that cannot be read counts as one.
+    std::error_code ec;
+    const bool there = std::filesystem::exists(s.mutedPath, ec);
+    if (there || ec) {
+        s.muted = true;
+        SPDLOG_INFO("commentary: muted since an earlier run{}", ec ? " (" + ec.message() + ")" : "");
+    } else if (s.muted) {
+        c::keepMute(s, true);  // muted before the host was up
+    }
+}
+
+void commentaryBackground(bool on) {
+    namespace c = ge::commentary;
+    auto& s = c::m();
+    std::lock_guard lk(s.mu);
+    if (s.background == on) return;
+    s.background = on;
+    if (on) {
+        if (s.mic == Mic::Open || s.mic == Mic::Opening) SPDLOG_INFO("commentary: in the background; microphone closed");
+        c::closeMic(s, Mic::Off, "off");
+        s.leaseUntil = 0;
+    } else {
+        s.lastAnnounce = 0;  // ask at once
+        s.waitingSince = SDL_GetTicks();
+    }
+}
+
+bool commentaryEvent(const SDL_Event& e, const std::function<void(const SDL_Event&)>& deliver) {
+    namespace c = ge::commentary;
+    using Press = c::det::ThreeFingerPress;
+    using Action = c::det::MuteControl::Action;
+    Press::Kind kind;
+    switch (e.type) {
+    case SDL_EVENT_FINGER_DOWN:     kind = Press::Kind::Down; break;
+    case SDL_EVENT_FINGER_UP:       kind = Press::Kind::Up; break;
+    case SDL_EVENT_FINGER_MOTION:   kind = Press::Kind::Motion; break;
+    case SDL_EVENT_FINGER_CANCELED: kind = Press::Kind::Cancel; break;
+    default: return false;
+    }
+    // A build nobody can listen through has nothing to mute, and its three
+    // fingers are the game's.
+    if (!c::canListen()) return false;
     // Touches that came over the app channel (input_inject) can close the
     // microphone and never open it.
     const bool injected = e.tfinger.touchID == SDL_TouchID(ge::detail::kAppChannelTouchId);
-    switch (tap.feed(kind, injected, std::uint64_t(e.tfinger.fingerID), e.tfinger.x, e.tfinger.y, SDL_NS_TO_MS(e.tfinger.timestamp))) {
-    case MuteTap::Action::Toggle: ge::commentary::setMuted(!ge::commentary::muted()); break;
-    case MuteTap::Action::Mute:   ge::commentary::setMuted(true); break;
-    case MuteTap::Action::None:   break;
+    const auto r = c::muteControl().feed(kind, injected, c::muted(), std::uint64_t(e.tfinger.fingerID),
+                                         e.tfinger.x, e.tfinger.y, SDL_NS_TO_MS(e.tfinger.timestamp));
+    for (const Press::Finger& f : r.takeBack) {
+        SDL_Event back = e;
+        back.type = SDL_EVENT_FINGER_CANCELED;
+        back.tfinger.fingerID = SDL_FingerID(f.id);
+        back.tfinger.x = f.x;
+        back.tfinger.y = f.y;
+        back.tfinger.dx = back.tfinger.dy = 0.f;
+        deliver(back);
     }
+    if (r.action != Action::None) c::setMuted(r.action == Action::Mute);
+    return r.consumed;
+}
+
+void commentarySetPeerForTest(std::function<VoicePeer()> peer) {
+    std::lock_guard lk(ge::commentary::m().mu);
+    ge::commentary::g_peerForTest = std::move(peer);
+}
+
+void commentaryResetForTest() {
+    namespace c = ge::commentary;
+    auto& s = c::m();
+    std::lock_guard lk(s.mu);
+    c::closeMic(s, Mic::Off, nullptr);
+    s.muteKnown = s.muted = s.background = s.everLeased = s.channel = false;
+    s.mutedPath.clear();
+    s.source = "mic";
+    s.contextSlice.clear();
+    s.leaseUntil = s.waitingSince = s.lastAnnounce = s.shownSince = 0;
+    s.leaseReason.clear();
+    s.error.clear();
+    s.peer = VoicePeer::None;
+    s.ownVoice = {};
+    s.shown = c::Mark::None;
+    s.shownReason.clear();
+    c::muteControl() = {};
 }
 
 } // namespace ge::appchannel::detail
@@ -680,5 +857,10 @@ bool listening() { return false; }
 void setMuted(bool) {}
 bool muted() { return false; }
 } // namespace ge::commentary
+namespace ge::appchannel::detail {
+void commentaryUseStore(const std::string&) {}
+void commentaryBackground(bool) {}
+bool commentaryEvent(const SDL_Event&, const std::function<void(const SDL_Event&)>&) { return false; }
+} // namespace ge::appchannel::detail
 
 #endif

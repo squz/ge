@@ -91,6 +91,7 @@ public final class GeLaunchEnvTest {
         }
         check(GeLaunchEnv.ENGINE_OWNED.contains("GE_UPDATE_DIR"), "the update dir is engine-owned");
         check(GeLaunchEnv.ENGINE_OWNED.contains("SPYDER_DIAL"), "the dial-in address is engine-owned");
+        check(GeLaunchEnv.ENGINE_OWNED.contains("SPYDER_KEY"), "the key of the spyder there is engine-owned");
         check(GeLaunchEnv.ENGINE_OWNED.contains("GE_VERSION_CODE"), "the versionCode is engine-owned");
         check(reports.size() == extras.size() - 3, "every dropped extra is reported: " + reports.size());
 

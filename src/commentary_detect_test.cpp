@@ -21,9 +21,9 @@
 
 using ge::commentary::detect::kFrameSamples;
 using ge::commentary::detect::kRate;
-using ge::commentary::detect::MuteTap;
+using ge::commentary::detect::MuteControl;
 using ge::commentary::detect::OwnVoice;
-using ge::commentary::detect::ThreeFingerTap;
+using ge::commentary::detect::ThreeFingerPress;
 using ge::commentary::detect::Vad;
 
 namespace {
@@ -241,61 +241,100 @@ TEST_CASE("commentary: a checklist step the device reads aloud is not sent as th
     ge::appchannel::detail::commentaryChannelDown();
 }
 
-TEST_CASE("three-finger tap: three fingers down together and lifted quickly") {
-    ThreeFingerTap t;
-    CHECK_FALSE(t.feed(ThreeFingerTap::Kind::Down, 1, 0.3f, 0.5f, 1000));
-    CHECK_FALSE(t.feed(ThreeFingerTap::Kind::Down, 2, 0.4f, 0.5f, 1030));
-    CHECK_FALSE(t.feed(ThreeFingerTap::Kind::Down, 3, 0.5f, 0.5f, 1050));
-    CHECK_FALSE(t.feed(ThreeFingerTap::Kind::Up, 2, 0.4f, 0.5f, 1150));
-    CHECK_FALSE(t.feed(ThreeFingerTap::Kind::Up, 1, 0.3f, 0.5f, 1160));
-    CHECK(t.feed(ThreeFingerTap::Kind::Up, 3, 0.5f, 0.5f, 1170));
+namespace {
+using K = ThreeFingerPress::Kind;
+using Fired = ThreeFingerPress::Fired;
+// n fingers down 10 ms apart from `at`, up together `heldMs` later; what the
+// last lift said.
+ThreeFingerPress::Result press(ThreeFingerPress& t, int n, std::uint64_t at, std::uint64_t heldMs, std::uint64_t apart = 10) {
+    for (int f = 1; f <= n; ++f) t.feed(K::Down, std::uint64_t(f), 0.1f * float(f), 0.5f, at + apart * std::uint64_t(f - 1));
+    ThreeFingerPress::Result r;
+    for (int f = 1; f <= n; ++f) r = t.feed(K::Up, std::uint64_t(f), 0.1f * float(f), 0.5f, at + heldMs + std::uint64_t(f));
+    return r;
+}
+} // namespace
+
+TEST_CASE("three-finger press: a tap fires on the last lift, a hold while still down") {
+    ThreeFingerPress t;
+    auto r = press(t, 3, 1000, 120);
+    CHECK(r.fired == Fired::Tap);
+    CHECK(r.consumed);
+    // A slow press short of the hold is a tap too.
+    CHECK(press(t, 3, 3000, ThreeFingerPress::kHoldMs - 100).fired == Fired::Tap);
+    // Held: fires once, from the run loop, with no event to carry it.
+    for (std::uint64_t f = 1; f <= 3; ++f) t.feed(K::Down, f, 0.1f * float(f), 0.5f, 5000 + f);
+    CHECK(t.tick(5003 + ThreeFingerPress::kHoldMs - 1) == Fired::None);
+    CHECK(t.tick(5003 + ThreeFingerPress::kHoldMs) == Fired::Hold);
+    CHECK(t.tick(9000) == Fired::None);
+    for (std::uint64_t f = 1; f <= 3; ++f) {
+        r = t.feed(K::Up, f, 0.1f * float(f), 0.5f, 9000 + f);
+        CHECK(r.fired == Fired::None);
+        CHECK(r.consumed);
+    }
 }
 
-TEST_CASE("three-finger tap: not two fingers, not four, not a drag, not a hold") {
-    ThreeFingerTap t;
-    // Two fingers.
-    t.feed(ThreeFingerTap::Kind::Down, 1, 0.3f, 0.5f, 0);
-    t.feed(ThreeFingerTap::Kind::Down, 2, 0.4f, 0.5f, 10);
-    t.feed(ThreeFingerTap::Kind::Up, 1, 0.3f, 0.5f, 100);
-    CHECK_FALSE(t.feed(ThreeFingerTap::Kind::Up, 2, 0.4f, 0.5f, 110));
-    // Four.
-    for (std::uint64_t f = 1; f <= 4; ++f) t.feed(ThreeFingerTap::Kind::Down, f, 0.1f * float(f), 0.5f, 1000 + f);
-    for (std::uint64_t f = 1; f <= 3; ++f) t.feed(ThreeFingerTap::Kind::Up, f, 0.1f * float(f), 0.5f, 1100 + f);
-    CHECK_FALSE(t.feed(ThreeFingerTap::Kind::Up, 4, 0.4f, 0.5f, 1110));
-    // A three-finger drag.
-    for (std::uint64_t f = 1; f <= 3; ++f) t.feed(ThreeFingerTap::Kind::Down, f, 0.1f * float(f), 0.5f, 2000 + f);
-    t.feed(ThreeFingerTap::Kind::Motion, 2, 0.2f, 0.8f, 2050);
-    for (std::uint64_t f = 1; f <= 2; ++f) t.feed(ThreeFingerTap::Kind::Up, f, 0.1f * float(f), 0.5f, 2100 + f);
-    CHECK_FALSE(t.feed(ThreeFingerTap::Kind::Up, 3, 0.3f, 0.5f, 2110));
-    // A hold.
-    for (std::uint64_t f = 1; f <= 3; ++f) t.feed(ThreeFingerTap::Kind::Down, f, 0.1f * float(f), 0.5f, 3000 + f);
-    for (std::uint64_t f = 1; f <= 2; ++f) t.feed(ThreeFingerTap::Kind::Up, f, 0.1f * float(f), 0.5f, 4000 + f);
-    CHECK_FALSE(t.feed(ThreeFingerTap::Kind::Up, 3, 0.3f, 0.5f, 4010));
-    // And a real one still works after all that.
-    for (std::uint64_t f = 1; f <= 3; ++f) t.feed(ThreeFingerTap::Kind::Down, f, 0.1f * float(f), 0.5f, 5000 + f);
-    for (std::uint64_t f = 1; f <= 2; ++f) t.feed(ThreeFingerTap::Kind::Up, f, 0.1f * float(f), 0.5f, 5100 + f);
-    CHECK(t.feed(ThreeFingerTap::Kind::Up, 3, 0.3f, 0.5f, 5110));
+TEST_CASE("three-finger press: what is not one is the game's, untouched") {
+    ThreeFingerPress t;
+    const auto game = [](const ThreeFingerPress::Result& r) { return !r.consumed && r.takeBack.empty() && r.fired == Fired::None; };
+    CHECK(game(press(t, 1, 0, 100)));
+    CHECK(game(press(t, 2, 1000, 100)));
+    // A third finger that joins two already playing.
+    CHECK(game(press(t, 3, 2000, 900, 200)));
+    // A third finger after a drag, or after one of them lifted.
+    t.feed(K::Down, 1, 0.1f, 0.5f, 4000);
+    t.feed(K::Down, 2, 0.2f, 0.5f, 4010);
+    t.feed(K::Motion, 2, 0.2f, 0.7f, 4050);
+    CHECK(game(t.feed(K::Down, 3, 0.3f, 0.5f, 4060)));
+    for (std::uint64_t f = 1; f <= 3; ++f) CHECK(game(t.feed(K::Up, f, 0.1f * float(f), 0.5f, 4100)));
+    t.feed(K::Down, 1, 0.1f, 0.5f, 5000);
+    t.feed(K::Down, 2, 0.2f, 0.5f, 5010);
+    t.feed(K::Up, 1, 0.1f, 0.5f, 5020);
+    CHECK(game(t.feed(K::Down, 1, 0.1f, 0.5f, 5030)));
+    CHECK(game(t.feed(K::Down, 3, 0.3f, 0.5f, 5040)));
+    for (std::uint64_t f = 1; f <= 3; ++f) t.feed(K::Up, f, 0.1f * float(f), 0.5f, 5100);
+    // Its state is clean after all that.
+    CHECK(press(t, 3, 7000, 100).fired == Fired::Tap);
 }
 
-// The mute is the owner's privacy control: fingers on the glass toggle it,
-// and events injected from the Mac (spyder's input_inject) can only close the
-// microphone, never open it.
-TEST_CASE("mute tap: real fingers toggle, injected fingers only mute, mixed do nothing") {
-    using K = ThreeFingerTap::Kind;
-    auto tap = [](MuteTap& t, bool f1, bool f2, bool f3, std::uint64_t at) {
-        t.feed(K::Down, f1, 1, 0.3f, 0.5f, at);
-        t.feed(K::Down, f2, 2, 0.4f, 0.5f, at + 10);
-        t.feed(K::Down, f3, 3, 0.5f, 0.5f, at + 20);
-        t.feed(K::Up, f1, 1, 0.3f, 0.5f, at + 100);
-        t.feed(K::Up, f2, 2, 0.4f, 0.5f, at + 110);
-        return t.feed(K::Up, f3, 3, 0.5f, 0.5f, at + 120);
+TEST_CASE("three-finger press: a fourth finger, a drag or a cancel spoils it, and the game still sees none of it") {
+    ThreeFingerPress t;
+    auto r = press(t, 4, 1000, 100);
+    CHECK(r.fired == Fired::None);
+    CHECK(r.consumed);
+    for (std::uint64_t f = 1; f <= 3; ++f) t.feed(K::Down, f, 0.1f * float(f), 0.5f, 2000 + f);
+    CHECK(t.feed(K::Motion, 2, 0.2f, 0.8f, 2050).consumed);
+    CHECK(t.tick(2003 + ThreeFingerPress::kHoldMs) == Fired::None);
+    for (std::uint64_t f = 1; f <= 3; ++f) r = t.feed(K::Up, f, 0.1f * float(f), 0.5f, 4000 + f);
+    CHECK(r.fired == Fired::None);
+    for (std::uint64_t f = 1; f <= 3; ++f) t.feed(K::Down, f, 0.1f * float(f), 0.5f, 5000 + f);
+    for (std::uint64_t f = 1; f <= 3; ++f) r = t.feed(K::Cancel, f, 0.1f * float(f), 0.5f, 5100 + f);
+    CHECK(r.fired == Fired::None);
+    CHECK(press(t, 3, 7000, 100).fired == Fired::Tap);
+}
+
+// The mute is the owner's privacy control: any three-finger press mutes, only
+// a deliberate hold by fingers on the glass unmutes, and events injected from
+// the Mac (spyder's input_inject) never open the microphone.
+TEST_CASE("mute control: tap mutes, hold unmutes, injected fingers only mute, mixed do nothing") {
+    using A = MuteControl::Action;
+    MuteControl c;
+    const auto run = [&](bool muted, bool f1, bool f2, bool f3, std::uint64_t at, std::uint64_t heldMs) {
+        const bool inj[] = {f1, f2, f3};
+        for (int f = 0; f < 3; ++f) c.feed(K::Down, inj[f], muted, std::uint64_t(f + 1), 0.1f * float(f + 1), 0.5f, at + std::uint64_t(f));
+        A got = c.tick(muted, at + heldMs);
+        for (int f = 0; f < 3; ++f) {
+            const auto r = c.feed(K::Up, inj[f], muted, std::uint64_t(f + 1), 0.1f * float(f + 1), 0.5f, at + heldMs + std::uint64_t(f));
+            if (r.action != A::None) got = r.action;
+        }
+        return got;
     };
-    MuteTap t;
-    CHECK(tap(t, false, false, false, 1000) == MuteTap::Action::Toggle);
-    CHECK(tap(t, true, true, true, 3000) == MuteTap::Action::Mute);
-    // One real finger and two injected ones are not the owner's three fingers.
-    CHECK(tap(t, false, true, true, 5000) == MuteTap::Action::None);
-    CHECK(tap(t, true, true, false, 7000) == MuteTap::Action::None);
-    // And neither detector is left half-fed by the mix.
-    CHECK(tap(t, false, false, false, 9000) == MuteTap::Action::Toggle);
+    CHECK(run(false, false, false, false, 1000, 100) == A::Mute);
+    CHECK(run(true, false, false, false, 3000, 100) == A::Mute);
+    CHECK(run(true, false, false, false, 5000, 1100) == A::Unmute);
+    CHECK(run(false, false, false, false, 7000, 1100) == A::Mute);
+    CHECK(run(true, true, true, true, 9000, 1100) == A::Mute);
+    // One real finger and two injected ones are not the owner's three.
+    CHECK(run(true, false, true, true, 11000, 1100) == A::None);
+    CHECK(run(true, true, true, false, 13000, 1100) == A::None);
+    CHECK(run(true, false, false, false, 15000, 1100) == A::Unmute);
 }

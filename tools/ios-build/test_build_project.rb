@@ -433,7 +433,7 @@ class BuildProjectTest < Minitest::Test
   def test_cook_phase_fails_a_release_carrying_any_dev_marker
     ok, _log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos', libge: 'release only')
     assert ok, out
-    ['SPYDER_APP_CHANNEL', 'SPYDER_DIAL', 'appchannel: dialing spyder', 'GE_IAP_MODE',
+    ['SPYDER_APP_CHANNEL', 'SPYDER_DIAL', 'SPYDER_KEY', 'spyder app-channel peer', 'appchannel: dialing spyder', 'GE_IAP_MODE',
      'GE_BUNDLE_ID', 'build_chunk', 'review_step', 'AVSpeechSynthesizer',
      'commentary_heard', 'mic_speech'].each do |marker|
       ok, _log, out = run_cook_phase(configuration: 'Release', platform: 'iphoneos', libge: "x #{marker} x")

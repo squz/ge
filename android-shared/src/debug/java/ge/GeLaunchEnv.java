@@ -53,13 +53,13 @@ final class GeLaunchEnv {
 
     /**
      * Variables the engine sets from what the build itself is: identity, the
-     * baked dial-in address, the self-updater's state. No launch extra sets
-     * one, so another app cannot point the updater at another directory,
+     * baked dial-in address and the key of the spyder there, the
+     * self-updater's state. No launch extra sets one, so another app cannot point the updater at another directory,
      * claim another versionCode, or move the spyder the updater talks to.
      */
     static final Set<String> ENGINE_OWNED = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "GE_BUNDLE_ID", "GE_DEVICE_MODEL", "GE_DEVICE_MANUFACTURER",
-            "GE_VERSION_CODE", "GE_UPDATE_DIR", "SPYDER_DIAL")));
+            "GE_VERSION_CODE", "GE_UPDATE_DIR", "SPYDER_DIAL", "SPYDER_KEY")));
 
     /**
      * The launcher that may pass extras: adb's shell, which is how spyder

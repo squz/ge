@@ -3,7 +3,7 @@
 //
 // Detectors behind spoken play-test commentary (src/commentary.cpp,
 // docs/commentary.md): a voice activity detector that decides which audio is
-// worth sending, and the three-finger tap that mutes the microphone. Plain
+// worth sending, and the three-finger gesture that mutes the microphone. Plain
 // arithmetic with no platform calls, so the unit tests and the offline
 // evaluation tool (tools/commentary-vad-eval) run exactly what a device runs.
 
@@ -133,44 +133,78 @@ private:
     bool speaking_ = false;
 };
 
-// ── Three-finger tap ───────────────────────────────────────────────────
+// ── The mute gesture ───────────────────────────────────────────────────
 //
-// Exactly three fingers down together and all lifted within kTapMs, none
-// having moved more than kSlop of the screen. Fed every finger event; fires
-// on the last lift.
-
-class ThreeFingerTap {
+// Three fingers put down together, held still. Lifted again, it mutes: one
+// quick tap, or any press short of kHoldMs. Held for kHoldMs, it is the
+// deliberate one, and it fires while the fingers are still down. The caller
+// decides what a hold does (MuteControl).
+//
+// From the third finger's landing the touch is the gesture's: every finger
+// event until the last lift is `consumed`, and `takeBack` names the fingers
+// the game had already seen go down. A third finger later than kGatherMs, or
+// after a lift or a drag, is the game's own and nothing is taken.
+class ThreeFingerPress {
 public:
-    static constexpr std::uint64_t kTapMs = 600;
+    static constexpr std::uint64_t kGatherMs = 250;
+    static constexpr std::uint64_t kHoldMs = 1000;
     static constexpr float kSlop = 0.06f;  // of the screen's width or height
 
     enum class Kind { Down, Up, Motion, Cancel };
-    // Coordinates normalised to [0,1]. Returns true when a tap completes.
-    bool feed(Kind kind, std::uint64_t finger, float x, float y, std::uint64_t ms);
+    enum class Fired { None, Tap, Hold };
+    struct Finger { std::uint64_t id = 0; float x = 0, y = 0; };
+    struct Result {
+        Fired fired = Fired::None;
+        bool consumed = false;
+        std::vector<Finger> takeBack;
+    };
+    // Coordinates normalised to [0,1].
+    Result feed(Kind kind, std::uint64_t finger, float x, float y, std::uint64_t ms);
+    // Every pass of the run loop: a hold fires with no event to carry it.
+    Fired tick(std::uint64_t ms);
 
 private:
-    struct Finger { std::uint64_t id; float x0, y0; bool moved; };
-    std::vector<Finger> down_;
-    int peak_ = 0;
-    std::uint64_t firstMs_ = 0;
-    bool spoiled_ = false;
+    struct Down { std::uint64_t id; float x0, y0, x, y; };
+    void moved(Down& d, float x, float y);
+    std::vector<Down> down_;
+    int downs_ = 0;              // fingers put down since the screen was clear
+    std::uint64_t firstMs_ = 0;  // the first of them
+    std::uint64_t heldMs_ = 0;   // the third of them
+    bool claimed_ = false;       // the touch is the gesture's
+    bool spent_ = false;         // it fired, or can no longer
 };
 
-// The mute gesture as the owner's control. A tap by fingers on the glass
-// toggles the mute. A tap made of events injected over the app channel
-// (input_inject) may only mute: nothing on the Mac opens a microphone its
-// owner closed. Real and injected fingers are told apart by the caller
-// (SDL's touch id) and never add up to one tap.
-class MuteTap {
+// What the gesture does to the mute. Fingers on the glass: a tap mutes, and
+// is harmless when already muted; only a hold unmutes, so a brush of the
+// hand never opens a microphone its owner closed. (A hold on an open
+// microphone mutes: a slow tap means the same as a quick one.) A gesture made
+// of events injected over the app channel (input_inject) may only mute. Real
+// and injected fingers are told apart by the caller (SDL's touch id) and
+// never add up to one gesture.
+class MuteControl {
 public:
-    enum class Action { None, Toggle, Mute };
-    Action feed(ThreeFingerTap::Kind kind, bool injected, std::uint64_t finger, float x, float y, std::uint64_t ms) {
-        if (injected) return injected_.feed(kind, finger, x, y, ms) ? Action::Mute : Action::None;
-        return real_.feed(kind, finger, x, y, ms) ? Action::Toggle : Action::None;
+    enum class Action { None, Mute, Unmute };
+    struct Result {
+        Action action = Action::None;
+        bool consumed = false;
+        std::vector<ThreeFingerPress::Finger> takeBack;
+    };
+    Result feed(ThreeFingerPress::Kind kind, bool injected, bool muted, std::uint64_t finger, float x, float y, std::uint64_t ms) {
+        auto r = (injected ? injected_ : real_).feed(kind, finger, x, y, ms);
+        return {act(r.fired, injected, muted), r.consumed, std::move(r.takeBack)};
+    }
+    Action tick(bool muted, std::uint64_t ms) {
+        const Action real = act(real_.tick(ms), false, muted);
+        const Action injected = act(injected_.tick(ms), true, muted);
+        return injected == Action::None ? real : injected;  // closing wins
     }
 
 private:
-    ThreeFingerTap real_, injected_;
+    static Action act(ThreeFingerPress::Fired f, bool injected, bool muted) {
+        if (f == ThreeFingerPress::Fired::None) return Action::None;
+        return f == ThreeFingerPress::Fired::Hold && muted && !injected ? Action::Unmute : Action::Mute;
+    }
+    ThreeFingerPress real_, injected_;
 };
 
 } // namespace ge::commentary::detect

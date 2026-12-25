@@ -18,8 +18,13 @@
 // status() says the owner is not being heard. One signal covers every way the
 // path can fail.
 //
+// The lease is taken only from the owner's spyder: the one this build dials
+// by itself, once it has proved it holds the key the build was made with
+// (src/peer_proof.h). Whoever else answers there opens nothing.
+//
 // The game's own sound is ducked while the owner speaks. A three-finger tap
-// mutes and unmutes the microphone.
+// mutes the microphone; holding three fingers down for a second unmutes it.
+// The mute outlives the app: it is kept until the owner lifts it.
 //
 // Compiled out under NDEBUG, like the app channel it rides on: a release
 // build has no capture code and never asks for the microphone.
@@ -38,11 +43,13 @@ enum class Mark {
     Listening,  // heard, nothing being sent: the owner is quiet
     Sending,    // heard, speech going out now
     NotHeard,   // the microphone is closed because nobody is listening
+    Held,       // the device is reading aloud: what the owner says now is dropped
 };
 
 struct Status {
     Mark mark = Mark::None;
-    // NotHeard: why, in a few words ("budget spent", "Jevons not answering").
+    // NotHeard and Held: why, in a few words ("budget spent", "Jevons not
+    // answering", "reading aloud").
     std::string reason;
     // Seconds since the mark last changed (Listening and Sending count as
     // one), so a game can show a word for a moment and then only the mark.
@@ -54,7 +61,8 @@ Status status();
 // True while the microphone is open (Listening or Sending).
 bool listening();
 
-// Mute or unmute from the app. Muting closes the microphone at once.
+// Mute or unmute from the app, kept across launches. Muting closes the
+// microphone at once. Unmute only from a control the owner touched.
 void setMuted(bool muted);
 bool muted();
 

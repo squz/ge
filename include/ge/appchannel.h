@@ -66,6 +66,11 @@ void registerMethod(std::string method, Handler handler,
 // dev build (Android: GE_SPYDER_DIAL at `make ge/android`). The app then opens
 // the same channel itself on every start and keeps it open, redialling when
 // it drops; a launch's SPYDER_APP_CHANNEL is served first when both are set.
+// SPYDER_KEY (Android: GE_SPYDER_KEY) is the public key of the spyder that may
+// use the channel: a peer that does not prove it holds the private half is
+// refused every method except ping and the self-updater's, and is sent no
+// pushes. A launch's peer is asked for the proof too when the key is set, and
+// can never open the commentary microphone.
 // Hello additionally carries bundle_id and device {model, manufacturer} from
 // GE_BUNDLE_ID / GE_DEVICE_MODEL / GE_DEVICE_MANUFACTURER, which spyder keys
 // a dial-in session by.

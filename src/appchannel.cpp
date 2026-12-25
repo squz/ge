@@ -51,6 +51,7 @@
 #include <SDL3_image/SDL_image.h>  // 🎯T92.6 IMG_SavePNG_IO
 
 #include "Immersive.h"                // 🎯T162 statusBarState for the system_ui slice
+#include "peer_proof.h"               // who is on the other end, and what they may do
 #include "render/LifecycleInject.h"   // ge::detail::injectMemoryWarning
 #include "render/SensorControl.h"     // fine-grained accel stream authority
 #include "render/ScreenshotBridge.h"  // ge::detail::captureFrameRGBA
@@ -317,11 +318,15 @@ public:
     // in (SPYDER_DIAL): the app keeps that channel open itself, redialling
     // with backoff whenever it drops, for the life of the process. With both,
     // the launch goes first and dial-in takes over when it ends or fails.
+    // `key` is the public key of the spyder this build was made for
+    // (SPYDER_KEY; peer_proof.h), empty when the build carries none.
     void start(std::pair<std::string, int> launch, std::pair<std::string, int> dial,
-               std::string app, std::string ver) {
+               std::string key, std::string app, std::string ver) {
         if (started_.exchange(true)) return;
         launch_ = std::move(launch);
         dial_   = std::move(dial);
+        key_    = std::move(key);
+        dials_.store(dial_.second > 0);
         app_  = std::move(app);
         ver_  = std::move(ver);
         // Dev-only; detached — the OS reaps both on process exit. The receiver
@@ -333,11 +338,24 @@ public:
 
     bool active() const { return live_.load(); }
 
+    // Who the live peer is to spoken commentary.
+    detail::VoicePeer voicePeer() const {
+        if (!live_.load()) return detail::VoicePeer::None;
+        if (voice_.load()) return detail::VoicePeer::Owner;
+        if (!dialLeg_.load()) return detail::VoicePeer::Launch;
+        return served_.load() ? detail::VoicePeer::Local : detail::VoicePeer::Unproven;
+    }
+
+    // Whether this build has a standing dial-in address.
+    bool dials() const { return dials_.load(); }
+
     // Enqueue an async push ({method, params}); never blocks on the socket.
-    // Dropped if the channel isn't live, or if the backlog hits kMaxQueued
-    // (oldest first) so a stalled listener can't grow memory without bound.
+    // Dropped if the channel isn't live, if its peer is not one this build
+    // serves (what the app says is a power too: its log, its state), or if
+    // the backlog hits kMaxQueued (oldest first) so a stalled listener can't
+    // grow memory without bound.
     void push(const std::string& method, nlohmann::json params) {
-        if (!live_.load()) return;
+        if (!live_.load() || !served_.load()) return;
         nlohmann::json env{{"method", method}, {"params", std::move(params)}};
         {
             std::lock_guard<std::mutex> lk(queueMu_);
@@ -487,6 +505,9 @@ private:
             return false;
         }
         wentLive_.store(false);
+        served_.store(false);
+        voice_.store(false);
+        nonce_ = peer::freshNonce();
         // hello: advertise the methods we handle and the state slices
         // consumers registered (before ge::run). Mixed method descriptors:
         // bare string, or {name, example_params?, doc?} when registerMethod
@@ -530,7 +551,9 @@ private:
                         {"methods", methods}, {"slices", slices},
                         // 🎯T175.1 live session ids, so spyder can list and
                         // address sessions in this process.
-                        {"sessions", ge::liveSessionIds()}})}});
+                        {"sessions", ge::liveSessionIds()},
+                        // spyder signs this to prove itself (admit()).
+                        {"nonce", nonce_}})}});
 
         for (;;) {
             nlohmann::json msg;
@@ -546,6 +569,8 @@ private:
             }
         }
         live_.store(false);
+        served_.store(false);
+        voice_.store(false);
         detail::commentaryChannelDown();  // never a microphone with nobody listening
         failCalls("channel closed");
         {
@@ -629,6 +654,32 @@ private:
         return f && f->is_string() ? f->get<std::string>() : std::string{};
     }
 
+    // What the peer that answered the hello may do, from the proof in its
+    // answer: {role, sig}, spyder's signature over this connection's nonce.
+    // Asked once per connection, before it goes live, so neither a signature
+    // seen on another connection nor a second answer on this one counts.
+    void admit(const nlohmann::json& ack) {
+        std::string role;
+        const nlohmann::json* proof = field(ack, "proof");
+        if (proof) {
+            const std::string claimed = stringField(*proof, "role");
+            const char* bundle = std::getenv("GE_BUNDLE_ID");
+            if (peer::verify(key_, claimed, bundle ? bundle : "", nonce_, stringField(*proof, "sig"))) role = claimed;
+        }
+        nonce_.clear();
+        const peer::Grant g = peer::grant(!key_.empty(), role, dialLeg_.load());
+        voice_.store(g.voice);
+        served_.store(g.served);
+        if (!g.served) {
+            SPDLOG_WARN("appchannel: the peer at {}:{} is not proved to be this build's spyder ({}); it is served nothing",
+                        host_, port_,
+                        key_.empty() ? "this build carries no spyder key"
+                        : !proof     ? "it sent no proof: a spyder too old to sign, or not spyder"
+                        : role.empty() ? "its proof does not verify: another Mac's spyder, a changed key, or not spyder"
+                                       : "its proof is for another kind of connection");
+        }
+    }
+
     void dispatch(const nlohmann::json& msg) {
         if (!msg.is_object()) {
             SPDLOG_WARN("appchannel: ignoring a frame that is not a map");
@@ -639,6 +690,7 @@ private:
         const nlohmann::json* result = field(msg, "result");
         // hello response → channel goes live.
         if (!live_.load() && result && result->is_object() && field(*result, "spyder_version")) {
+            admit(*result);
             live_.store(true);
             wentLive_.store(true);
             std::string sv = stringField(*result, "spyder_version");
@@ -692,7 +744,11 @@ private:
             const nlohmann::json params = p ? *p : nlohmann::json::object();
             nlohmann::json resp{{"id", *id}};
             auto it = handlers().find(name);
-            if (it == handlers().end()) {
+            // The one gate every power passes, this file's, commentary's,
+            // review mode's and the game's own alike (peer_proof.h).
+            if (const char* why = peer::refusal({served_.load(), voice_.load()}, name)) {
+                resp["error"] = {{"code", kErrRefusedPeer}, {"message", name + " " + why}};
+            } else if (it == handlers().end()) {
                 resp["error"] = {{"code", -32601}, {"message", "method not found: " + name}};
             } else {
                 try {
@@ -758,6 +814,8 @@ private:
     }
 
     static constexpr std::size_t kMaxQueued = 4096;
+    // spyder's ErrCodeOwnerOnly: the method is not for this peer.
+    static constexpr int kErrRefusedPeer = -32004;
 
     // A pending app → spyder call (see call()).
     struct Reply {
@@ -788,6 +846,11 @@ private:
     }
 
     std::pair<std::string, int> launch_, dial_;
+    std::string key_;    // this build's spyder, by public key; set at start
+    std::string nonce_;  // receiver thread: this connection's, until it is answered
+    std::atomic<bool> dials_{false};
+    std::atomic<bool> served_{false};  // peer::Grant of the live connection
+    std::atomic<bool> voice_{false};
     std::atomic<bool> wentLive_{false};
     std::atomic<bool> started_{false};
     std::atomic<bool> live_{false};
@@ -830,7 +893,9 @@ std::pair<std::string, int> parseTarget(const std::string& target) {
 // dev build (Android: the ge_spyder_dial resource). Without a launch-injected
 // SPYDER_APP_CHANNEL the app dials it on every start and keeps the channel
 // open. Same frames, hello and methods either way; only who opens the
-// connection differs.
+// connection differs. SPYDER_KEY, baked beside it (ge_spyder_key), is that
+// spyder's public key: what answers the dial must prove it holds the other
+// half before it is served anything (peer_proof.h).
 std::string envOr(const char* key) {
     const char* e = std::getenv(key);
     return e ? e : "";
@@ -1269,6 +1334,11 @@ void registerBuiltins() {
         rpcSessionId(p);  // T175.10 validate addressing; the capture below is
                           // the rendering host's frame — the addressed session
                           // under process-per-session.
+        static constexpr int kMinShotSide = 16;
+        const bool scaled = p.contains("max_side");
+        const int maxSide = p.value("max_side", 0);
+        if (scaled && maxSide < kMinShotSide)
+            throw Error{-32602, "screenshot_app: max_side must be at least " + std::to_string(kMinShotSide)};
         std::vector<std::uint8_t> rgba;
         int w = 0, h = 0;
         if (!ge::detail::captureFrameRGBA(rgba, w, h) || w <= 0 || h <= 0)
@@ -1277,19 +1347,20 @@ void registerBuiltins() {
         // {max_side, format: "jpeg", quality}: a small picture for a note
         // (spoken commentary attaches one to each batch), not a pixel-exact
         // frame. Box-filtered down so the longer side is at most max_side.
-        const int maxSide = p.value("max_side", 0);
-        if (maxSide > 0 && std::max(w, h) > maxSide) {
+        if (scaled && std::max(w, h) > maxSide) {
             const int f = (std::max(w, h) + maxSide - 1) / maxSide;
-            const int dw = w / f, dh = h / f;
+            // A long thin frame may have less than one box across.
+            const int dw = std::max(1, w / f), dh = std::max(1, h / f);
             std::vector<std::uint8_t> small(std::size_t(dw) * std::size_t(dh) * 4);
+            const int bh = std::min(f, h), bw = std::min(f, w);
             for (int y = 0; y < dh; ++y)
                 for (int x = 0; x < dw; ++x)
                     for (int c = 0; c < 4; ++c) {
                         unsigned sum = 0;
-                        for (int yy = 0; yy < f; ++yy)
-                            for (int xx = 0; xx < f; ++xx)
+                        for (int yy = 0; yy < bh; ++yy)
+                            for (int xx = 0; xx < bw; ++xx)
                                 sum += rgba[(std::size_t(y * f + yy) * std::size_t(w) + std::size_t(x * f + xx)) * 4 + std::size_t(c)];
-                        small[(std::size_t(y) * std::size_t(dw) + std::size_t(x)) * 4 + std::size_t(c)] = std::uint8_t(sum / unsigned(f * f));
+                        small[(std::size_t(y) * std::size_t(dw) + std::size_t(x)) * 4 + std::size_t(c)] = std::uint8_t(sum / unsigned(bh * bw));
                     }
             rgba = std::move(small);
             w = dw;
@@ -1447,7 +1518,7 @@ void installFromEnv(const std::string& appName, const std::string& appVersion) {
     // (src/review.cpp).
     detail::registerReview();
     registerBuiltins();
-    Channel::instance().start(launch, dial, appName, appVersion);
+    Channel::instance().start(launch, dial, envOr("SPYDER_KEY"), appName, appVersion);
     SPDLOG_INFO("appchannel: dialing spyder app-channel {} (app={}, dial-in {})",
                 launch.second > 0 ? launch.first + ":" + std::to_string(launch.second) : "-",
                 appName, dial.second > 0 ? dial.first + ":" + std::to_string(dial.second) : "-");
@@ -1753,6 +1824,8 @@ bool call(const std::string& method, nlohmann::json params, nlohmann::json* resu
           std::string* error, int timeoutMs) {
     return Channel::instance().call(method, std::move(params), result, error, timeoutMs);
 }
+VoicePeer voicePeer() { return Channel::instance().voicePeer(); }
+bool dialsIn() { return Channel::instance().dials(); }
 }  // namespace detail
 
 void setHitTargetSurfacePts(float width, float height) {

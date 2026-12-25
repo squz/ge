@@ -9,10 +9,9 @@ no transcript on screen. There is nothing to turn on: a debug build listens
 whenever someone on the Mac is listening, and sends audio only while you
 speak.
 
-Status (2026-12-23): phase 2 (voice detection, the heard lease, ducking,
-pictures) is on branches in four repositories and gated; see "What is
-built". It is not enabled on the owner's devices or in the running Jevons
-service, and needs a security review first ("Before it goes live").
+Status (2026-12-25): on branches, installed once on the owner's Fold in Your
+World Dev. A security review asked for changes; they are made (the app proves
+who it is talking to, the mute is kept) and wait for the confirming review.
 
 ## The path
 
@@ -78,16 +77,29 @@ has the capture code and no usage string, and iOS kills an app that opens the
 microphone without one, so the app looks for the key first and shows
 "microphone not allowed" when it is missing.
 
-- **On by default** in debug builds, whenever the app channel is up. While
-  nobody holds a lease, the app announces `mic_state: ready` every 3 s and
-  keeps the microphone closed.
-- **Mute** with a three-finger tap (exactly three fingers, down and up
-  within 600 ms, barely moving). Tap again to unmute. Muting closes the
-  microphone at once. The mute is the owner's: `commentary_set {on: false}`
-  mutes from the Mac, and nothing on the Mac unmutes. `commentary_set
-  {on: true}` on a muted app is refused, and a three-finger tap injected
-  through `input_inject` can mute but not unmute (`detect::MuteTap`). The
-  mute lasts for the run of the app: a relaunch starts unmuted.
+- **On by default** in debug builds, whenever the app's own dial-in is up and
+  its peer has proved itself ("Who may open it"). While nobody holds
+  a lease, the app announces `mic_state: ready` every 3 s and keeps the
+  microphone closed.
+- **Mute** with a three-finger tap: three fingers down together (within
+  250 ms), barely moving, and up again. **Unmute** by holding three fingers
+  down for a second. A tap never unmutes, so a brush of the hand cannot open
+  a microphone its owner closed. From the third finger's landing the touch is
+  the gesture's: the game gets a cancel for the two fingers it had seen and
+  nothing more until the last one lifts. Muting closes the microphone at once.
+- **The mute is the owner's, and it is kept.** It outlives the run: a file in
+  the app's own data directory (`ge-commentary-muted`) exists while it is
+  muted, so the reopen after a self-update, a spyder relaunch and a crash all
+  come back muted. Until that file has been looked for, and when there is
+  nowhere to keep it, the microphone stays closed. `commentary_set
+  {on: false}` mutes from the Mac and is kept the same way; nothing on the Mac
+  unmutes: `commentary_set {on: true}` on a muted app is refused, and a
+  gesture injected through `input_inject` can mute but not unmute
+  (`detect::MuteControl`).
+- **Off screen, off.** Entering the background closes the microphone
+  whatever lease is held (`commentaryBackground`). The lease is also checked
+  on the audio thread for every buffer, so a stalled or stopped game thread
+  cannot keep a microphone open past it.
 - **Voice detection**, every 10 ms frame (`detect::Vad`), all three must
   hold:
   - loud enough: 9 dB over the room's floor (the quietest of the last 3 s)
@@ -105,7 +117,8 @@ microphone without one, so the app looks for the key first and shows
   (`detect::OwnVoice`). That speech does not pass through the game's audio,
   so the output level cannot explain it. The cost is that the owner is not
   heard over a step being read; `commentary_status` says `held`. One
-  utterance holds the microphone for at most a minute.
+  utterance holds the microphone for at most a minute. Meanwhile the mark is
+  `Held` ("reading aloud"), not `Listening`.
 - **One clock**: `t_ms` starts at the first open and runs on across a
   closed microphone, so two listens in one run of the app never share a
   time.
@@ -118,15 +131,18 @@ microphone without one, so the app looks for the key first and shows
   over about half a second.
 - **The mark** is the game's to draw, from `ge::commentary::status()`:
   `Muted`, `Listening` (heard, quiet), `Sending` (heard, speech going out),
+  `Held` (the device is reading aloud and drops what is said over it),
   `NotHeard` with a reason, or `None` (no app channel, or the first 5 s
   while Jevons is asked). `age` is the time since the heard state last
   changed, for a word that shows briefly.
 - **Pictures**: `screenshot_app {max_side, format: "jpeg", quality}` returns
   a box-filtered, downscaled JPEG.
-- **Checks without a room**: `commentary_set {on: true, source: "feed"}`
-  opens no device; `commentary_feed {pcm}` then takes audio through the same
-  detector, so silence in it sends nothing.
+- **Checks without a room**: over a proved dial-in,
+  `commentary_set {on: true, source: "feed"}` opens no device;
+  `commentary_feed {pcm}` then takes audio through the same detector, so
+  silence in it sends nothing.
 
+Your World draws it under the north arrow, with `Held` as an amber ring.
 Carbon Rally draws the mark under the restart button: a dim red dot while
 heard and quiet, a bright, larger one while speech goes out, grey with
 "MIC OFF" when muted, amber with "NOT HEARD: <reason>" when nobody is
@@ -144,6 +160,62 @@ Pushes (app to spyder):
 Methods (Mac to app): `commentary_heard`, `commentary_set`,
 `commentary_status`, `commentary_feed`, `screenshot_app`.
 
+## Who may open it
+
+The app channel is a plain TCP connection to an address. A dev build dials
+its baked address, a tailnet name, from whatever network the phone is on:
+with the tailnet down, that name is looked up through a stranger's DNS, and
+whoever answers can say it is spyder. So the app takes nothing on the
+answerer's word (`src/peer_proof.h`, spyder's `internal/appchannel/peerproof.go`):
+
+- Each Mac's spyder has an Ed25519 key pair. The private half is
+  `~/.spyder/app-channel-key`, mode 0600, made once and never leaving the
+  Mac. `make ge/android` bakes the public half (`spyder app-channel-key`) into
+  the debug build beside the address, as the resource `ge_spyder_key`; a
+  build with an address and no key fails. A release build has neither, and
+  the release checks look for both.
+- The app's hello carries 32 fresh random bytes. Spyder's answer signs them,
+  with the app's bundle id and the connection's role: `dial-in:tailnet` (a
+  device spyder knows by its tailnet identity), `dial-in:local` (loopback, or
+  an address its owner listed) or `launch`.
+- The app judges the first answer only, once per connection. Another key's
+  signature, one seen on an earlier connection, and one for another role are
+  all no proof.
+
+It is a signature and not a shared key with a MAC because the app's half sits
+in an APK, which every other app on the phone can read: a MAC key there would
+let any of them, or anyone the APK was passed to, answer as spyder. The proof
+is on the connection and not on each lease because the same peer is served
+more than the lease, and one gate covers every method, those a game registers
+itself included.
+
+| What the channel serves | Dial-in, `dial-in:tailnet` | Dial-in, `dial-in:local` | Dial-in, no proof | Launch, build with a key | Launch, build without one |
+|---|---|---|---|---|---|
+| `commentary_heard`, `_set`, `_feed`, and any `commentary_*` added later | yes | no | no | no | no |
+| Everything else: `input_inject`, sensors, `screenshot_app`, `state_query`, `save_state`, `restore_state`, tweaks, metrics, time control, lifecycle, `quit`, audio mute, review mode, `commentary_status`, the game's own methods | yes | yes | no | with a `launch` proof | yes |
+| What the app pushes: log, perf, `mic_*` | yes | yes | no | with a `launch` proof | yes |
+| `ping` | yes | yes | yes | yes | yes |
+| The self-updater (`build_offer`, `build_chunk`) | yes | yes | yes | no | no |
+
+- **A launch never gets the microphone**, as it never gets the self-updater:
+  it may name any listener. The game shows "opened by spyder, reopen to talk".
+- **A launch to a build without a key** (desktop, simulator, a lab iPhone)
+  keeps the other powers unproved: whoever can start a dev build with an
+  address (adb's shell, the parent process) can already send it input and
+  take its picture.
+- **The self-updater needs no proof** because the update has its own: Android
+  installs only an APK by the same signer with a higher version
+  (`ge.GeDevUpdate`). It is also how a build with an old key is replaced
+  after the key changes. An unproved peer can waste a download, no more.
+- The hello itself (app name, version, bundle id, device model, method and
+  slice names) goes to whoever answers.
+- The connection is not encrypted by the app. The tailnet encrypts it, and a
+  peer that is not on it cannot get a `dial-in:tailnet` signature to relay:
+  spyder signs that only for a device Tailscale itself vouches for.
+
+A phone whose spyder is too old to sign, or that was built by another Mac,
+shows "Mac not recognised", and every method answers -32004.
+
 ## The road (spyder)
 
 `internal/appchannel/commentary.go`, `internal/rest/commentary.go`.
@@ -156,9 +228,10 @@ Methods (Mac to app): `commentary_heard`, `commentary_set`,
   daemon's local credential (`X-Spyder-Local-Auth`, from the owner-only
   file `~/.spyder/local-auth`); anyone else gets 403.
 - Audio is taken only from peers the Mac can vouch for: a loopback listener
-  (a simulator, a desktop build, a USB device through `adb reverse`) or a
-  dial-in session the dial-in port authorized (a tailnet node; how a
-  physical iPhone reaches the Mac). A LAN listener is refused.
+  or a dial-in from a tailnet node. A LAN listener is refused. Of the two the
+  app now asks for a listener only on the second, so an app that never dials
+  in (a simulator, a desktop build, an iPhone build today) is not heard.
+- Its answer to the app's hello carries the proof above.
 
 ## The service (Jevons)
 
@@ -203,11 +276,14 @@ unless `jevons.json` has:
 | spyder down | Not heard: spyder not connected | Every app reconnects when it is back |
 | No thread for the game | Not heard: no thread for this game | Warning notice naming the app id |
 | Device not in `devices` | Not heard: device not set up | |
-| Budget spent, or no key | Not heard: budget spent / no speech key | Warning notice |
+| Budget spent, or no Soniox key | Not heard: budget spent / no speech key | Warning notice |
 | Soniox unreachable or refusing | Not heard: transcription failing | Retried, further apart each time |
 | Soniox falling behind by 6 s | Not heard: transcription not keeping up | |
 | T3 not taking notes (3 tries) | Not heard: thread not taking notes | Notes kept and retried under the same id |
-| Microphone refused or failed | Not heard: microphone not allowed / failed | Unmute asks again |
+| Microphone refused or failed | Not heard: microphone not allowed / failed | Muting and unmuting asks again |
+| What answered the dial is not the owner's spyder | Not heard: Mac not recognised | A warning in the app's own log says which way the proof failed |
+| Spyder launched the app | Not heard: opened by spyder, reopen to talk | |
+| The mute cannot be saved | Muted for this run | An error in the log and in `commentary_status` |
 | Owner mutes | Muted | The words already said are sent |
 
 ## Measured
@@ -306,7 +382,7 @@ microphone was measured, never played.
 | Each note | Time into the session, the game's `commentary` slice, a 5–7 KB JPEG |
 | Listener killed | "NOT HEARD: Jevons not answering" 3.4 s later; microphone closed |
 | Listener refuses (`-refuse "budget spent"`) | "NOT HEARD: budget spent" at once; feeding refused |
-| Three-finger tap (as SDL finger events through `input_inject`) | Muted in 0.05 s, grey dot, "MIC OFF"; a second tap unmutes |
+| Three-finger tap, before the hold to unmute (as SDL finger events through `input_inject`) | Muted in 0.05 s, grey dot, "MIC OFF"; a second tap unmutes |
 | Real microphone, lab room | 0 frames in 2 minutes at the −45 dBFS floor (307 in 30 s at −62) |
 
 Found on the device and fixed: the audio clock restarted at every open, so
@@ -351,8 +427,11 @@ Needs a security review. Phase 1 listed seven items; their state:
    message says it is machine-transcribed play-test notes; `devices`
    limits which devices are heard; the game's own sound is not sent.
 2. **The remote microphone switch.** Narrowed: the microphone opens only
-   while Jevons holds a lease, and the mark shows it; a process that can
-   call spyder with the local credential could still forge a lease.
+   while Jevons holds a lease, the mark shows it, and the app takes a lease
+   only from the spyder whose key it was built with, on its own dial-in, over
+   the tailnet ("Who may open it"). Still open, by design: a process that can
+   read `~/.spyder` (the owner's own account) can send a lease through spyder
+   or sign as it.
 3. **A new audio endpoint.** Open, now with two more calls (heard,
    screenshot), all behind the local credential.
 4. **Jevons reads spyder's local credential file.** Open, unchanged.

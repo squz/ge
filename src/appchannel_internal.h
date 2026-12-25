@@ -34,6 +34,18 @@ namespace ge::appchannel::detail {
 bool call(const std::string& method, nlohmann::json params, nlohmann::json* result,
           std::string* error, int timeoutMs);
 
+// Who the channel's live peer is to spoken commentary (peer_proof.h).
+enum class VoicePeer {
+    None,      // no live channel
+    Owner,     // the baked dial-in, proved to be the owner's spyder: may listen
+    Local,     // the same, but it does not know this device by its tailnet identity
+    Unproven,  // the baked dial-in, and the peer could not prove it is that spyder
+    Launch,    // a launch's own channel, which never may
+};
+VoicePeer voicePeer();
+// Whether this build dials a spyder by itself (SPYDER_DIAL).
+bool dialsIn();
+
 // Build the `hello` message's `slices` array from registered (name, example)
 // pairs, in the mixed form spyder T81+ decodes (SliceDescriptor.DecodeMsgpack):
 //
@@ -171,10 +183,24 @@ void commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
 bool commentaryTick();
 // The channel dropped: close the microphone.
 void commentaryChannelDown();
-// Every input event on the game thread: a three-finger tap mutes or
-// unmutes the microphone.
-void commentaryEvent(const SDL_Event& e);
+// Where the owner's mute is kept across runs: the app's own data directory,
+// ending in a separator. The host calls it once, before the first
+// commentaryTick; until it has, and when `dir` is "" (nowhere to keep it),
+// the microphone stays closed.
+void commentaryUseStore(const std::string& dir);
+// The app went to the background (true) or came back. In the background the
+// microphone is closed, whatever lease is held.
+void commentaryBackground(bool on);
+// Every input event on the game thread: the mute gesture (three fingers).
+// True when the event is part of one and the game must not see it. The
+// fingers the game had already seen go down are taken back through `deliver`,
+// as SDL_EVENT_FINGER_CANCELED.
+bool commentaryEvent(const SDL_Event& e, const std::function<void(const SDL_Event&)>& deliver);
 #ifndef NDEBUG
+// Tests: the peer and whether the build dials in, in place of the channel's
+// (empty functions restore it), and commentary's state back to a new run's.
+void commentarySetPeerForTest(std::function<VoicePeer()> peer);
+void commentaryResetForTest();
 // Tests: audio through the listen as a "feed" with no channel, while the
 // device's own voice (ge::tts) is or is not speaking `utterance`. Returns what
 // commentary_status would. commentaryChannelDown ends the listen.

@@ -337,6 +337,8 @@ ge/TEST_SRC = \
 	$(ge)/src/review_test.cpp \
 	$(ge)/src/tts_state_test.cpp \
 	$(ge)/src/commentary_detect_test.cpp \
+	$(ge)/src/commentary_test.cpp \
+	$(ge)/src/peer_proof_test.cpp \
 	$(ge)/src/devupdate_test.cpp \
 	$(ge)/src/appchannel_scoping_test.cpp \
 $(ge)/src/metrics_test.cpp \
@@ -985,6 +987,10 @@ ge/ios: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 # is a build input only. Release builds get none of it
 # (tools/check_android_release_clean.py).
 ge/SPYDER_DIAL = $(if $(filter environment command line,$(origin GE_SPYDER_DIAL)),$(GE_SPYDER_DIAL),$(shell spyder dial-in-address 2>/dev/null | grep -E '^[A-Za-z0-9.-]+:[0-9]+$$'))
+# The public key of the spyder at that address (peer_proof.h): the app serves
+# only a peer that proves it holds the private half, which never leaves this
+# Mac's ~/.spyder. GE_SPYDER_KEY overrides, with GE_SPYDER_DIAL.
+ge/SPYDER_KEY = $(if $(filter environment command line,$(origin GE_SPYDER_KEY)),$(GE_SPYDER_KEY),$(shell spyder app-channel-key 2>/dev/null | grep -E '^[0-9a-f]{64}$$'))
 ge/GRADLE_INIT = --init-script "$(abspath $(ge))/android-shared/ge-dev.init.gradle"
 
 # Dev builds update themselves (🎯T254). Every debug build's versionCode is
@@ -1003,7 +1009,7 @@ ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_
 	    exit 1; \
 	fi
 	$(call ge/ensure-prebuilt,--debug android-arm64)
-	cd android && GE_SPYDER_DIAL="$(ge/SPYDER_DIAL)" GE_DEV_VERSION_CODE="$(ge/DEV_VERSION_CODE)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
+	cd android && GE_SPYDER_DIAL="$(ge/SPYDER_DIAL)" GE_SPYDER_KEY="$(ge/SPYDER_KEY)" GE_DEV_VERSION_CODE="$(ge/DEV_VERSION_CODE)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
 	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/debug/app-debug.apk
 	@echo "APK: android/app/build/outputs/apk/debug/app-debug.apk ($(APP_ID).dev, installs beside the store app)"
 

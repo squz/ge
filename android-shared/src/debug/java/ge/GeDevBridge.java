@@ -36,7 +36,10 @@ import org.libsdl.app.SDLActivity;
  * it to the debug build type only). The app then opens its app channel to
  * spyder on every start, no launch needed; a launch's SPYDER_APP_CHANNEL
  * still takes precedence for the app channel, but the self-updater talks
- * only to the baked dial-in spyder.
+ * only to the baked dial-in spyder. Beside the address it carries that
+ * spyder's public key (ge_spyder_key), which whatever answers must prove it
+ * holds the other half of before the app serves it anything
+ * (src/peer_proof.h).
  *
  * GeActivity is exported (it is the launcher), so any app on the phone can
  * start it with extras: GeLaunchEnv.filter is the single gate those extras
@@ -86,6 +89,8 @@ public final class GeDevBridge {
         SDLActivity.nativeSetenv("GE_DEVICE_MANUFACTURER", Build.MANUFACTURER);
         int dial = activity.getResources().getIdentifier("ge_spyder_dial", "string", activity.getPackageName());
         if (dial != 0) SDLActivity.nativeSetenv("SPYDER_DIAL", activity.getString(dial));
+        int key = activity.getResources().getIdentifier("ge_spyder_key", "string", activity.getPackageName());
+        if (key != 0) SDLActivity.nativeSetenv("SPYDER_KEY", activity.getString(key));
         attachDevUpdate(activity);
     }
 

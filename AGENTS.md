@@ -74,7 +74,16 @@ window, no GPU memory, no Metal in a `sample`).
 (`spyder dial-in-address`: this Mac's tailnet name, port 3033; override with
 `GE_SPYDER_DIAL=host:port`, disable with `GE_SPYDER_DIAL=`) into the debug
 build only, through `android-shared/ge-dev.init.gradle` — no game edits its
-build files, and the tailnet name is never committed. The app then opens the
+build files, and the tailnet name is never committed. Beside it goes the
+public half of this Mac's app-channel key (`spyder app-channel-key`; override
+with `GE_SPYDER_KEY=<64 hex>`): whoever answers at the address has to sign
+with the private half before it is served anything but `ping` and the
+self-updater, so a stranger answering for the tailnet name cannot drive the
+app or open its microphone (`src/peer_proof.h`; which peer gets what:
+`docs/commentary.md`, "Who may open it"). A build with an address and no key
+fails: the installed spyder must know `app-channel-key`, and the running one
+must be new enough to sign, or the app says "Mac not recognised" and answers
+-32004. The app then opens the
 ordinary app channel to spyder on every start and redials when it drops, so
 agents find and drive it through spyder's MCP exactly as a launched app. A
 launch's `SPYDER_APP_CHANNEL` is served first, for about a second when the
@@ -120,7 +129,7 @@ Release artifacts carry none of this, and Gradle itself enforces it:
 `assemble<Variant>`/`bundle<Variant>` fail with it. It fails on
 `android:debuggable` (or a resource reference it cannot resolve), INTERNET and
 `POST_NOTIFICATIONS` unless the game's own manifest declares them (a malformed
-source manifest is a finding), `REQUEST_INSTALL_PACKAGES`, the dial resource, the dev bridge and self-updater
+source manifest is a finding), `REQUEST_INSTALL_PACKAGES`, the dial and key resources, the dev bridge and self-updater
 classes, app-channel and store-test strings in native code, a missing
 manifest/dex/arm64 library, and `GE_SKIP_ENSURE_PREBUILT=1`. A release type
 also refuses `-DGE_ANDROID_DEBUG_PREBUILT=ON`, `GE_SKIP_ENSURE_PREBUILT` and a

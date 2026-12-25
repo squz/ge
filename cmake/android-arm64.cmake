@@ -202,7 +202,7 @@ set(_GE_PREBUILT_LIBS ge box2d lunasvg_ge plutovg_ge sqlite3_ge lz4_ge liteparse
 # the finished APK/AAB for the same).
 if(_GE_RELEASE_TYPE)
     file(STRINGS "${GE_PREBUILT_DIR}/libge.a" _GE_DEV_STRINGS
-        REGEX "SPYDER_APP_CHANNEL|SPYDER_DIAL|appchannel: dialing spyder|GE_IAP_MODE"
+        REGEX "SPYDER_APP_CHANNEL|SPYDER_DIAL|SPYDER_KEY|appchannel: dialing spyder|GE_IAP_MODE"
         LIMIT_COUNT 1)
     if(_GE_DEV_STRINGS)
         message(FATAL_ERROR

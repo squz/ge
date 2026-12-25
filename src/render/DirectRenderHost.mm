@@ -930,6 +930,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
     // Durable db ownership (🎯T154) — see StreamHostPolicy.h.
     // Server build: always :memory:. Direct: PrefPath when available.
     std::string dbPath = ":memory:";
+    std::string dataDir;  // where this app may keep a file of its own, or ""
 #if defined(GE_SERVER_BUILD)
     dbPath = durableDbPathForHost(/*serverBuild=*/true, config.orgName,
                                   config.appName, nullptr);
@@ -947,6 +948,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
             SPDLOG_ERROR("DirectRenderHost: GE_DATA_DIR {} not usable ({}); using :memory:",
                          dir, ec.message());
         } else {
+            dataDir = dir;
             const char* org = config.orgName ? config.orgName : "ge";
             const char* app = config.appName ? config.appName : "app";
             dbPath = durableDbPathForHost(/*serverBuild=*/false, org, app, dir.c_str());
@@ -955,6 +957,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
         }
     } else if (config.orgName && config.appName) {
         if (char* pref = SDL_GetPrefPath(config.orgName, config.appName)) {
+            dataDir = pref;
             dbPath = durableDbPathForHost(/*serverBuild=*/false, config.orgName,
                                           config.appName, pref);
             // 🎯T91.2: persist tweak overrides alongside the game db.
@@ -965,6 +968,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
         }
     }
 #endif
+    ge::appchannel::detail::commentaryUseStore(dataDir);  // no-op in a release build
     i_->ctx.emplace(i_->width, i_->height, deviceClass(),
                     dbPath, config.schemaDdl);
     SPDLOG_INFO("DirectRenderHost: Context ready — applying safe insets");
@@ -1476,6 +1480,7 @@ void DirectRenderHost::pumpEvents() {
         // before continuing so audio silencing is immediate.
         if (e.type == SDL_EVENT_DID_ENTER_BACKGROUND) {
             ge::audio::onBackground();
+            ge::appchannel::detail::commentaryBackground(true);  // no microphone off screen
             i_->backgrounded = true;   // 🎯T88 gate the renderer
             // Drain presses so the display isn't left pinned at max
             // refresh across the background transition (mirrors Android).
@@ -1484,6 +1489,7 @@ void DirectRenderHost::pumpEvents() {
         }
         if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
             ge::audio::onForeground();
+            ge::appchannel::detail::commentaryBackground(false);
             // 🎯T108: drop the SokolContext's stale Metal drawable ref so
             // the first foreground beginFrame acquires a fresh one rather
             // than reusing a pre-background reference that renders black.
@@ -1512,6 +1518,9 @@ void DirectRenderHost::pumpEvents() {
             // 🎯T63 Drain presses so we don't leave the display pinned
             // at max refresh after a background transition.
             i_->refreshRateBoost.drainPresses();
+            // Off the screen closes the microphone. Losing focus alone does
+            // not: the permission prompt that opens it takes the focus.
+            if (e.type != SDL_EVENT_WINDOW_FOCUS_LOST) ge::appchannel::detail::commentaryBackground(true);
 #if defined(__ANDROID__)
             // Minimised is SDL's word for the activity pausing, which is
             // when Android destroys the window. Losing focus alone is not
@@ -1525,6 +1534,7 @@ void DirectRenderHost::pumpEvents() {
             e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
             e.type == SDL_EVENT_WINDOW_SHOWN) {
             ge::audio::onForeground();  // 🎯T7: resume audio on Android foreground
+            ge::appchannel::detail::commentaryBackground(false);
 #if defined(__ANDROID__)
             // Restored is SDL's word for the activity resuming with its
             // window ready: the first moment a surface can be made on the
@@ -1652,15 +1662,18 @@ void DirectRenderHost::pumpEvents() {
                 i_->refreshRateBoost.releasePress();
             }
         }
-#ifndef NDEBUG
-        ge::appchannel::detail::commentaryEvent(e);  // three-finger tap: mute
-#endif
-        if (i_->eventHandler) {
-            if (e.type == SDL_EVENT_FINGER_DOWN) i_->refreshEdgeZones();
-            i_->edgeGuard.filter(e, [&](const SDL_Event& d) {
+        const auto toGame = [&](const SDL_Event& ev) {
+            if (!i_->eventHandler) return;
+            if (ev.type == SDL_EVENT_FINGER_DOWN) i_->refreshEdgeZones();
+            i_->edgeGuard.filter(ev, [&](const SDL_Event& d) {
                 ge::guardCallback("onEvent", [&] { i_->eventHandler(d); });  // 🎯T136
             });
-        }
+        };
+#ifndef NDEBUG
+        // The commentary microphone's mute gesture is not the game's touch.
+        if (ge::appchannel::detail::commentaryEvent(e, toGame)) continue;
+#endif
+        toGame(e);
     }
     // SDL queues a synthetic mouse event with the finger event it mirrors;
     // anything still unpaired after the drain goes out now.

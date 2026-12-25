@@ -1,0 +1,267 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+//
+// The commentary microphone as the owner holds it: when it opens, what closes
+// it, and the mute that outlives the app. The detectors are tested in
+// commentary_detect_test.cpp; who may ask for it, in peer_proof_test.cpp and
+// appchannel_dialin_test.cpp.
+//
+// No test here opens a real device: the listen is a "feed", or SDL's dummy
+// audio driver.
+
+#include <ge/appchannel.h>
+#include <ge/commentary.h>
+
+#include "appchannel_internal.h"
+#include "render/SensorControl.h"
+
+#include <SDL3/SDL.h>
+#include <doctest.h>
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <unistd.h>  // mkdtemp
+
+#ifndef NDEBUG
+
+namespace fs = std::filesystem;
+namespace d = ge::appchannel::detail;
+using ge::commentary::Mark;
+using nlohmann::json;
+
+namespace {
+
+// One run of the app after another, over one data directory.
+struct Phone {
+    fs::path dir;
+    std::vector<std::pair<std::string, json>> pushed;
+
+    Phone() {
+        std::string t = (fs::temp_directory_path() / "ge-commentary-XXXXXX").string();
+        REQUIRE(::mkdtemp(t.data()) != nullptr);
+        dir = t;
+        d::setPushHookForTest([this](const std::string& m, const json& p) { pushed.emplace_back(m, p); });
+        launch();
+    }
+    ~Phone() {
+        d::commentaryResetForTest();
+        d::commentarySetPeerForTest({});
+        d::setPushHookForTest({});
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    // A new process: memory gone, data directory kept.
+    void launch(d::VoicePeer peer = d::VoicePeer::Owner) {
+        d::commentaryResetForTest();
+        d::commentarySetPeerForTest([peer] { return peer; });
+        pushed.clear();
+        d::commentaryUseStore(dir.string() + "/");
+        frame();
+    }
+    void frame() { d::commentaryFrame([](const std::string&) { return json(nullptr); }); }
+    json call(const char* m, const json& p = json::object()) { return d::invokeMethodForTest(m, p); }
+    json status() { return call("commentary_status"); }
+    void lease(int ttlMs = 3000) {
+        call("commentary_heard", {{"ready", true}, {"ttl_ms", ttlMs}});
+        frame();
+    }
+    void feed() { call("commentary_set", {{"on", true}, {"source", "feed"}}); }
+    // The events the game sees of `e`.
+    std::vector<SDL_Event> touch(Uint32 type, int finger, float x, Uint64 ms, bool injected = false) {
+        SDL_Event e{};
+        e.type = type;
+        e.tfinger.touchID = injected ? SDL_TouchID(ge::detail::kAppChannelTouchId) : SDL_TouchID(7);
+        e.tfinger.fingerID = SDL_FingerID(finger);
+        e.tfinger.x = x;
+        e.tfinger.y = 0.5f;
+        e.tfinger.timestamp = SDL_MS_TO_NS(ms);
+        std::vector<SDL_Event> game;
+        const auto toGame = [&](const SDL_Event& g) { game.push_back(g); };
+        if (!d::commentaryEvent(e, toGame)) toGame(e);
+        return game;
+    }
+    void press(Uint64 at, Uint64 heldMs, bool injected = false) {
+        for (int f = 1; f <= 3; ++f) touch(SDL_EVENT_FINGER_DOWN, f, 0.1f * float(f), at + Uint64(f), injected);
+        for (int f = 1; f <= 3; ++f) touch(SDL_EVENT_FINGER_UP, f, 0.1f * float(f), at + heldMs + Uint64(f), injected);
+    }
+};
+
+} // namespace
+
+TEST_CASE("commentary: the owner's mute survives the app") {
+    Phone p;
+    p.feed();
+    p.lease();
+    REQUIRE(p.status()["mic"] == "listening");
+
+    ge::commentary::setMuted(true);
+    p.frame();
+    CHECK(ge::commentary::status().mark == Mark::Muted);
+
+    // An update reopened the app, or spyder relaunched it: still muted, and a
+    // listener's lease opens nothing.
+    p.launch();
+    CHECK(ge::commentary::muted());
+    CHECK(ge::commentary::status().mark == Mark::Muted);
+    p.lease();
+    CHECK(p.status()["mic"] == "off");
+    CHECK_THROWS_AS(p.feed(), ge::appchannel::Error);  // the Mac cannot unmute
+
+    // The owner lifts it, and that is kept too.
+    ge::commentary::setMuted(false);
+    p.launch();
+    CHECK_FALSE(ge::commentary::muted());
+
+    // A mute from the Mac is kept like the owner's own.
+    p.call("commentary_set", {{"on", false}});
+    p.launch();
+    CHECK(ge::commentary::muted());
+}
+
+TEST_CASE("commentary: closed until it is known whether the owner muted it") {
+    Phone p;
+    d::commentaryResetForTest();
+    d::commentarySetPeerForTest([] { return d::VoicePeer::Owner; });
+    p.frame();
+    p.feed();
+    p.lease();
+    CHECK(p.status()["mic"] == "off");
+    // Nowhere to keep a mute: it stays closed, and says why.
+    d::commentaryUseStore("");
+    p.lease();
+    CHECK(p.status()["mic"] == "off");
+    CHECK(p.status()["reason"] == "nowhere to keep the mute");
+    d::commentaryUseStore(p.dir.string() + "/");
+    p.lease();
+    CHECK(p.status()["mic"] == "listening");
+}
+
+TEST_CASE("commentary: a mute that could not be saved says so") {
+    Phone p;
+    d::commentaryResetForTest();
+    d::commentaryUseStore((p.dir / "gone").string() + "/");
+    ge::commentary::setMuted(true);
+    CHECK(ge::commentary::muted());  // for this run, still
+    CHECK(p.status()["error"].get<std::string>().find("could not be saved") != std::string::npos);
+}
+
+TEST_CASE("commentary: only the owner's spyder is heard, and the mark says who is there") {
+    Phone p;
+    CHECK(p.status()["mark"] == "none");  // a moment for the first lease
+    p.launch(d::VoicePeer::Unproven);
+    CHECK(p.status()["reason"] == "Mac not recognised");
+    // Even with a lease somehow in hand, no other peer has the microphone.
+    p.call("commentary_heard", {{"ready", true}, {"ttl_ms", 3000}});
+    p.frame();
+    CHECK(p.status()["mic"] == "off");
+    CHECK(p.pushed.empty());  // and is not told the app is here
+    p.launch(d::VoicePeer::Local);
+    CHECK(p.status()["reason"] == "not on the tailnet");
+    p.launch(d::VoicePeer::Launch);
+    p.lease();
+    CHECK(p.status()["mic"] == "off");
+}
+
+TEST_CASE("commentary: nothing listens in the background") {
+    Phone p;
+    p.feed();
+    p.lease();
+    REQUIRE(p.status()["mic"] == "listening");
+    d::commentaryBackground(true);
+    CHECK(p.status()["mic"] == "off");
+    CHECK_FALSE(ge::commentary::listening());
+    p.lease();  // Jevons goes on renewing for a moment
+    CHECK(p.status()["mic"] == "off");
+    d::commentaryBackground(false);
+    p.frame();
+    p.lease();
+    CHECK(p.status()["mic"] == "listening");
+}
+
+TEST_CASE("commentary: the audio thread closes the microphone when the lease ends, with the game thread stalled") {
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    REQUIRE(SDL_InitSubSystem(SDL_INIT_AUDIO));
+    // Never this Mac's own microphone.
+    REQUIRE(std::string(SDL_GetCurrentAudioDriver()) == "dummy");
+    {
+        Phone p;
+        p.lease(400);
+        const auto until = [&](const char* mic) {
+            for (int i = 0; i < 300 && p.status()["mic"] != mic; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            return p.status()["mic"] == mic;
+        };
+        REQUIRE(until("listening"));
+        // No commentaryFrame from here on: only the audio callback can act.
+        CHECK(until("off"));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the closed stream goes on its own thread
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+}
+
+TEST_CASE("commentary: the mark says held while the device reads aloud, not listening") {
+    Phone p;
+    p.feed();
+    p.lease();
+    CHECK(p.status()["mark"] == "listening");
+    const auto s = d::commentaryHearForTest({}, 9, true);
+    CHECK(s["mark"] == "held");
+    CHECK(s["reason"] == "reading aloud");
+    p.frame();  // the tail after the last word
+    CHECK(ge::commentary::status().mark == Mark::Held);
+}
+
+TEST_CASE("commentary: a refusal's reason is one short line, and a lease is never longer than asked") {
+    Phone p;
+    p.call("commentary_heard", {{"ready", false}, {"reason", "budget\n" + std::string(79, 'x') + "é and a great deal more"}});
+    p.frame();
+    const std::string reason = ge::commentary::status().reason;
+    CHECK(reason.substr(0, 8) == "budget x");
+    CHECK(reason.size() <= 80);
+    CHECK_NOTHROW(json(reason).dump());  // not cut inside a character
+    p.lease(-1);
+    CHECK(p.status()["leased"] == false);
+}
+
+TEST_CASE("commentary: three fingers mute, a hold unmutes, and the game sees neither") {
+    Phone p;
+    using V = std::vector<SDL_Event>;
+    // The first two fingers are the game's until the third lands; then they
+    // are taken back.
+    CHECK(p.touch(SDL_EVENT_FINGER_DOWN, 1, 0.1f, 1000).size() == 1);
+    CHECK(p.touch(SDL_EVENT_FINGER_DOWN, 2, 0.2f, 1020).size() == 1);
+    const V back = p.touch(SDL_EVENT_FINGER_DOWN, 3, 0.3f, 1040);
+    REQUIRE(back.size() == 2);
+    CHECK(back[0].type == SDL_EVENT_FINGER_CANCELED);
+    CHECK(back[0].tfinger.fingerID == 1);
+    CHECK(back[0].tfinger.x == doctest::Approx(0.1f));
+    CHECK(back[1].type == SDL_EVENT_FINGER_CANCELED);
+    CHECK(back[1].tfinger.fingerID == 2);
+    CHECK(p.touch(SDL_EVENT_FINGER_MOTION, 2, 0.21f, 1050).empty());
+    CHECK(p.touch(SDL_EVENT_FINGER_UP, 1, 0.1f, 1100).empty());
+    CHECK(p.touch(SDL_EVENT_FINGER_UP, 2, 0.2f, 1110).empty());
+    CHECK_FALSE(ge::commentary::muted());
+    CHECK(p.touch(SDL_EVENT_FINGER_UP, 3, 0.3f, 1120).empty());
+    CHECK(ge::commentary::muted());
+    // The next touch is the game's again.
+    CHECK(p.touch(SDL_EVENT_FINGER_DOWN, 1, 0.1f, 1500).size() == 1);
+    CHECK(p.touch(SDL_EVENT_FINGER_UP, 1, 0.1f, 1550).size() == 1);
+
+    p.press(2000, 150);  // the same tap again does not unmute
+    CHECK(ge::commentary::muted());
+    p.press(4000, 1100, /*injected=*/true);  // nor a hold sent from the Mac
+    CHECK(ge::commentary::muted());
+    p.press(6000, 1100);
+    CHECK_FALSE(ge::commentary::muted());
+    p.press(8000, 150, /*injected=*/true);
+    CHECK(ge::commentary::muted());
+}
+
+#endif  // NDEBUG

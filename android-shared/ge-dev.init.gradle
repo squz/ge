@@ -11,6 +11,11 @@
 // start. The value is a build input from this machine's Tailscale state;
 // it is never written into a repository. Release builds get nothing, and
 // tools/check_android_release_clean.py fails a release artifact that has it.
+// Beside it goes ge_spyder_key, the public key of the spyder there
+// (GE_SPYDER_KEY; Module.mk asks `spyder app-channel-key`): the address is a
+// name looked up on whatever network the phone is on, and the app serves only
+// a peer that proves it holds the private half. A public key, so nothing in
+// the APK is secret.
 //
 // The app channel (dial-in or a spyder launch) is a TCP socket, so the debug
 // build type also gets INTERNET from android-shared/src/debug's manifest, with
@@ -23,6 +28,7 @@
 // release-type variants fail when their APK/AAB carries development
 // machinery.
 def geSpyderDial = (System.getenv('GE_SPYDER_DIAL') ?: '').trim()
+def geSpyderKey = (System.getenv('GE_SPYDER_KEY') ?: '').trim()
 def geShared = initscript.sourceFile.parentFile
 def geDebugManifest = new File(geShared, 'src/debug/AndroidManifest.xml')
 // 🎯T254 Dev builds update themselves: ge.GeDevUpdate lives in the debug
@@ -60,7 +66,15 @@ allprojects {
         if (!(geSpyderDial ==~ /[A-Za-z0-9.\-]+:[0-9]{1,5}/)) {
             throw new GradleException("GE_SPYDER_DIAL must be host:port, got '${geSpyderDial}'")
         }
+        // An app that dials a spyder it cannot check would serve it nothing:
+        // no commentary, no logs, no control. Say so here, not on the phone.
+        if (!(geSpyderKey ==~ /[0-9a-f]{64}/)) {
+            throw new GradleException("this build dials spyder at ${geSpyderDial} but has no key to check it by. " +
+                "`spyder app-channel-key` prints it (an older spyder has no such command: update spyder), or set " +
+                "GE_SPYDER_KEY to its 64 hex digits; an empty GE_SPYDER_DIAL= builds without dial-in.")
+        }
         android.buildTypes.debug.resValue('string', 'ge_spyder_dial', geSpyderDial)
+        android.buildTypes.debug.resValue('string', 'ge_spyder_key', geSpyderKey)
         logger.lifecycle("ge: debug build dials spyder at ${geSpyderDial}")
     }
 }

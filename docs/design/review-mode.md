@@ -98,7 +98,8 @@ four seconds.
 - **A three-finger tap** mutes the microphone (game voice's own gesture).
   In review mode that is the pause: nothing is heard, so nothing is recorded
   and no word can move the review. The pill turns grey and says "Paused".
-  Tap with three fingers again to resume; the device repeats the step.
+  Hold three fingers down for a second to resume; the device repeats the
+  step.
 - **Not saying "next"** is also a pause. The review never moves by itself
   and never nags.
 - **Leaving the app** (a step that sends the owner to system Settings or
