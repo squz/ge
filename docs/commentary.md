@@ -394,7 +394,7 @@ code at the baked address. What Android itself says of the microphone is
 
 | What | Seen |
 |---|---|
-| Peer signs with another key; peer sends no proof; peer replays the proof of an earlier connection | Lease, `commentary_status`, `screenshot_app` refused, -32005 (wrong key: also `input_inject`, `state_query`, `commentary_set`); Android records no use of the microphone; "NOT HEARD: Mac not recognised" |
+| Peer signs with another key; peer sends no proof; peer replays the proof of an earlier connection | Lease, `commentary_status`, `screenshot_app` refused by the app (wrong key: also `input_inject`, `state_query`, `commentary_set`); Android records no use of the microphone; "NOT HEARD: Mac not recognised" |
 | Peer relays a genuine launch proof | The same refusals |
 | The right key | Leased; Android: running |
 | The peer changes to an impostor while the microphone is open | Android: stopped |
