@@ -790,16 +790,18 @@ struct RunConfig {
     std::function<void(const SDL_Event&)> onEvent;
     std::function<void()> onShutdown;
 
-    // System back-press (Android Back button / predictive-back gesture,
-    // 🎯T44). When set, the engine consumes the gesture and runs this
-    // callback on the game thread; OS default (Activity.finish) is
-    // suppressed. When unset (the default), the OS handles back —
-    // typically by moving the app to background. iOS is a no-op in
-    // practice because the immersive flag suppresses edge-swipe-back.
+    // System Back (Android's Back button or gesture, 🎯T44). Runs on the game
+    // thread, once per press. Return true if the game used the press: it
+    // opened a pause menu, closed a dialog, stepped back a screen. Return
+    // false at the game's first screen, where there is nothing to go back to:
+    // ge then leaves the game, so the player lands on the app that opened it
+    // (else home) and finds the game as it was on return. Left unset, every
+    // Back leaves the game.
     //
-    // Use to surface a pause menu, confirm exit, or step back through
-    // an in-game stack.
-    std::function<void()> onBackPressed;
+    // This is the only way a game sees Back: no SDL key event is sent for it
+    // (SDL_HINT_ANDROID_TRAP_BACK_BUTTON, in a game with no handler, is the
+    // exception). iOS has no system Back.
+    std::function<bool()> onBackPressed;
 
     // OS memory-pressure warning (🎯T45). Fires on the game thread
     // when the platform reports memory pressure: iOS sends a single

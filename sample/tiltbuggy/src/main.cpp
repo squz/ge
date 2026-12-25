@@ -336,6 +336,13 @@ int main(int argc, char* argv[]) {
 
     State state;
     state.edgeMarker = std::getenv("TILTBUGGY_EDGE_MARKER") != nullptr;
+    // 🎯T44 TILTBUGGY_BACK (tools/back-cell.py): a number gives the game that
+    // many screens to step back through before Back leaves; "trap" reads Back
+    // as a key instead. Unset, the game has no use for Back.
+    const char* back = std::getenv("TILTBUGGY_BACK");
+    const bool backTrap = back && std::string_view(back) == "trap";
+    int backScreens = back && !backTrap ? std::atoi(back) : -1;
+    if (backTrap) SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 
     // Register the IAP catalogue and pre-populate the entitlement cache.
     // The `pro` SKU must also be registered in App Store Connect as
@@ -793,6 +800,9 @@ int main(int argc, char* argv[]) {
             },
             .onEvent = [&, ctx](const SDL_Event& e) {
                 SPDLOG_INFO("onEvent type=0x{:x}", e.type);
+                if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&
+                    e.key.scancode == SDL_SCANCODE_AC_BACK)
+                    SPDLOG_INFO("tiltbuggy: back key {}", e.key.down ? "down" : "up");
                 if (state.avPulse) state.avPulse->onEvent(e);  // 🎯T128.11 AV_PULSE=tap
                 if (state.textField && state.textField->handleEvent(e, ctx)) {
                     if (state.renderOnDemand) ctx.requestRedraw();
@@ -861,6 +871,12 @@ int main(int argc, char* argv[]) {
                 state.scene.reset();
                 state.renderer.reset();
                 SPDLOG_INFO("TiltBuggy shutdown");
+            },
+            .onBackPressed = backScreens < 0 ? std::function<bool()>{} : [&] {
+                const bool used = backScreens > 0;
+                if (used) --backScreens;
+                SPDLOG_INFO("tiltbuggy: back {}, {} left", used ? "used" : "not used", backScreens);
+                return used;
             },
             // 🎯T227 Layout pass: everything that depends on the surface's
             // shape is recomputed here, once per change, so onRender only
