@@ -165,7 +165,13 @@ microphone without one, so the app looks for the key first and shows
   debug build with neither showing, a few comparisons a frame: no draw, no
   pass, no allocation. They are drawn at the end of the game's own swapchain
   pass (`src/engine_overlay.h`), so there is never a second pass.
-MEASURED- **Pictures**: `screenshot_app {max_side, format: "jpeg", quality}` returns
+  Measured in Carbon Rally on a Galaxy A23, the slowest lab phone, at
+  2408x1080 (2026-12-26): 2 µs of CPU a frame with neither showing; 0.12 ms for
+  the dot; 0.04 ms of CPU and about 0.6 ms of GPU for each of the ten frames of
+  a flash. None of it could be told from the frame time's own wander (15 to
+  18 ms with or without); the GPU figure is from drawing forty and eighty
+  flashes in one frame.
+- **Pictures**: `screenshot_app {max_side, format: "jpeg", quality}` returns
   a box-filtered, downscaled JPEG.
 - **Checks without a room**: over a proved dial-in, from a caller with
   spyder's local credential,
