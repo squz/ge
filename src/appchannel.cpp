@@ -349,6 +349,8 @@ public:
     // Whether this build has a standing dial-in address.
     bool dials() const { return dials_.load(); }
 
+    int launchConnectAttemptsForTest() const { return launchConnectAttempts_.load(); }
+
     void setBeforePushWriteForTest(std::function<void(const nlohmann::json&)> hook) {
         std::lock_guard<std::mutex> lk(queueMu_);
         beforePushWriteForTest_ = std::move(hook);
@@ -480,6 +482,7 @@ private:
                 std::this_thread::sleep_for(
                     std::chrono::milliseconds(kBackoffsMs[attempt - 1]));
             }
+            if (!dialLeg_.load()) ++launchConnectAttempts_;
             const int fd = dialTCP(host_, port_, &lastErr, connectMs);
             {
                 std::lock_guard<std::mutex> lk(sendMu_);
@@ -861,6 +864,7 @@ private:
     std::atomic<bool> wentLive_{false};
     std::atomic<bool> started_{false};
     std::atomic<bool> live_{false};
+    std::atomic<int> launchConnectAttempts_{0};
     std::atomic<std::uint64_t> nextId_{1};
     std::string host_, app_, ver_;
     int port_ = 0;
@@ -1817,6 +1821,9 @@ void setPushHookForTest(PushHook hook) {
 }
 void setBeforePushWriteForTest(std::function<void(const nlohmann::json&)> hook) {
     Channel::instance().setBeforePushWriteForTest(std::move(hook));
+}
+int launchConnectAttemptsForTest() {
+    return Channel::instance().launchConnectAttemptsForTest();
 }
 }  // namespace detail
 
