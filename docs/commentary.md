@@ -265,20 +265,19 @@ down, and settles one of three ways:
   off) waits for the end of the speech, 700 ms after the last voice, so
   "restart the game ... takes too long" is a note unless the pause is longer
   than that.
-- **Another reading**: the recogniser gives up to five, likeliest first. Once
-  it has finished, one of the others that is a whole phrase, letter for
+- **Another reading**: the recogniser gives up to five, likeliest first. In
+  its final answer, one of the others that is a whole phrase, letter for
   letter, counts too.
-- **Misheard**: the recogniser has finished, no reading is a phrase, and the
+- **Misheard**: the recogniser has given a final reading, no reading is a phrase, and the
   likeliest is one letter off one: eight letters or more, the same first
   letter, and nearer to it than to any other command. Two letters may be off
   in a phrase of twelve or more, one of them at most in its last word, which
   is where commands differ. "Paused the game" pauses; "give me a boat" is a
   note.
-- **A note**: the recogniser has words for it, and they are neither a command
-  nor the first words of one. It must have finished, or the speech has run past
-  3.5 s, or 1.5 s have passed since its end. The held audio is then sent
-  unchanged, with its own times, so a note loses nothing and arrives up to
-  4.5 s later.
+- **A note**: the recogniser's words describe something else, the speech has
+  reached 3.5 s, or capture stops before a command is complete. The held
+  audio goes out with its own times. When capture stops between frames, the
+  last frame is padded with silence.
 - **Not made out**: the recogniser failed, wrote nothing, or got no further
   than "take a". It is sent as a note, so no remark is lost, and the screen says
   "No command heard: sent as a note" if it was short enough to have been one.
@@ -286,8 +285,8 @@ down, and settles one of three ways:
 **Commands have no fallback** (owner's ruling, 2026-12-26). A command is heard
 by the device's own recogniser or not at all: nothing on the Mac, and no other
 model, ever acts on one. **Notes do not depend on it**: they go out on every
-platform, and in silence. While the device has no recogniser, or it does not
-answer, or it has just failed three times in a row, commands are off: the dot
+platform, and in silence. While the device has no recogniser, the availability
+check is pending, or three recognition attempts in a row failed or timed out, commands are off: the dot
 has an amber ring, "VOICE COMMANDS OFF: no on-device speech recogniser" is
 beside it whenever speech goes out, and a line says it once. "Take a screenshot"
 said then does nothing on the device, and does not flash. Nothing there can tell

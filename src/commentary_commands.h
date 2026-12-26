@@ -60,7 +60,7 @@ const Phrase* nearest(const std::vector<Phrase>& phrases, std::string_view words
 //            (Phrase::disruptive) waits for the burst's end, 700 ms of quiet:
 //            "restart the game ... takes too long" is talk.
 //            Words that only come near a command, and the recogniser's second
-//            thoughts about what it heard, wait for its last word, about half
+//            thoughts about what it heard, wait for confirmed final words, about half
 //            a second more.
 //   Note     talk: the recogniser's words cannot be a command or the start of
 //            one, and it has finished, or the burst has run past any command
@@ -89,11 +89,10 @@ public:
     // The recogniser's readings of the words so far, the likeliest first;
     // last: it will write no more.
     void words(std::vector<std::string> readings, bool last);
-    // The recogniser failed: what it wrote until then is all there is.
+    // Failure ends the request without confirming its readings.
     void failed();
-    // Settle now, whatever is still to come: Command (a near miss counts
-    // only when the recogniser has finished), Note or Unheard.
-    Verdict cutShort(const std::vector<Phrase>& phrases) const;
+    // Stop waiting without granting any additional command eligibility.
+    Verdict cutShort(const std::vector<Phrase>& phrases, std::uint64_t now) const;
 
     Verdict verdict(const std::vector<Phrase>& phrases, std::uint64_t now) const;
 
@@ -107,9 +106,10 @@ public:
     // And from its start to its end, or so far.
     int lengthMs() const { return lengthMs_; }
     bool over() const { return over_; }
-    // It has written its last.
-    bool answered() const { return last_; }
-    bool broke() const { return failed_; }
+    bool awaiting() const { return answer_ == Answer::Pending; }
+    bool answered() const { return answer_ == Answer::Empty || answer_ == Answer::Final; }
+    bool broke() const { return answer_ == Answer::Failed; }
+    bool timedOut(std::uint64_t now) const;
 
 private:
     const Phrase* exact(const std::vector<Phrase>& phrases) const;
@@ -118,8 +118,8 @@ private:
     std::vector<std::string> readings_;
     int lengthMs_ = 0;
     int quietMs_ = 0;
-    bool last_ = false;
-    bool failed_ = false;
+    enum class Answer { Pending, Empty, Final, Failed };
+    Answer answer_ = Answer::Pending;
     bool over_ = false;
     std::uint64_t overAt_ = 0;
 };

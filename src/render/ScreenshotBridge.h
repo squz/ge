@@ -49,6 +49,7 @@ void deliverScreenshot(const std::uint8_t* rgba, int w, int h);
 // tool's capture are silent. Game thread; never in a captured frame.
 void flashScreenshotHeard();
 bool screenshotFlashing();
+void clearScreenshotFlash();  // no more frames in this run
 #endif
 
 } // namespace ge::detail

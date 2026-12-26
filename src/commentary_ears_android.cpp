@@ -93,10 +93,10 @@ Java load(const Call& env) {
     return out;
 }
 
-// Looked up until it is found: with no activity there is no answer yet. All
-// calls come from the one thread (commentary_ears.h), so no lock.
+// Each worker looks up its own bindings so class loading on one cannot
+// stall the other. Both live for the process.
 const Java& java(const Call& env) {
-    static Java j;
+    thread_local Java j;
     if (!j.cls) j = load(env);
     return j;
 }

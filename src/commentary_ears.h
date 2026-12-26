@@ -16,8 +16,8 @@
 
 namespace ge::commentary::ears {
 
-// Every one of these may take its time (Android asks other processes), so they
-// are called from one thread of their own and with no lock held.
+// These calls may wait on Android processes. Availability has its own
+// worker. Burst calls run in order on another worker, with no lock held.
 
 // Whether this device has one. why: what to tell the developer when not.
 bool available(std::string& why);

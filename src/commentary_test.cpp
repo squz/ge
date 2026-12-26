@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <string>
 #include <thread>
 #include <vector>
@@ -125,6 +126,9 @@ TEST_CASE("commentary: the microphone opens whatever the device's recogniser say
     ears([&](std::string&) { while (!answer) SDL_Delay(1); return true; });
     p.feed();
     p.call("commentary_heard", {{"ready", true}, {"ttl_ms", 10000}});
+    p.frame();
+    CHECK(p.status()["mic"] == "off");
+    CHECK(p.status()["mark"] != "listening");
     for (int i = 0; i < 300 && p.status()["mic"] != "listening"; ++i) {
         p.frame();
         SDL_Delay(10);
@@ -138,6 +142,44 @@ TEST_CASE("commentary: the microphone opens whatever the device's recogniser say
     p.frame();
     CHECK(ge::commentary::status().commandsOff == "");
     CHECK(p.status()["mic"] == "listening");
+}
+
+TEST_CASE("commentary: backgrounding releases capture while the old availability probe is blocked") {
+    namespace t = ge::commentary::testing;
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    REQUIRE(SDL_InitSubSystem(SDL_INIT_AUDIO));
+    REQUIRE(std::string(SDL_GetCurrentAudioDriver()) == "dummy");
+    {
+        Phone p;
+        std::promise<void> probing, reply;
+        auto entered = probing.get_future();
+        auto ready = reply.get_future().share();
+        t::useEars({[&](std::string& why) {
+            probing.set_value();
+            ready.wait();
+            why = "old probe";
+            return false;
+        }, {}, {}, {}, {}});
+        p.call("commentary_heard", {{"ready", true}, {"ttl_ms", 10000}});
+        p.frame();
+        CHECK(entered.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+        // Let the one-second availability deadline pass while capture starts.
+        for (int i = 0; i < 300 && !ge::commentary::listening(); ++i) {
+            p.frame();
+            SDL_Delay(10);
+        }
+        CHECK(ge::commentary::listening());
+        d::commentaryBackground(true);
+        CHECK_FALSE(ge::commentary::listening());
+        CHECK(t::captureReleased(250));
+        ge::commentary::toast("", 0.f);
+        reply.set_value();
+        CHECK(t::settled());
+        CHECK(p.status()["commands"]["available"].is_null());
+        CHECK(d::commentaryToast().empty());
+    }
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
 }
 
 TEST_CASE("commentary: the owner's mute survives the app") {

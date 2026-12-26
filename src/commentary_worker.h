@@ -19,8 +19,11 @@ namespace ge::commentary {
 // first job and never joined, so a Worker must never be destroyed.
 class Worker {
 public:
-    void post(std::function<void()> job) {
+    // A replaceable job describes what to do next once the current call
+    // returns. Availability probes need only the latest session's attempt.
+    void post(std::function<void()> job, bool replacePending = false) {
         std::lock_guard lk(mu_);
+        if (replacePending) jobs_.clear();
         jobs_.push_back(std::move(job));
         if (!std::exchange(started_, true)) std::thread([this] { run(); }).detach();
         changed_.notify_all();

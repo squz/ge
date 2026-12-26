@@ -356,6 +356,9 @@ bool captureFrameRGBA(std::vector<std::uint8_t>& rgba, int& w, int& h) {
 #ifndef NDEBUG
 void flashScreenshotHeard() { g_ssFlash.begin(SDL_GetTicks()); }
 bool screenshotFlashing() { return g_ssFlash.pending(); }
+void clearScreenshotFlash() {
+    while (g_ssFlash.pending()) g_ssFlash.shown();
+}
 #endif
 
 void cancelScreenshot() { deliverScreenshot(nullptr, 0, 0); }

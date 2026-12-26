@@ -158,11 +158,10 @@ void Judge::ended(std::uint64_t now) {
 }
 
 void Judge::words(std::vector<std::string> readings, bool last) {
+    if (!awaiting()) return;
     std::erase(readings, std::string{});
-    // A recogniser often closes with nothing: what it wrote on the way is
-    // then all there is.
+    if (last) answer_ = readings.empty() ? Answer::Empty : Answer::Final;
     if (!readings.empty()) readings_ = std::move(readings);
-    last_ = last_ || last;
 }
 
 std::string Judge::readings() const {
@@ -171,23 +170,31 @@ std::string Judge::readings() const {
     return out.empty() ? "\"\"" : out;
 }
 
-void Judge::failed() { last_ = failed_ = true; }
+void Judge::failed() {
+    if (awaiting()) answer_ = Answer::Failed;
+}
+
+bool Judge::timedOut(std::uint64_t now) const {
+    return awaiting() && (over_ ? now - overAt_ >= kAnswerMs : lengthMs_ >= kMostMs + int(kAnswerMs));
+}
 
 Judge::Verdict Judge::verdict(const std::vector<Phrase>& phrases, std::uint64_t now) const {
-    if (const Phrase* p = exact(phrases); p && (over_ || (quietMs_ >= kQuietMs && !p->disruptive)))
+    // A reading carried past the length limit is about a note, even if it
+    // still spells an exact command when the speaker next falls quiet.
+    if (lengthMs_ >= kMostMs) {
+        if (!readings_.empty()) return Verdict::Note;
+        if (broke() || timedOut(now)) return Verdict::Unheard;
+    } else if (const Phrase* p = exact(phrases); p && (over_ || (quietMs_ >= kQuietMs && !p->disruptive))) {
         return Verdict::Command;
-    if (!over_) {
-        if (lengthMs_ < kMostMs) return Verdict::Waiting;
-        if (talk(phrases)) return Verdict::Note;
-        return failed_ || lengthMs_ >= kMostMs + int(kAnswerMs) ? Verdict::Unheard : Verdict::Waiting;
     }
-    if (!last_ && now - overAt_ < kAnswerMs) return Verdict::Waiting;
-    if (nearest(phrases, heard())) return Verdict::Command;
+    if (!over_ || (awaiting() && !timedOut(now))) return Verdict::Waiting;
+    if (lengthMs_ < kMostMs && answer_ == Answer::Final && nearest(phrases, heard())) return Verdict::Command;
     return talk(phrases) ? Verdict::Note : Verdict::Unheard;
 }
 
-Judge::Verdict Judge::cutShort(const std::vector<Phrase>& phrases) const {
-    if (const Phrase* p = exact(phrases); p && !p->disruptive) return Verdict::Command;
+Judge::Verdict Judge::cutShort(const std::vector<Phrase>& phrases, std::uint64_t now) const {
+    const Verdict settled = verdict(phrases, now);
+    if (settled != Verdict::Waiting) return settled;
     return talk(phrases) ? Verdict::Note : Verdict::Unheard;
 }
 
@@ -196,20 +203,20 @@ Judge::Verdict Judge::cutShort(const std::vector<Phrase>& phrases) const {
 bool Judge::talk(const std::vector<Phrase>& phrases) const {
     if (readings_.empty()) return false;
     const std::string key = spelt(heard());
-    if (key.empty()) return last_ && !failed_;  // "okay": a whole remark only once it is known to be whole
+    if (key.empty()) return answered();  // "okay": a whole remark only once it is known to be whole
     return std::none_of(phrases.begin(), phrases.end(), [&](const Phrase& p) { return p.key.starts_with(key); });
 }
 
 // The likeliest reading at any time; the others once they are final.
 const Phrase* Judge::exact(const std::vector<Phrase>& phrases) const {
-    for (std::size_t i = 0; i < (last_ ? readings_.size() : std::min<std::size_t>(1, readings_.size())); ++i)
+    for (std::size_t i = 0; i < (answer_ == Answer::Final ? readings_.size() : std::min<std::size_t>(1, readings_.size())); ++i)
         if (const Phrase* p = match(phrases, readings_[i])) return p;
     return nullptr;
 }
 
 const Phrase* Judge::command(const std::vector<Phrase>& phrases) const {
     const Phrase* p = exact(phrases);
-    return p ? p : nearest(phrases, heard());
+    return p || answer_ != Answer::Final ? p : nearest(phrases, heard());
 }
 
 } // namespace ge::commentary::spoken
