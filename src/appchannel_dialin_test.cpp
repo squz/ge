@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <future>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -143,11 +144,12 @@ void checkCommentaryShutdown(int fd) {
 
     // Hold the last frame after it has left the queue. Returning at that
     // point would lose it if the process exited as soon as shutdown returned.
-    std::promise<void> writing, release;
-    auto lastWrite = writing.get_future();
-    d::setBeforePushWriteForTest([&writing, allowed = release.get_future().share()](const nlohmann::json& f) {
+    auto writing = std::make_shared<std::promise<void>>();
+    auto lastWrite = writing->get_future();
+    std::promise<void> release;
+    d::setBeforePushWriteForTest([writing, allowed = release.get_future().share()](const nlohmann::json& f) {
         if (f["method"] == "mic_state" && f["params"]["state"] == "off") {
-            writing.set_value();
+            writing->set_value();
             allowed.wait();
         }
     });
