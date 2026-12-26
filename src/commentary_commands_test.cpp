@@ -193,16 +193,21 @@ TEST_CASE("commentary commands: a misheard command is taken for the one it is ne
     CHECK(cmd::nearest(two, "go to level c") == nullptr);
     // Only once the recogniser has written its last: "go to la" is half of
     // more than one command.
-    cmd::Judge j;
-    j.begin(400);
-    j.words({"hide stat"}, false);
-    for (int i = 0; i < 70; ++i) j.audio(false);
-    CHECK(j.verdict(all, 0) == Verdict::Waiting);
-    j.ended(10);
-    CHECK(j.verdict(all, 11) == Verdict::Waiting);
-    j.words({"hide stat"}, true);
-    CHECK(j.verdict(all, 12) == Verdict::Command);
-    CHECK(j.command(all)->id == "stats_hide");
+    for (const auto& [partial, id] : {std::pair{"hide stat", "stats_hide"},
+                                      {"paused the game", "pause"}, {"hi debug drawing", "debug_hide"}}) {
+        CAPTURE(std::string_view(partial));
+        cmd::Judge j;
+        j.begin(400);
+        j.words({partial}, false);
+        for (int i = 0; i < 70; ++i) j.audio(false);
+        CHECK(j.verdict(all, 0) == Verdict::Waiting);
+        j.ended(10);
+        CHECK(j.verdict(all, 11) == Verdict::Waiting);
+        j.words({}, true);
+        CHECK(j.verdict(all, 12) == Verdict::Command);
+        const auto* command = j.command(all);
+        CHECK((command ? command->id : "") == id);
+    }
 }
 
 TEST_CASE("commentary judge: a command waits for quiet, not for the end") {
@@ -248,13 +253,39 @@ TEST_CASE("commentary judge: a failed burst cannot confirm an alternate or appro
     const auto all = phrases();
     for (const auto& readings : {std::vector<std::string>{"high stats", "take a screenshot"},
                                  std::vector<std::string>{"take a screensho"}}) {
+        for (bool failed : {false, true}) {
+            CAPTURE(failed);
+            cmd::Judge j;
+            j.begin(800);
+            j.words(readings, false);
+            if (failed) j.failed();
+            j.ended(10);
+            const auto deadline = 10 + cmd::Judge::kAnswerMs;
+            CHECK(j.verdict(all, deadline) != Verdict::Command);
+            CHECK(j.cutShort(all, deadline) != Verdict::Command);
+        }
+    }
+}
+
+TEST_CASE("commentary judge: speech after the recogniser stops turns a would-be command into a note") {
+    const auto all = phrases();
+    for (std::string_view terminal : {"failure", "final", "empty final"}) {
+        CAPTURE(terminal);
         cmd::Judge j;
         j.begin(800);
-        j.words(readings, false);
-        j.failed();
-        j.ended(10);
-        CHECK(j.verdict(all, 11) != Verdict::Command);
-        CHECK(j.cutShort(all, 11) != Verdict::Command);
+        for (int i = 0; i < 60; ++i) j.audio(true);
+        j.words({"take a screenshot"}, false);
+        if (terminal == "failure") j.failed();
+        else if (terminal == "final") j.words({"take a screenshot"}, true);
+        else j.words({}, true);
+        CHECK(j.verdict(all, 0) == Verdict::Waiting);
+        for (int i = 0; i < 60; ++i) j.audio(true);  // "... of the bridge"
+        for (int i = 0; i < 30; ++i) j.audio(false);
+        CHECK(j.verdict(all, 0) == Verdict::Waiting);
+        CHECK(j.command(all) == nullptr);
+        CHECK(j.cutShort(all, 0) == Verdict::Note);
+        j.ended(1);
+        CHECK(j.verdict(all, 1) == Verdict::Note);
     }
 }
 

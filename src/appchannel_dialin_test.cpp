@@ -9,6 +9,7 @@
 #include <ge/appchannel.h>
 
 #include "appchannel_internal.h"
+#include "commentary_testing.h"
 #include "peer_proof.h"
 
 #include <doctest.h>
@@ -16,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <future>
@@ -118,6 +120,65 @@ void checkServedNothing(int fd) {
     }
     CHECK(ge::appchannel::detail::invokeMethodForTest("commentary_status", nlohmann::json::object())["leased"] == false);
     CHECK(ge::appchannel::detail::voicePeer() == ge::appchannel::detail::VoicePeer::Unproven);
+}
+
+void checkCommentaryShutdown(int fd) {
+    namespace d = ge::appchannel::detail;
+    namespace ct = ge::commentary::testing;
+    using namespace std::chrono_literals;
+
+    // Substitute the recogniser only. Commentary's pushes use the real
+    // sender, including the note held while the recogniser is still working.
+    ct::listen({}, {[](std::string&) { return true; }, [](int, const auto&) { return true; },
+                    [](int, const std::int16_t*, std::size_t) {}, [](int) {}, [](int) {}});
+    std::vector<std::int16_t> pcm(16000);
+    ct::hear(pcm.data(), pcm.size());
+    for (std::size_t i = 0; i < pcm.size(); ++i) {
+        const double phase = 2 * 3.14159265 * 130 * double(i) / 16000;
+        double sample = 0;
+        for (int h = 1; h <= 8; ++h) sample += std::sin(h * phase) / h;
+        pcm[i] = std::int16_t(5000 * sample);
+    }
+    ct::hear(pcm.data(), pcm.size());
+
+    // Hold the last frame after it has left the queue. Returning at that
+    // point would lose it if the process exited as soon as shutdown returned.
+    std::promise<void> writing, release;
+    auto lastWrite = writing.get_future();
+    d::setBeforePushWriteForTest([&writing, allowed = release.get_future().share()](const nlohmann::json& f) {
+        if (f["method"] == "mic_state" && f["params"]["state"] == "off") {
+            writing.set_value();
+            allowed.wait();
+        }
+    });
+    auto shutdown = std::async(std::launch::async, d::commentaryShutdown);
+    const auto reachedLastWrite = lastWrite.wait_for(2s);
+    const auto shutdownWhileWriting = shutdown.wait_for(25ms);
+    release.set_value();
+    shutdown.get();
+    d::setBeforePushWriteForTest({});
+    ct::stop();
+    REQUIRE(reachedLastWrite == std::future_status::ready);
+    CHECK(shutdownWhileWriting == std::future_status::timeout);
+
+    timeval readTimeout{2, 0};
+    REQUIRE(::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &readTimeout, sizeof readTimeout) == 0);
+    bool speechOpen = false, sentSpeech = false, speechClosed = false;
+    for (;;) {
+        const auto f = readFrame(fd);
+        if (f["method"] == "mic_speech") {
+            if (f["params"]["on"] == true) speechOpen = true;
+            else speechClosed = true;
+        } else if (f["method"] == "mic") {
+            CHECK(speechOpen);
+            CHECK_FALSE(speechClosed);
+            sentSpeech = sentSpeech || !f["params"]["pcm"].get_binary().empty();
+        } else if (f["method"] == "mic_state" && f["params"]["state"] == "off") {
+            break;
+        }
+    }
+    CHECK(sentSpeech);
+    CHECK(speechClosed);
 }
 
 } // namespace
@@ -283,6 +344,16 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     REQUIRE(leased.contains("result"));
     CHECK(leased["result"]["leased"] == true);
     CHECK(ge::appchannel::detail::voicePeer() == ge::appchannel::detail::VoicePeer::Owner);
+    checkCommentaryShutdown(c5);
+    // The receiver closes its end only after commentaryChannelDown has run.
+    // Wait for that before another test can open a listen of its own.
+    REQUIRE(::shutdown(c5, SHUT_WR) == 0);
+    char leftover[256];
+    ssize_t n;
+    do {
+        n = ::recv(c5, leftover, sizeof leftover, 0);
+    } while (n > 0);
+    CHECK(n == 0);
     ::close(c5);
     ::close(lfd);
     ge::appchannel::detail::commentaryResetForTest();

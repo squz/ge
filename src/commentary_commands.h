@@ -60,8 +60,9 @@ const Phrase* nearest(const std::vector<Phrase>& phrases, std::string_view words
 //            (Phrase::disruptive) waits for the burst's end, 700 ms of quiet:
 //            "restart the game ... takes too long" is talk.
 //            Words that only come near a command, and the recogniser's second
-//            thoughts about what it heard, wait for confirmed final words, about half
-//            a second more.
+//            thoughts about what it heard, wait for a final answer. If the
+//            speaker carries on after the answer, the words describe only
+//            part of the burst and go out as a note.
 //   Note     talk: the recogniser's words cannot be a command or the start of
 //            one, and it has finished, or the burst has run past any command
 //            (kMostMs). The held audio then goes out.
@@ -120,6 +121,7 @@ private:
     int quietMs_ = 0;
     enum class Answer { Pending, Empty, Final, Failed };
     Answer answer_ = Answer::Pending;
+    bool speechAfterAnswer_ = false;
     bool over_ = false;
     std::uint64_t overAt_ = 0;
 };

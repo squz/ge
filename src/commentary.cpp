@@ -1627,6 +1627,9 @@ void commentaryShutdown() {
     const bool cancelled = s.jobs.idle(c::kShutdownWait);
     if (!released || !cancelled || !free)
         SPDLOG_WARN("commentary: a screenshot, the microphone or the recogniser did not let go in time");
+    // Closing the microphone can queue the whole held note. Give the sender
+    // time to write it before the app exits.
+    ge::appchannel::flush();
 }
 
 std::string commentaryToast() {

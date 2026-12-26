@@ -117,6 +117,8 @@ nlohmann::json perfCountersSnapshotForTest(const Context& ctx);  // T175.4
 using PushHook = std::function<void(const std::string& method,
                                     const nlohmann::json& params)>;
 void setPushHookForTest(PushHook hook);
+// Pause a queued push on the sender thread before its real socket write.
+void setBeforePushWriteForTest(std::function<void(const nlohmann::json&)> hook);
 
 // Reset every session-varying app-channel global (slices, serializers, hit
 // surface/extras, time control, perf window, task queue) to construction

@@ -148,7 +148,10 @@ void Judge::begin(int heldMs) {
 }
 
 void Judge::audio(bool speech) {
-    if (!over_) lengthMs_ += 10;
+    if (!over_) {
+        lengthMs_ += 10;
+        if (speech && !awaiting()) speechAfterAnswer_ = true;
+    }
     quietMs_ = speech ? 0 : quietMs_ + 10;
 }
 
@@ -160,8 +163,9 @@ void Judge::ended(std::uint64_t now) {
 void Judge::words(std::vector<std::string> readings, bool last) {
     if (!awaiting()) return;
     std::erase(readings, std::string{});
-    if (last) answer_ = readings.empty() ? Answer::Empty : Answer::Final;
     if (!readings.empty()) readings_ = std::move(readings);
+    // Android can finish with an empty final after giving its words in partials.
+    if (last) answer_ = readings_.empty() ? Answer::Empty : Answer::Final;
 }
 
 std::string Judge::readings() const {
@@ -188,7 +192,8 @@ Judge::Verdict Judge::verdict(const std::vector<Phrase>& phrases, std::uint64_t 
         return Verdict::Command;
     }
     if (!over_ || (awaiting() && !timedOut(now))) return Verdict::Waiting;
-    if (lengthMs_ < kMostMs && answer_ == Answer::Final && nearest(phrases, heard())) return Verdict::Command;
+    if (lengthMs_ < kMostMs && !speechAfterAnswer_ && answer_ == Answer::Final && nearest(phrases, heard()))
+        return Verdict::Command;
     return talk(phrases) ? Verdict::Note : Verdict::Unheard;
 }
 
@@ -202,6 +207,7 @@ Judge::Verdict Judge::cutShort(const std::vector<Phrase>& phrases, std::uint64_t
 // words of one.
 bool Judge::talk(const std::vector<Phrase>& phrases) const {
     if (readings_.empty()) return false;
+    if (speechAfterAnswer_) return true;
     const std::string key = spelt(heard());
     if (key.empty()) return answered();  // "okay": a whole remark only once it is known to be whole
     return std::none_of(phrases.begin(), phrases.end(), [&](const Phrase& p) { return p.key.starts_with(key); });
@@ -209,12 +215,14 @@ bool Judge::talk(const std::vector<Phrase>& phrases) const {
 
 // The likeliest reading at any time; the others once they are final.
 const Phrase* Judge::exact(const std::vector<Phrase>& phrases) const {
+    if (speechAfterAnswer_) return nullptr;
     for (std::size_t i = 0; i < (answer_ == Answer::Final ? readings_.size() : std::min<std::size_t>(1, readings_.size())); ++i)
         if (const Phrase* p = match(phrases, readings_[i])) return p;
     return nullptr;
 }
 
 const Phrase* Judge::command(const std::vector<Phrase>& phrases) const {
+    if (speechAfterAnswer_) return nullptr;
     const Phrase* p = exact(phrases);
     return p || answer_ != Answer::Final ? p : nearest(phrases, heard());
 }

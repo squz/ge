@@ -349,6 +349,11 @@ public:
     // Whether this build has a standing dial-in address.
     bool dials() const { return dials_.load(); }
 
+    void setBeforePushWriteForTest(std::function<void(const nlohmann::json&)> hook) {
+        std::lock_guard<std::mutex> lk(queueMu_);
+        beforePushWriteForTest_ = std::move(hook);
+    }
+
     // Enqueue an async push ({method, params}); never blocks on the socket.
     // Dropped if the channel isn't live, if its peer is not one this build
     // serves (what the app says is a power too: its log, its state), or if
@@ -369,19 +374,15 @@ public:
     // app_flush handler as a precondition for app_quit.
     void flush() {
         std::unique_lock<std::mutex> lk(queueMu_);
-        drainedCv_.wait(lk, [this] { return sendQueue_.empty(); });
-        lk.unlock();
-        // The queue is empty, but the sender may still be mid-write on the last
-        // frame; grabbing sendMu_ waits for that write to finish.
-        std::lock_guard<std::mutex> sl(sendMu_);
+        drainedCv_.wait(lk, [this] { return sendQueue_.empty() && !sendingPush_; });
     }
 
-    // 🎯T136 Bounded flush for the crash path: drain within `timeoutMs` and
-    // return, never blocking indefinitely (a last-gasp reporter must not hang).
+    // 🎯T136 Bounded flush before shutdown or on the crash path. The last
+    // push may have left the queue while its socket write is still in flight.
     void flushFor(int timeoutMs) {
         std::unique_lock<std::mutex> lk(queueMu_);
         drainedCv_.wait_for(lk, std::chrono::milliseconds(timeoutMs),
-                            [this] { return sendQueue_.empty(); });
+                            [this] { return sendQueue_.empty() && !sendingPush_; });
     }
 
     // 🎯T254 App → spyder request: send {id, method, params} and wait up to
@@ -618,16 +619,21 @@ private:
     void senderLoop() {
         for (;;) {
             nlohmann::json env;
+            std::function<void(const nlohmann::json&)> beforeWrite;
             {
                 std::unique_lock<std::mutex> lk(queueMu_);
                 queueCv_.wait(lk, [this] { return senderStop_ || !sendQueue_.empty(); });
                 if (senderStop_ && sendQueue_.empty()) return;
                 env = std::move(sendQueue_.front());
                 sendQueue_.pop_front();
+                sendingPush_ = true;
+                beforeWrite = beforePushWriteForTest_;
             }
+            if (beforeWrite) beforeWrite(env);
             sendFrame(env);  // holds sendMu_ for the actual write
             {
                 std::lock_guard<std::mutex> lk(queueMu_);
+                sendingPush_ = false;
                 if (sendQueue_.empty()) drainedCv_.notify_all();
             }
         }
@@ -866,6 +872,8 @@ private:
     std::condition_variable queueCv_;
     std::condition_variable drainedCv_;
     std::deque<nlohmann::json> sendQueue_;
+    std::function<void(const nlohmann::json&)> beforePushWriteForTest_;
+    bool sendingPush_ = false;
     bool senderStop_ = false;
 };
 
@@ -1806,6 +1814,9 @@ namespace detail {
 void setPushHookForTest(PushHook hook) {
     std::lock_guard<std::mutex> lk(g_pushHookMu);
     g_pushHook = std::move(hook);
+}
+void setBeforePushWriteForTest(std::function<void(const nlohmann::json&)> hook) {
+    Channel::instance().setBeforePushWriteForTest(std::move(hook));
 }
 }  // namespace detail
 

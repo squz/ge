@@ -267,17 +267,18 @@ down, and settles one of three ways:
   than that.
 - **Another reading**: the recogniser gives up to five, likeliest first. In
   its final answer, one of the others that is a whole phrase, letter for
-  letter, counts too.
+  letter, counts too. An empty final answer keeps the readings already given.
 - **Misheard**: the recogniser has given a final reading, no reading is a phrase, and the
   likeliest is one letter off one: eight letters or more, the same first
   letter, and nearer to it than to any other command. Two letters may be off
   in a phrase of twelve or more, one of them at most in its last word, which
   is where commands differ. "Paused the game" pauses; "give me a boat" is a
   note.
-- **A note**: the recogniser's words describe something else, the speech has
-  reached 3.5 s, or capture stops before a command is complete. The held
-  audio goes out with its own times. When capture stops between frames, the
-  last frame is padded with silence.
+- **A note**: the recogniser's words describe something else, the speaker
+  carries on after the recogniser stops, the speech has reached 3.5 s, or
+  capture stops before a command is complete. The held audio goes out with
+  its own times. When capture stops between frames, the last frame is padded
+  with silence.
 - **Not made out**: the recogniser failed, wrote nothing, or got no further
   than "take a". It is sent as a note, so no remark is lost, and the screen says
   "No command heard: sent as a note" if it was short enough to have been one.
