@@ -33,6 +33,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SAMPLE="$ROOT/sample/tiltbuggy"
 DEVICE=""
+STARTUP_TIMEOUT_S=30
 SETTLE_S=2
 WINDOW_S=3
 
@@ -64,11 +65,27 @@ desktop_check() {
     APP_PID=$!
     local log="$APP_LOG" pid="$APP_PID"
 
+    # Startup and settling are separate. Under load the child may not have
+    # started by the time a fixed settle interval elapses.
+    local startup_deadline=$((SECONDS + STARTUP_TIMEOUT_S))
+    until grep -q 'render-on-demand ON' "$log"; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "FAIL: app exited before entering render-on-demand mode — see log:"
+            tail -5 "$log"
+            exit 1
+        fi
+        if (( SECONDS >= startup_deadline )); then
+            echo "FAIL: app did not enter render-on-demand mode within ${STARTUP_TIMEOUT_S}s — see log:"
+            tail -5 "$log"
+            exit 1
+        fi
+        sleep 0.1
+    done
+
     sleep "$SETTLE_S"                                  # let the buggy settle to sleep
     if ! ps -p "$pid" >/dev/null 2>&1; then
         echo "FAIL: app exited during settle — see log:"; tail -5 "$log"; exit 1
     fi
-    grep -q 'render-on-demand ON' "$log" || { echo "FAIL: app did not enter render-on-demand mode"; exit 1; }
 
     # tiltbuggy logs a 'tick:' line every 60 *rendered* frames; while idle the
     # game thread isn't stepping, so the count must not move across the window.

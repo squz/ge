@@ -951,7 +951,9 @@ class RenderOnDemandTests(Case):
                               capture_output=True, text=True, timeout=60)
 
     def test_idle_with_ticks_passes(self) -> None:
-        r = self.run_desktop('echo "render-on-demand ON"; echo "tick: 60"; sleep 30\n')
+        # Start after the one-second settle interval that used to double as
+        # the startup deadline.
+        r = self.run_desktop('sleep 2; echo "render-on-demand ON"; echo "tick: 60"; exec /bin/sleep 30\n')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_no_tick_line_fails(self) -> None:
