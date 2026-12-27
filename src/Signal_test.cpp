@@ -67,6 +67,7 @@ TEST_CASE("🎯T136 crashDiagnosticsEnabled round-trips") {
 #include <mach/mach.h>
 
 #include <cstring>
+#include <thread>
 
 namespace {
 
@@ -181,12 +182,12 @@ TEST_CASE("🎯T136 installCrashHandlers reports the signal then re-raises the d
         _exit(0);  // unreachable: the handler re-raises SIGABRT
     }
 
-    // Parent: drain the child's stderr, then reap it.
     close(pipefd[1]);
 #if defined(__APPLE__)
-    // The child blocks in its exit until EXC_CRASH is answered, and only then
-    // closes the pipe, so answer before draining.
-    CHECK(catcher.answerOne(10000));
+    // The backtrace can fill a small pipe before the child raises EXC_CRASH.
+    // Drain it now, but answer concurrently: EOF itself needs the Mach reply.
+    bool answered = false;
+    std::thread responder([&] { answered = catcher.answerOne(10000); });
 #endif
     std::string out;
     char buf[512];
@@ -195,6 +196,10 @@ TEST_CASE("🎯T136 installCrashHandlers reports the signal then re-raises the d
         out.append(buf, static_cast<size_t>(r));
     }
     close(pipefd[0]);
+#if defined(__APPLE__)
+    responder.join();
+    CHECK(answered);
+#endif
 
     int status = 0;
     REQUIRE(waitpid(pid, &status, 0) == pid);
