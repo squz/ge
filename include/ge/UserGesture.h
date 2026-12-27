@@ -22,13 +22,23 @@ public:
 
     static std::function<void()> bind(std::function<void(const UserGesture&)> action) {
         return [action = std::move(action)] {
-            if (current_ && action) action(*current_);
+            if (!action) return;
+            if (!current_) return logRejected();
+            action(*current_);
         };
     }
 
-    bool active() const { return current_ == this; }
+    bool active() const {
+        // At -O2 Clang folds "current_ && current_ == this" to equality
+        // alone because a valid reference cannot be null. Compare through
+        // a volatile pointer so an invalid caller cannot match idle state.
+        const UserGesture* volatile candidate = this;
+        return current_ && current_ == candidate;
+    }
 
 private:
+    static void logRejected();
+
     // Hidden from ordinary lookup. Only the engine declares the dispatcher,
     // whose single definition lives alongside the real restore operation.
     friend void dispatchUserGesture(const SDL_Event&, const std::function<void(const SDL_Event&)>&);

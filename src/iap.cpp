@@ -30,6 +30,10 @@ void ge::dispatchUserGesture(const SDL_Event& e, const std::function<void(const 
     handler(e);
 }
 
+void ge::UserGesture::logRejected() {
+    SPDLOG_WARN("UserGesture: rejected bound action outside a live pointer gesture");
+}
+
 namespace ge::iap {
 
 namespace detail {

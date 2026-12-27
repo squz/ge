@@ -11,11 +11,12 @@
 
 #include <ge/appchannel.h>
 #include <ge/commentary.h>
+#include <ge/hint_input.h>
 
 #include "appchannel_internal.h"
 #include "commentary_mark.h"
 #include "commentary_testing.h"
-#include "render/SensorControl.h"
+#include "TouchSource.h"
 
 #include <SDL3/SDL.h>
 #include <doctest.h>
@@ -84,10 +85,11 @@ struct Phone {
     }
     void feed() { call("commentary_set", {{"on", true}, {"source", "feed"}}); }
     // The events the game sees of `e`.
-    std::vector<SDL_Event> touch(Uint32 type, int finger, float x, Uint64 ms, bool injected = false) {
+    std::vector<SDL_Event> touch(Uint32 type, int finger, float x, Uint64 ms, SDL_TouchID source = 7) {
         SDL_Event e{};
         e.type = type;
-        e.tfinger.touchID = injected ? SDL_TouchID(ge::detail::kAppChannelTouchId) : SDL_TouchID(7);
+        e.tfinger.windowID = 1;
+        e.tfinger.touchID = source;
         e.tfinger.fingerID = SDL_FingerID(finger);
         e.tfinger.x = x;
         e.tfinger.y = 0.5f;
@@ -97,9 +99,9 @@ struct Phone {
         if (!d::commentaryEvent(e, toGame)) toGame(e);
         return game;
     }
-    void press(Uint64 at, Uint64 heldMs, bool injected = false) {
-        for (int f = 1; f <= 3; ++f) touch(SDL_EVENT_FINGER_DOWN, f, 0.1f * float(f), at + Uint64(f), injected);
-        for (int f = 1; f <= 3; ++f) touch(SDL_EVENT_FINGER_UP, f, 0.1f * float(f), at + heldMs + Uint64(f), injected);
+    void press(Uint64 at, Uint64 heldMs, SDL_TouchID source = 7) {
+        for (int f = 1; f <= 3; ++f) touch(SDL_EVENT_FINGER_DOWN, f, 0.1f * float(f), at + Uint64(f), source);
+        for (int f = 1; f <= 3; ++f) touch(SDL_EVENT_FINGER_UP, f, 0.1f * float(f), at + heldMs + Uint64(f), source);
     }
 };
 
@@ -362,11 +364,16 @@ TEST_CASE("commentary: three fingers mute, a hold unmutes, and the game sees nei
 
     p.press(2000, 150);  // the same tap again does not unmute
     CHECK(ge::commentary::muted());
-    p.press(4000, 1100, /*injected=*/true);  // nor a hold sent from the Mac
-    CHECK(ge::commentary::muted());
-    p.press(6000, 1100);
+    Uint64 at = 4000;
+    for (SDL_TouchID source : {ge::detail::kAppChannelTouchId, ge::hint::kSyntheticTouchId, SDL_TouchID(0)}) {
+        CAPTURE(source);
+        p.press(at, 1100, source);
+        CHECK(ge::commentary::muted());
+        at += 2000;
+    }
+    p.press(at, 1100);
     CHECK_FALSE(ge::commentary::muted());
-    p.press(8000, 150, /*injected=*/true);
+    p.press(at + 2000, 150, ge::detail::kAppChannelTouchId);
     CHECK(ge::commentary::muted());
 }
 

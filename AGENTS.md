@@ -1435,8 +1435,10 @@ Bind only the Restore action. The same adapter works for a custom menu's
 finger or mouse down/up dispatch to `RunConfig::onEvent`. Forward the gesture
 by const reference through helpers, including `DebugPanel::onForceRestore`.
 Never retain it or defer the call. The completion callback can still run later.
-GE cannot tell which control a tap targeted or distinguish injected pointer
-events from physical input.
+GE rejects its own injected input, including app-channel taps, hints and
+InputScript. It cannot tell which control a tap targeted or distinguish
+OS-level automation from a player. See [IAP testing](docs/iap-testing.md)
+when migrating a journey that taps Restore.
 
 **Backend selection** at process startup from `IAP_MODE`:
 

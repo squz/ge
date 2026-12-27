@@ -46,3 +46,14 @@ static_assert(!StartupRestore<RestoreCallback>, "startup restore still compiles"
 static_assert(!ForceRestore<DebugPanel>, "debug restore still compiles at startup");
 static_assert(!ForceRestoreWithCallback<DebugPanel>, "debug callback bypasses gesture");
 }
+
+// A null reference is invalid C++. Keep this ABI regression out of the
+// ordinary test runner and disable null-check deletion only in this caller.
+// The real restore implementation is compiled with its normal semantics.
+int main() {
+    ge::UserGesture::bind([](const ge::UserGesture&) {})();
+    const ge::UserGesture* volatile missing = nullptr;
+    ge::iap::Result result;
+    const auto op = ge::iap::restore(*missing, [&](ge::iap::Result r) { result = r; });
+    if (!op || result.op != op || result.ok || result.error != "gestureRequired") return 1;
+}

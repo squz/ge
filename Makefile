@@ -97,16 +97,23 @@ bullseye: cook-identity-check iap-restore-check
 .PHONY: iap-restore-check
 iap_test_flags := -std=c++20 -DNDEBUG -Iinclude -Ivendor/github.com/libsdl-org/SDL/include
 iap-restore-check:
-	$(CXX) -std=c++20 -Iinclude -fsyntax-only test/iap_restore.cpp
 	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$${dir:?}"' EXIT; \
+	  $(CXX) $(iap_test_flags) -fno-delete-null-pointer-checks -c test/iap_restore.cpp -o "$$dir/startup.o"; \
+	  $(CXX) $(iap_test_flags) -Ivendor/include -Ivendor/github.com/gabime/spdlog/include \
+	      -O2 -c src/iap.cpp -o "$$dir/iap.o"; \
+	  $(CXX) $(iap_test_flags) -c src/iap_apple.mm -o "$$dir/apple.o"; \
+	  $(CXX) "$$dir/startup.o" "$$dir/iap.o" "$$dir/apple.o" -framework Foundation -o "$$dir/startup"; \
+	  rc=0; "$$dir/startup" >"$$dir/startup.log" 2>&1 || rc=$$?; \
+	  if [ "$$rc" != 0 ]; then echo "Null gesture rejection failed (exit $$rc)"; cat "$$dir/startup.log"; fi; \
+	  [ "$$(grep -c 'UserGesture: rejected bound action' "$$dir/startup.log")" = 1 ] || { echo "Expected one gesture warning"; exit 1; }; \
+	  [ "$$rc" = 0 ] || exit "$$rc"; \
 	  $(CXX) $(iap_test_flags) -DGE_STANDALONE_IAP_TEST -c test/iap_standalone.cpp -o "$$dir/test.o"; \
 	  $(CXX) "$$dir/test.o" -o "$$dir/standalone"; "$$dir/standalone"; \
 	  if $(CXX) $(iap_test_flags) -fsyntax-only test/iap_standalone.cpp 2>"$$dir/compile.log"; then \
 	    echo "Release accepted the standalone gesture helper"; exit 1; \
 	  fi; \
 	  grep -q 'error: .*StandaloneGesture requires GE_STANDALONE_IAP_TEST' "$$dir/compile.log" || { cat "$$dir/compile.log"; exit 1; }; \
-	  if $(CXX) $(iap_test_flags) -Ivendor/include -Ivendor/github.com/gabime/spdlog/include \
-	      "$$dir/test.o" src/iap.cpp src/iap_apple.mm -framework Foundation \
+	  if $(CXX) "$$dir/test.o" "$$dir/iap.o" "$$dir/apple.o" -framework Foundation \
 	      -o "$$dir/mixed" 2>"$$dir/link.log"; then \
 	    echo "Standalone gesture linked with the real store"; exit 1; \
 	  fi; \

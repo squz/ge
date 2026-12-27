@@ -807,6 +807,11 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
 
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER,
                 config.disableScreenSaver ? "0" : "1");
+#if defined(SDL_PLATFORM_ANDROID) || (defined(SDL_PLATFORM_IOS) && !defined(SDL_PLATFORM_TVOS))
+    // SDL otherwise sends a finger before each mouse button event. Deliver
+    // one native click, including to menus that handle raw SDL events.
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+#endif
 
     i_->sokolCtx = std::make_unique<SokolContext>(
         SokolConfig{i_->width, i_->height, config.appName, config.hidden, nullBackend});

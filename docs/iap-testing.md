@@ -5,6 +5,28 @@ Same pattern as the studio-wide match repo (🎯T64.1): one tester pool per plat
 shared across every squz + minicadesmobile game, credentials in the shared password
 manager.
 
+## Migrating Restore journeys to UserGesture
+
+Bind only the Restore action with `ge::UserGesture::bind`. Pass the gesture
+by const reference to `ge::iap::restore` during the same input dispatch.
+Startup reconciliation remains automatic. GE still delivers app-channel
+and demo touches to buttons, but they cannot start a restore.
+
+In Your World 2, step 5 of `tests/journeys/paywall.py` (lines 314–339)
+uses `tap_item` for `restore_purchase` at line 323. Its `tap_norm` helper
+(lines 221–224) sends `input_inject`. After migration the button can
+highlight and release without opening a store operation. Waiting for
+`store_result` then fails with “Restore purchase showed no outcome”
+(lines 418–419).
+
+For the positive journey, use an OS-level tap on the reserved lab device
+for that action. Map the item centre to the displayed screen, resume the
+app to process the tap, and keep checking the result against store ownership.
+Keep app-channel navigation for the other steps. If the run can only inject
+input, make this a rejection check instead. Verify that no restore starts,
+no result appears and the upgrade menu stays usable. Dismiss it before
+continuing. Keep positive store coverage in a separate device run.
+
 ## iOS — sandbox testers
 
 Sandbox testers are synthetic Apple IDs created in App Store Connect with no real

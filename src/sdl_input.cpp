@@ -41,6 +41,9 @@ std::optional<PointerEvent> fromSdl(const SDL_Event& ev, la::float2 surfaceSizeP
     case SDL_EVENT_FINGER_DOWN:
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_MOTION:
+        // An embedding host or stream player may still have mouse-to-touch
+        // enabled. Don't let the duplicate finger capture the mouse's press.
+        if (ev.tfinger.touchID == SDL_MOUSE_TOUCHID) return std::nullopt;
         // Denormalize (0..1) finger coords against surface size in pts.
         return PointerEvent{
             .kind = ev.type == SDL_EVENT_FINGER_DOWN ? PointerEvent::Down

@@ -15,6 +15,9 @@
 
 namespace ge {
 
+// The recording store runs without the engine logger.
+void UserGesture::logRejected() {}
+
 // Deliberately strong, with the same signature as the definition in
 // iap.cpp. Pulling in the real restore must cause a duplicate symbol.
 void dispatchUserGesture(const SDL_Event& e, const std::function<void(const SDL_Event&)>& handler) {

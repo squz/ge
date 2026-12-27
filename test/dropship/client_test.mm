@@ -1042,6 +1042,7 @@ TEST_CASE("signed grants overlay owned() without changing purchases or restore")
         SDL_Event tap{};
         tap.type = SDL_EVENT_FINGER_UP;
         tap.tfinger.touchID = 1;
+        tap.tfinger.windowID = 1;
         tap.tfinger.fingerID = 1;
         dispatch(tap);
         REQUIRE(result.op != 0);

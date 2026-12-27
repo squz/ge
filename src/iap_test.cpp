@@ -8,8 +8,10 @@
 #include <ge/sdl_input.h>
 
 #include "GestureDispatch.h"
-#include "render/SensorControl.h"
+#include "appchannel_internal.h"
+#include "TouchSource.h"
 
+#include <SDL3/SDL_init.h>
 #include <algorithm>
 #include <type_traits>
 
@@ -117,6 +119,7 @@ TEST_CASE("iap: Restore needs a button tap during event dispatch") {
     button.onFire(); // startup
     SDL_Event e{};
     e.tfinger.type = SDL_EVENT_FINGER_DOWN;
+    e.tfinger.windowID = 1;
     e.tfinger.touchID = 1;
     e.tfinger.fingerID = 1;
     e.tfinger.x = e.tfinger.y = 0.5f;
@@ -128,6 +131,69 @@ TEST_CASE("iap: Restore needs a button tap during event dispatch") {
     button.onFire(); // deferred
     CHECK(calls == 1);
 }
+
+TEST_CASE("iap: mobile mouse emulation restores exactly once through Button") {
+    Reset r;
+    int calls = 0;
+    ge::Button button;
+    button.setHitRect({0, 0, 100, 100});
+    button.onFire = ge::UserGesture::bind([&](const ge::UserGesture& gesture) {
+        iap::restore(gesture, [&](iap::Result res) {
+            CHECK(res.ok);
+            ++calls;
+        });
+    });
+    const auto dispatch = ge::detail::GestureDispatch::wrap([&](const SDL_Event& e) {
+        if (auto pointer = ge::input::fromSdl(e, {100, 100})) button.handleEvent(*pointer);
+    });
+    // SDL_PrivateSendMouseButton queues the emulated finger first on both edges.
+    SDL_Event finger{}, mouse{};
+    finger.tfinger.windowID = mouse.button.windowID = 1;
+    finger.tfinger.touchID = SDL_MOUSE_TOUCHID;
+    finger.tfinger.fingerID = mouse.button.button = SDL_BUTTON_LEFT;
+    finger.tfinger.x = finger.tfinger.y = 0.5f;
+    mouse.button.x = mouse.button.y = 50;
+    mouse.button.which = 0; // SDL_GLOBAL_MOUSE_ID
+    finger.type = SDL_EVENT_FINGER_DOWN;
+    mouse.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    mouse.button.down = true;
+    dispatch(finger);
+    dispatch(mouse);
+    CHECK(button.tracking());
+    finger.type = SDL_EVENT_FINGER_UP;
+    mouse.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    mouse.button.down = false;
+    dispatch(finger);
+    CHECK(calls == 0);
+    dispatch(mouse);
+    CHECK(calls == 1);
+    CHECK_FALSE(button.tracking());
+}
+
+#ifndef NDEBUG
+TEST_CASE("iap: input_inject reaches Button without authorizing Restore") {
+    REQUIRE(SDL_InitSubSystem(SDL_INIT_EVENTS));
+    struct Quit { ~Quit() { SDL_QuitSubSystem(SDL_INIT_EVENTS); } } quit;
+    int fires = 0, actions = 0;
+    ge::Button button;
+    button.setHitRect({0, 0, 100, 100});
+    const auto restore = ge::UserGesture::bind([&](const ge::UserGesture&) { ++actions; });
+    button.onFire = [&] { ++fires; restore(); };
+    const auto dispatch = ge::detail::GestureDispatch::wrap([&](const SDL_Event& e) {
+        if (auto pointer = ge::input::fromSdl(e, {100, 100})) button.handleEvent(*pointer);
+    });
+    for (const auto type : {SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_UP}) {
+        ge::appchannel::detail::invokeMethodForTest("input_inject", {
+            {"type", type == SDL_EVENT_FINGER_DOWN ? "finger_down" : "finger_up"},
+            {"x", 0.5f}, {"y", 0.5f}});
+        SDL_Event e{};
+        REQUIRE(SDL_PeepEvents(&e, 1, SDL_GETEVENT, type, type) == 1);
+        dispatch(e);
+    }
+    CHECK(fires == 1);
+    CHECK(actions == 0);
+}
+#endif
 
 TEST_CASE("iap: testing::setOwned controls owned() directly") {
     Reset r;
@@ -295,6 +361,8 @@ TEST_CASE("iap::DebugPanel: a custom menu action needs a pointer press or releas
     e.type = SDL_EVENT_MOUSE_MOTION;
     dispatch(e);
     e.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    dispatch(e); // windowless scripted mouse
+    e.button.windowID = 1;
     e.button.which = SDL_TOUCH_MOUSEID;
     dispatch(e);
     CHECK(calls == 0);
@@ -302,8 +370,11 @@ TEST_CASE("iap::DebugPanel: a custom menu action needs a pointer press or releas
         SDL_Event touch{};
         touch.type = type;
         dispatch(touch); // InputScript leaves both ids zero
-        touch.tfinger.touchID = ge::detail::kAppChannelTouchId;
+        touch.tfinger.touchID = 42; // new injector with its own id, no SDL window
         touch.tfinger.fingerID = 1;
+        dispatch(touch);
+        touch.tfinger.windowID = 1; // known synthetic sources stay excluded even with a window
+        touch.tfinger.touchID = ge::detail::kAppChannelTouchId;
         dispatch(touch);
         touch.tfinger.touchID = SDL_MOUSE_TOUCHID;
         dispatch(touch);
@@ -338,6 +409,7 @@ TEST_CASE("iap: nested lifecycle dispatch suspends the gesture and restores it o
     const auto dispatch = ge::detail::GestureDispatch::wrap([&](const SDL_Event&) { action(); });
     SDL_Event e{};
     e.type = SDL_EVENT_FINGER_DOWN;
+    e.tfinger.windowID = 1;
     e.tfinger.touchID = 1;
     e.tfinger.fingerID = 1;
     dispatch(e);
