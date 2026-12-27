@@ -71,6 +71,8 @@ struct SavedBuffer {
     sg_buffer_desc desc{}; // desc.data.ptr points into `data` when non-empty
     std::vector<uint8_t> data;
     bool dirtyUpdate = false;
+    enum class Upload { None, Update, Append };
+    Upload upload = Upload::None;
 };
 
 struct SavedImage {
@@ -870,13 +872,28 @@ void emitShaderLocked(RecorderState& st, const SavedShader& shd) {
 }
 
 template <typename MapT>
-std::vector<const typename MapT::mapped_type*> sortedByOrder(const MapT& m) {
-    std::vector<const typename MapT::mapped_type*> out;
+std::vector<typename MapT::mapped_type*> sortedByOrder(MapT& m) {
+    std::vector<typename MapT::mapped_type*> out;
     out.reserve(m.size());
-    for (const auto& kv : m) out.push_back(&kv.second);
+    for (auto& kv : m) out.push_back(&kv.second);
     std::sort(out.begin(), out.end(),
               [](const auto* a, const auto* b) { return a->order < b->order; });
     return out;
+}
+
+// The player defers a second update of the same id to the next frame.
+// After an earlier pass consumed a restore, give the new version fresh
+// storage and populate it with an append at zero. Rebind storage views
+// too: they reference the old GPU object, not just its wire id.
+void replaceBufferLocked(RecorderState& st, const SavedBuffer& b) {
+    for (const auto& [id, v] : st.views) {
+        if (v.desc.storage_buffer.buffer.id == b.id) writeSgDestroyView(*st.writer, id);
+    }
+    writeSgDestroyBuffer(*st.writer, b.id);
+    writeSgMakeBuffer(*st.writer, b.id, b.desc);
+    for (const auto& [id, v] : st.views) {
+        if (v.desc.storage_buffer.buffer.id == b.id) writeSgMakeView(*st.writer, id, v.desc);
+    }
 }
 
 void reconcileLiveResourcesLocked(RecorderState& st) {
@@ -900,14 +917,15 @@ void reconcileLiveResourcesLocked(RecorderState& st) {
 
     // 2. Emit missing live resources in topological dependency order:
     //    buffers → images → samplers → views → shaders → pipelines.
-    for (const auto* b : sortedByOrder(st.buffers)) {
+    for (auto* b : sortedByOrder(st.buffers)) {
+        b->upload = SavedBuffer::Upload::None;
         if (st.emittedBuffers.count(b->id) == 0) {
             sg_buffer_desc d = b->desc;
             // Stream/dynamic buffers must be created empty. The queued pass
             // tells us whether to restore this snapshot or a new update wins.
             if (d.usage.dynamic_update || d.usage.stream_update) {
                 d.data = {};
-                st.buffers.at(b->id).dirtyUpdate = !b->data.empty();
+                b->dirtyUpdate = !b->data.empty();
             } else if (!b->data.empty()) {
                 d.data = {b->data.data(), b->data.size()};
             }
@@ -915,10 +933,10 @@ void reconcileLiveResourcesLocked(RecorderState& st) {
             st.emittedBuffers.insert(b->id);
         }
     }
-    for (const auto* img : sortedByOrder(st.images)) {
+    for (auto* img : sortedByOrder(st.images)) {
         if (st.emittedImages.count(img->id) == 0) {
             emitImageLocked(st, *img);
-            const_cast<SavedImage*>(img)->dirtyUpdate = false;
+            img->dirtyUpdate = false;
         } else if (img->dirtyUpdate && !img->mips.empty()) {
             sg_image_data data{};
             for (size_t i = 0; i < img->mips.size() && i < SG_MAX_MIPMAPS; ++i) {
@@ -926,7 +944,7 @@ void reconcileLiveResourcesLocked(RecorderState& st) {
                     data.mip_levels[i] = {img->mips[i].data(), img->mips[i].size()};
             }
             writeSgUpdateImage(*st.writer, img->id, data);
-            const_cast<SavedImage*>(img)->dirtyUpdate = false;
+            img->dirtyUpdate = false;
         }
     }
     for (const auto* s : sortedByOrder(st.samplers)) {
@@ -1364,8 +1382,22 @@ void ge_sokol_rec_sg_update_buffer(sg_buffer buf, const sg_range* data) {
     std::lock_guard<std::mutex> lk(st.mu);
     if (auto it = st.buffers.find(buf.id); it != st.buffers.end()) {
         const auto* p = static_cast<const uint8_t*>(data->ptr);
-        it->second.data.assign(p, p + data->size);
-        it->second.dirtyUpdate = !st.frameActive;
+        auto& saved = it->second;
+        saved.data.assign(p, p + data->size);
+        saved.dirtyUpdate = !st.frameActive;
+        if (st.frameActive && st.writer) {
+            using Upload = ge::cmdstream::sokol::SavedBuffer::Upload;
+            if (saved.upload != Upload::None) {
+                ge::cmdstream::sokol::replaceBufferLocked(st, saved);
+                ge::cmdstream::writeSgAppendBuffer(*st.writer, buf.id, 0, data->ptr, data->size);
+                saved.upload = Upload::Append;
+                // Replay skips appends on dropped frames. Refresh on the
+                // next frame's first read unless another write supersedes it.
+                saved.dirtyUpdate = true;
+                return;
+            }
+            saved.upload = Upload::Update;
+        }
     }
     if (ge::cmdstream::sokol::blobLogEnabled() && data->size >= ge::cmdstream::sokol::kBlobLogMinBytes) {
         SPDLOG_INFO("cmdstream blob: update_buffer id={} bytes={}", buf.id, data->size);
@@ -1412,6 +1444,12 @@ void ge_sokol_rec_sg_append_buffer(int offset, sg_buffer buf, const sg_range* da
     auto& st = ge::cmdstream::sokol::state();
     std::lock_guard<std::mutex> lk(st.mu);
     if (auto it = st.buffers.find(buf.id); it != st.buffers.end()) {
+        using Upload = ge::cmdstream::sokol::SavedBuffer::Upload;
+        if (st.frameActive && st.writer) {
+            if (it->second.upload == Upload::Update)
+                ge::cmdstream::sokol::replaceBufferLocked(st, it->second);
+            it->second.upload = Upload::Append;
+        }
         // An append starts a new stream, superseding any previous update.
         it->second.data.clear();
         it->second.dirtyUpdate = false;
@@ -1436,6 +1474,9 @@ void ge_sokol_rec_sg_begin_pass(const sg_pass* pass) {
             auto it = st.buffers.find(buffer.id);
             if (it == st.buffers.end() || !it->second.dirtyUpdate) return;
             auto& saved = it->second;
+            using Upload = ge::cmdstream::sokol::SavedBuffer::Upload;
+            if (saved.upload != Upload::None) return;
+            saved.upload = Upload::Update;
             ge::cmdstream::writeSgUpdateBuffer(*st.writer, buffer.id, saved.data.data(), saved.data.size());
             saved.dirtyUpdate = false;
         };

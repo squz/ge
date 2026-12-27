@@ -323,6 +323,21 @@ public-headers-test:
 protocol-parity-test:
 	@tools/check-protocol-parity.sh
 
+# Exercise the pass dispatcher with NDEBUG even when libge is a debug build.
+.PHONY: geometry-pass-test
+bullseye: geometry-pass-test
+PASS_TEST_FLAGS := -DNDEBUG -Ivendor/github.com/floooh/sokol -Itools/sokol-dispatch/generated
+geometry-pass-test:
+	@mkdir -p build
+	@clang $(PASS_TEST_FLAGS) -c src/render/SokolBackendDummy.c -o build/pass-dummy.o
+	@clang $(PASS_TEST_FLAGS) -c tools/sokol-dispatch/generated/ge_sokol_dispatch.c -o build/pass-dispatch.o
+	@clang++ -std=c++20 $(PASS_TEST_FLAGS) -Isrc -Ivendor/github.com/gabime/spdlog/include \
+	    src/render/GeometryPass.cpp tools/sokol-dispatch/pass_test.cpp \
+	    build/pass-dummy.o build/pass-dispatch.o -o build/pass-test
+	@rc=0; for mode in many nested commit update index storage outside order; do \
+	    if build/pass-test $$mode; then echo "PASS: $$mode"; else echo "FAIL: $$mode"; rc=1; fi; \
+	done; exit $$rc
+
 # 🎯T128.2.2 / 🎯T128.2.4 / 🎯T204.2 / 🎯T204.3: end-to-end test of the generated
 # sokol recording dispatch table against SokolBackendDummy.
 sokol-record-test:
