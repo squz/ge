@@ -1040,6 +1040,7 @@ web:
 	    echo "error: emcmake not found — install Emscripten (brew install emscripten)"; \
 	    exit 1; \
 	}
+	$(call ge/ensure-prebuilt-release,web-wasm)
 	emcmake cmake -B $(BUILD_DIR)/web -S $(ge)/tools/web-template \
 	    -DCMAKE_BUILD_TYPE=Release \
 	    -DGE_ROOT=$(abspath $(ge)) \

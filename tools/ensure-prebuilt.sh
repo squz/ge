@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Phase 1 LFS exit: archives are local-only — cook here; do not git add prebuilt/**/*.a.
 # Ensure prebuilt/<platform>/ (or prebuilt/<platform>-debug/) matches the
-# working tree before a mobile link.
+# working tree before a mobile or web link.
 #
 # Usage:
 #   tools/ensure-prebuilt.sh [--debug] <platform>
 #
-# platform: ios-arm64 | ios-arm64-simulator | android-arm64
+# platform: ios-arm64 | ios-arm64-simulator | android-arm64 | web-wasm
 # --debug / GE_PREBUILD_DEBUG=1 → prebuilt/<platform>-debug/
 #
 # If the platform's manifest is already fresh (tools/verify-manifest.py),
@@ -37,7 +37,7 @@ done
 
 if [[ ${#ARGS[@]} -ne 1 ]]; then
   echo "usage: $0 [--debug] <platform>" >&2
-  echo "  platform: ios-arm64 | ios-arm64-simulator | android-arm64" >&2
+  echo "  platform: ios-arm64 | ios-arm64-simulator | android-arm64 | web-wasm" >&2
   exit 1
 fi
 PLATFORM="${ARGS[0]}"
@@ -47,6 +47,12 @@ fi
 
 case "$PLATFORM" in
   ios-arm64|ios-arm64-simulator|android-arm64) ;;
+  web-wasm)
+    if [[ "$DEBUG" -eq 1 ]]; then
+      echo "error: web-wasm has no debug prebuild" >&2
+      exit 1
+    fi
+    ;;
   *)
     echo "error: unknown platform '$PLATFORM'" >&2
     exit 1

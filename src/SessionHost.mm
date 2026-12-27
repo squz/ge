@@ -45,8 +45,10 @@
 #include <emscripten.h>
 
 // 🎯T157 Suspend the wasm stack until the browser's next animation frame.
-// Requires -sASYNCIFY (see cmake/web-wasm.cmake): Asyncify saves the live
-// frames (main → ge::run → runDirectHosted) and rewinds them on resume, so
+// cmake/web-wasm.cmake uses -sASYNCIFY_ADD to preserve main,
+// CallSDLEmscriptenMainFunction and SDL_CallMainFunction across SDL's
+// indirect call to SDL_main. Asyncify rewinds those entry frames along
+// with ge::run and runDirectHosted on resume, so
 // the blocking loop below runs unmodified — locals stay alive, destructors
 // never run spuriously, and a hidden tab (RAF stops) pauses the loop.
 //

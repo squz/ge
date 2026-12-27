@@ -109,7 +109,18 @@ bullseye: cook-identity-check
 cook-identity-drift: matrix-check-test
 	@python3 tools/check_cook_identity_drift.py
 
-bullseye: cook-identity-drift
+bullseye: cook-identity-drift web-smoke-test
+
+# Drift temporarily rewrites the manifest that make web checks before linking.
+# Run the linked app too: syntax checks cannot catch a broken Asyncify rewind.
+.PHONY: web-smoke-test
+# A standalone smoke run needs only the web toolchain.
+ifneq ($(MAKECMDGOALS),web-smoke-test)
+web-smoke-test: cook-identity-drift
+endif
+web-smoke-test:
+	$(MAKE) -C sample/tiltbuggy web
+	node tools/web-smoke.mjs sample/tiltbuggy/build/web TiltBuggy.html
 
 # 🎯T252: a store build carries none of ge's development code. The Android
 # artifact check and the iOS "Verify prebuilt cook" phase refuse a release libge
