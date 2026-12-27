@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <exception>
 #include <string_view>
+#include <vector>
 
 namespace tiltbuggy {
 
@@ -132,12 +133,26 @@ struct Renderer::Impl {
     int frames = 0;
     int window = 0;
 
+    Uint64 previous = 0;
+    std::vector<Uint64> intervals;
+
     void measureFrame() {
+        if (window > 14) return;
         const auto now = SDL_GetTicksNS();
         if (!start) start = now;
+        if (window != 0 && window != 6) intervals.push_back(now - previous);
+        previous = now;
         if (now - start >= SDL_SECONDS_TO_NS(2)) {
             SPDLOG_INFO("GE_A9 window={} frames={} elapsed_ns={} backend={}",
                         window, frames, now - start, int(sg_query_backend()));
+            if (window == 5 || window == 14) {
+                // Nearest-rank p95 across individual frames, excluding startup
+                // and the transition to the alternating texture workload.
+                auto p95 = intervals.begin() + intervals.size() - intervals.size() / 20 - 1;
+                std::nth_element(intervals.begin(), p95, intervals.end());
+                SPDLOG_INFO("GE_A9 through={} samples={} p95_ns={}", window, intervals.size(), *p95);
+                intervals.clear();
+            }
             ++window;
             frames = 0;
             start = now;
