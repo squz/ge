@@ -69,6 +69,16 @@ the exit. Persistence does not depend on it (periodic + hide-event
 
 ## Verification
 
+For a geometry smoke, let TiltBuggy run past the first animation frame.
+Check that the arena, buggy and title are visible, that WebGL keeps drawing
+and that the console shows no Wasm trap. A successful context log alone
+misses a failure on the first Asyncify rewind.
+
+On 28 December 2026, Chrome with Emscripten 7.0.1 trapped after setup on
+1cb1e12 and with the 4dfab01 renderer linked back in (cv 12220 and 12230).
+With the SDL entry fix in b3c351d, the normal web build (cv 12232) showed
+the scene, issued 162 draws in half a second and returned no GL error.
+
 Desktop-browser smoke used for 🎯T157 acceptance (all pass as of the T157
 branch): boot + tick + screenshot in Chrome, Firefox, WebKit; Shift-drag
 moves gravity and the buggy rolls; `game.db` (12 KB sqlite) present in
