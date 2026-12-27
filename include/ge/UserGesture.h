@@ -6,13 +6,14 @@
 #include <functional>
 #include <utility>
 
-namespace ge {
+union SDL_Event;
 
-namespace detail { struct GestureDispatch; }
+namespace ge {
 
 // A synchronous pointer press or release delivered to RunConfig::onEvent.
 // Bind the action of a specific button or menu item. Invoking the bound
-// callback at startup, on a timer or on another thread does nothing.
+// callback at startup, on a timer, during a hint, script or app-channel
+// injection, or on another thread does nothing.
 // Pass the gesture by reference through synchronous helpers only.
 class UserGesture final {
 public:
@@ -28,7 +29,9 @@ public:
     bool active() const { return current_ == this; }
 
 private:
-    friend struct detail::GestureDispatch;
+    // Hidden from ordinary lookup. Only the engine declares the dispatcher,
+    // whose single definition lives alongside the real restore operation.
+    friend void dispatchUserGesture(const SDL_Event&, const std::function<void(const SDL_Event&)>&);
 
     // Nesting a non-pointer event must mask an outer gesture. Restore the
     // previous dispatch on every exit, including an exception in the game.

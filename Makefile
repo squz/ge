@@ -95,8 +95,22 @@ cook-identity:
 bullseye: cook-identity-check iap-restore-check
 
 .PHONY: iap-restore-check
+iap_test_flags := -std=c++20 -DNDEBUG -Iinclude -Ivendor/github.com/libsdl-org/SDL/include
 iap-restore-check:
 	$(CXX) -std=c++20 -Iinclude -fsyntax-only test/iap_restore.cpp
+	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$${dir:?}"' EXIT; \
+	  $(CXX) $(iap_test_flags) -DGE_STANDALONE_IAP_TEST -c test/iap_standalone.cpp -o "$$dir/test.o"; \
+	  $(CXX) "$$dir/test.o" -o "$$dir/standalone"; "$$dir/standalone"; \
+	  if $(CXX) $(iap_test_flags) -fsyntax-only test/iap_standalone.cpp 2>"$$dir/compile.log"; then \
+	    echo "Release accepted the standalone gesture helper"; exit 1; \
+	  fi; \
+	  grep -q 'error: .*StandaloneGesture requires GE_STANDALONE_IAP_TEST' "$$dir/compile.log" || { cat "$$dir/compile.log"; exit 1; }; \
+	  if $(CXX) $(iap_test_flags) -Ivendor/include -Ivendor/github.com/gabime/spdlog/include \
+	      "$$dir/test.o" src/iap.cpp src/iap_apple.mm -framework Foundation \
+	      -o "$$dir/mixed" 2>"$$dir/link.log"; then \
+	    echo "Standalone gesture linked with the real store"; exit 1; \
+	  fi; \
+	  grep -E 'duplicate symbol.*dispatchUserGesture' "$$dir/link.log" || { cat "$$dir/link.log"; exit 1; }
 
 # What cook-identity-check cannot see: an input the manifest does not list. A
 # source added to the cook, or a header a source newly includes, shows only when

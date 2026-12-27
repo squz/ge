@@ -7,6 +7,7 @@
 // picks one at process startup based on GE_IAP_MODE.
 
 #include "iap_internal.h"
+#include "GestureDispatch.h"
 #if defined(GE_SERVER_BUILD)
 #include "iap_glass.h"
 #endif
@@ -21,6 +22,13 @@
 #include <atomic>
 #include <cassert>
 #include <cstdlib>
+
+// A replacement dispatcher cannot link alongside the real store. The
+// standalone store test supplies its own definition instead (test/StandaloneGesture.h).
+void ge::dispatchUserGesture(const SDL_Event& e, const std::function<void(const SDL_Event&)>& handler) {
+    const UserGesture scope(detail::GestureDispatch::isPointerAction(e));
+    handler(e);
+}
 
 namespace ge::iap {
 

@@ -3,10 +3,12 @@
 
 #include <doctest.h>
 #include <ge/button.h>
+#include <ge/hint_input.h>
 #include <ge/iap.h>
 #include <ge/sdl_input.h>
 
 #include "GestureDispatch.h"
+#include "render/SensorControl.h"
 
 #include <algorithm>
 #include <type_traits>
@@ -90,6 +92,8 @@ TEST_CASE("iap: buy unknown product returns ok=false") {
 }
 
 static_assert(!std::is_default_constructible_v<ge::UserGesture>);
+static_assert(!std::is_constructible_v<ge::UserGesture, bool>);
+static_assert(!std::is_destructible_v<ge::UserGesture>);
 static_assert(!std::is_copy_constructible_v<ge::UserGesture>);
 static_assert(!std::is_move_constructible_v<ge::UserGesture>);
 
@@ -113,6 +117,8 @@ TEST_CASE("iap: Restore needs a button tap during event dispatch") {
     button.onFire(); // startup
     SDL_Event e{};
     e.tfinger.type = SDL_EVENT_FINGER_DOWN;
+    e.tfinger.touchID = 1;
+    e.tfinger.fingerID = 1;
     e.tfinger.x = e.tfinger.y = 0.5f;
     dispatch(e);
     CHECK(calls == 0);
@@ -292,6 +298,20 @@ TEST_CASE("iap::DebugPanel: a custom menu action needs a pointer press or releas
     e.button.which = SDL_TOUCH_MOUSEID;
     dispatch(e);
     CHECK(calls == 0);
+    for (auto type : {SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_UP}) {
+        SDL_Event touch{};
+        touch.type = type;
+        dispatch(touch); // InputScript leaves both ids zero
+        touch.tfinger.touchID = ge::detail::kAppChannelTouchId;
+        touch.tfinger.fingerID = 1;
+        dispatch(touch);
+        touch.tfinger.touchID = SDL_MOUSE_TOUCHID;
+        dispatch(touch);
+        touch.tfinger.touchID = ge::hint::kSyntheticTouchId;
+        touch.tfinger.fingerID = ge::hint::kSyntheticFingerBase;
+        dispatch(touch);
+        CHECK(calls == 0);
+    }
     e.button.which = 1;
     dispatch(e);
     CHECK(calls == 1);
@@ -305,9 +325,10 @@ TEST_CASE("iap: nested lifecycle dispatch suspends the gesture and restores it o
     bool rejected = false;
     const auto action = ge::UserGesture::bind([&](const ge::UserGesture& gesture) {
         const auto nested = ge::detail::GestureDispatch::wrap([&](const SDL_Event&) {
-            iap::restore(gesture, [&](iap::Result res) {
-                rejected = !res.ok && res.error == "gestureRequired";
-            });
+            iap::Result result;
+            const auto op = iap::restore(gesture, [&](iap::Result res) { result = res; });
+            CHECK(result.op == op);
+            rejected = !result.ok && result.error == "gestureRequired";
         });
         SDL_Event background{};
         background.type = SDL_EVENT_DID_ENTER_BACKGROUND;
@@ -317,6 +338,8 @@ TEST_CASE("iap: nested lifecycle dispatch suspends the gesture and restores it o
     const auto dispatch = ge::detail::GestureDispatch::wrap([&](const SDL_Event&) { action(); });
     SDL_Event e{};
     e.type = SDL_EVENT_FINGER_DOWN;
+    e.tfinger.touchID = 1;
+    e.tfinger.fingerID = 1;
     dispatch(e);
     CHECK(rejected);
 }

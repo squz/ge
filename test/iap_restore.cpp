@@ -2,11 +2,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <ge/iap.h>
+#include <concepts>
+#include <new>
+#include <type_traits>
 
 // Compile the old startup expressions in a requires-expression. A missing
 // header or broken toolchain must fail this test, not count as a rejection.
 namespace {
+using ge::UserGesture;
 using namespace ge::iap;
+
+static_assert(requires(const UserGesture& gesture, RestoreCallback cb, DebugPanel& panel) {
+    { restore(gesture, cb) } -> std::same_as<Operation>;
+    { panel.onForceRestore(gesture) } -> std::same_as<void>;
+    { panel.onForceRestore(gesture, cb) } -> std::same_as<void>;
+    { UserGesture::bind([](const UserGesture&) {}) } -> std::same_as<std::function<void()>>;
+});
+
+static_assert(!std::is_default_constructible_v<UserGesture>);
+static_assert(!std::is_constructible_v<UserGesture, bool>);
+static_assert(!std::is_copy_constructible_v<UserGesture>);
+static_assert(!std::is_move_constructible_v<UserGesture>);
+static_assert(!std::is_destructible_v<UserGesture>);
+
+// A private destructor alone can make is_constructible false. Placement
+// new checks constructor access independently, without destroying a T.
+template<class T>
+concept CanMint = requires(void* storage) { ::new (storage) T(true); };
+static_assert(!CanMint<UserGesture>);
 
 template<class Callback>
 concept StartupRestore = requires(Callback cb) { restore(cb); };
