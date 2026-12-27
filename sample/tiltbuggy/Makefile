@@ -12,6 +12,9 @@
 # for this PID. Divide total elapsed_ns by total frames and 1e6 for ms/frame.
 # Use windows 1–5 for debug drawing and 7–14 for 300 extra texture runs.
 # Omit startup (0) and the transition (6). No launch flag gives the stock scene.
+# 2026-12-28, Tab A9 GLES3, engine 1cb1e12 with the ab836fb sample (cv 12234,
+# 12239, Spyder 20261227-231352-13b003). Normal 613 frames at 16.37 ms/frame,
+# stress 990 at 16.35 ms/frame. These are frame intervals, not GPU timings.
 
 ge := ../..
 
