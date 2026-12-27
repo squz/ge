@@ -135,10 +135,9 @@ target_link_libraries(ge INTERFACE
 #                            phase: game.db under SDL_GetPrefPath).
 #   -sASYNCIFY             — ge::run's blocking loop suspends between frames
 #                            via ge_web_await_frame (SessionHost.mm). Scoped:
-#                            IGNORE_INDIRECT keeps instrumentation to the
-#                            direct main → ge::run → runDirectHosted chain
-#                            (the suspend point is never reached through an
-#                            indirect call), so game callbacks pay nothing.
+#                            SDL_CallMainFunction calls SDL_main through a
+#                            pointer. Preserve the SDL entry frames on rewind
+#                            without instrumenting every game callback.
 target_link_options(ge INTERFACE
     -fexceptions
     -sUSE_WEBGL2=1
@@ -148,5 +147,6 @@ target_link_options(ge INTERFACE
     -lidbfs.js
     -sASYNCIFY
     -sASYNCIFY_IGNORE_INDIRECT=1
+    -sASYNCIFY_ADD=SDL_CallMainFunction,CallSDLEmscriptenMainFunction,main
     -sASYNCIFY_STACK_SIZE=65536
 )
