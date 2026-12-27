@@ -10,6 +10,7 @@
 // display is the only output target.
 
 #include "DirectRenderHost.h"
+#include "../GestureDispatch.h"
 #include "AccelSynth.h"
 #include "SensorControl.h"
 #include <ge/WireSdlEvent.h>

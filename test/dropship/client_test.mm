@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <doctest.h>
 #include "internal.h"
+#include "../../src/GestureDispatch.h"
 #include <ge/iap.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
@@ -1033,8 +1034,15 @@ TEST_CASE("signed grants overlay owned() without changing purchases or restore")
     };
     auto restore = [] {
         iap::Result result;
-        auto op = iap::restore([&](iap::Result r) { result = r; });
-        CHECK(result.op == op);
+        const auto action = ge::UserGesture::bind([&](const ge::UserGesture& gesture) {
+            const auto op = iap::restore(gesture, [&](iap::Result r) { result = r; });
+            CHECK(result.op == op);
+        });
+        const auto dispatch = ge::detail::GestureDispatch::wrap([&](const SDL_Event&) { action(); });
+        SDL_Event tap{};
+        tap.type = SDL_EVENT_FINGER_UP;
+        dispatch(tap);
+        REQUIRE(result.op != 0);
         return result.ok;
     };
     const bool storeRestore = restore();

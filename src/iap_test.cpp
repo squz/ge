@@ -6,7 +6,7 @@
 #include <ge/iap.h>
 #include <ge/sdl_input.h>
 
-#include "render/DirectRenderHost.h"
+#include "GestureDispatch.h"
 
 #include <algorithm>
 #include <type_traits>
