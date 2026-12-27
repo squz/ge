@@ -99,6 +99,17 @@ TEST_CASE("fromSdl: finger fingerID is preserved verbatim") {
 // Touch-synthetic mouse events are filtered.
 // ─────────────────────────────────────────────────────────────────────
 
+TEST_CASE("fromSdl: SDL_MOUSE_TOUCHID duplicates the mouse and returns nullopt") {
+    SDL_Event ev{};
+    ev.tfinger.windowID = 1;
+    ev.tfinger.touchID = SDL_MOUSE_TOUCHID;
+    ev.tfinger.fingerID = SDL_BUTTON_LEFT;
+    for (auto type : {SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_MOTION, SDL_EVENT_FINGER_UP}) {
+        ev.type = type;
+        CHECK_FALSE(fromSdl(ev, kSurface).has_value());
+    }
+}
+
 TEST_CASE("fromSdl: mouse-button event from SDL_TOUCH_MOUSEID returns nullopt") {
     SDL_Event ev{};
     ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;

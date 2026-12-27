@@ -25,7 +25,7 @@
 #include "commentary_worker.h"
 #include "RunLoopWake.h"
 #include "render/ScreenshotBridge.h"
-#include "render/SensorControl.h"  // kAppChannelTouchId: injected touches
+#include "TouchSource.h"
 
 #include <SDL3/SDL.h>
 #include <spdlog/spdlog.h>
@@ -1736,9 +1736,8 @@ bool commentaryEvent(const SDL_Event& e, const std::function<void(const SDL_Even
     // A build nobody can listen through has nothing to mute, and its three
     // fingers are the game's.
     if (!c::canListen()) return false;
-    // Touches that came over the app channel (input_inject) can close the
-    // microphone and never open it.
-    const bool injected = e.tfinger.touchID == SDL_TouchID(ge::detail::kAppChannelTouchId);
+    // Synthetic touches can close the microphone but never open it.
+    const bool injected = ge::detail::touchSource(e.tfinger) != ge::detail::TouchSource::Device;
     const auto r = c::muteControl().feed(kind, injected, c::muted(), std::uint64_t(e.tfinger.fingerID),
                                          e.tfinger.x, e.tfinger.y, SDL_NS_TO_MS(e.tfinger.timestamp));
     for (const Press::Finger& f : r.takeBack) {

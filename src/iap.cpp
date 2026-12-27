@@ -7,6 +7,7 @@
 // picks one at process startup based on GE_IAP_MODE.
 
 #include "iap_internal.h"
+#include "GestureDispatch.h"
 #if defined(GE_SERVER_BUILD)
 #include "iap_glass.h"
 #endif
@@ -21,6 +22,17 @@
 #include <atomic>
 #include <cassert>
 #include <cstdlib>
+
+// A replacement dispatcher cannot link alongside the real store. The
+// standalone store test supplies its own definition instead (test/StandaloneGesture.h).
+void ge::dispatchUserGesture(const SDL_Event& e, const std::function<void(const SDL_Event&)>& handler) {
+    const UserGesture scope(detail::GestureDispatch::isPointerAction(e));
+    handler(e);
+}
+
+void ge::UserGesture::logRejected() {
+    SPDLOG_WARN("UserGesture: rejected bound action outside a live pointer gesture");
+}
 
 namespace ge::iap {
 
@@ -323,8 +335,12 @@ Operation buy(const std::string& id, BuyCallback cb) {
     return op;
 }
 
-Operation restore(RestoreCallback cb) {
+Operation restore(const UserGesture& gesture, RestoreCallback cb) {
     const Operation op = g_nextOperation++;
+    if (!gesture.active()) {
+        if (cb) cb({.error = "gestureRequired", .op = op});
+        return op;
+    }
     store().restore(op, stamped(op, std::move(cb)));
     return op;
 }
@@ -360,6 +376,8 @@ std::vector<DebugPanel::Row> DebugPanel::rows() const {
 
 void DebugPanel::onRowTap(const std::string& id)        { testing::setOwned(id, !owned(id)); }
 void DebugPanel::onResetAll()                            { testing::clearAll(); }
-void DebugPanel::onForceRestore(RestoreCallback cb)      { restore(std::move(cb)); }
+void DebugPanel::onForceRestore(const UserGesture& gesture, RestoreCallback cb) {
+    restore(gesture, std::move(cb));
+}
 
 } // namespace ge::iap

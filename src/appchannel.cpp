@@ -53,6 +53,7 @@
 #include "peer_proof.h"               // who is on the other end, and what they may do
 #include "render/LifecycleInject.h"   // ge::detail::injectMemoryWarning
 #include "render/SensorControl.h"     // fine-grained accel stream authority
+#include "TouchSource.h"
 #include "render/ScreenshotBridge.h"  // ge::detail::captureFrameRGBA
 #include "sokol_gfx.h"                 // 🎯T205.1 gfx_stats
 #include "commentary_picture.h"        // small JPEGs for play-test notes
@@ -1116,7 +1117,7 @@ void registerBuiltins() {
             e.type = (type == "finger_down")  ? SDL_EVENT_FINGER_DOWN
                    : (type == "finger_up")    ? SDL_EVENT_FINGER_UP
                                               : SDL_EVENT_FINGER_MOTION;
-            e.tfinger.touchID  = static_cast<SDL_TouchID>(ge::detail::kAppChannelTouchId);  // synthetic; frame coordinates (🎯T231)
+            e.tfinger.touchID  = ge::detail::kAppChannelTouchId;  // frame coordinates (🎯T231)
             e.tfinger.fingerID = static_cast<SDL_FingerID>(jnum(p, "id", 1.0f));
             e.tfinger.x        = jnum(p, "x", 0.0f);
             e.tfinger.y        = jnum(p, "y", 0.0f);

@@ -356,9 +356,6 @@ int main(int argc, char* argv[]) {
          .title = "Power boost ×" "10", .price = "$0.99"},
     });
     if (tiltbuggy::IapDemo::enabledByEnv()) state.iapDemo = std::make_unique<tiltbuggy::IapDemo>();
-    ge::iap::restore([](ge::iap::Result r) {
-        SPDLOG_INFO("iap: restore complete ok={} error={}", r.ok, r.error);
-    });
 
     // 🎯T92.5 App-channel state registry — the copyable proving-ground for
     // ge consumers. Registered BEFORE ge::run so the slice names ride in the

@@ -10,6 +10,7 @@
 // display is the only output target.
 
 #include "DirectRenderHost.h"
+#include "../GestureDispatch.h"
 #include "AccelSynth.h"
 #include "SensorControl.h"
 #include <ge/WireSdlEvent.h>
@@ -806,6 +807,11 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
 
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER,
                 config.disableScreenSaver ? "0" : "1");
+#if defined(SDL_PLATFORM_ANDROID) || (defined(SDL_PLATFORM_IOS) && !defined(SDL_PLATFORM_TVOS))
+    // SDL otherwise sends a finger before each mouse button event. Deliver
+    // one native click, including to menus that handle raw SDL events.
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+#endif
 
     i_->sokolCtx = std::make_unique<SokolContext>(
         SokolConfig{i_->width, i_->height, config.appName, config.hidden, nullBackend});
@@ -1368,6 +1374,7 @@ void DirectRenderHost::send(const wire::SessionConfig& cfg) {
 }
 
 void DirectRenderHost::setEventHandler(std::function<void(const SDL_Event&)> h) {
+    h = detail::GestureDispatch::wrap(std::move(h));
     if (i_->sensorTraceOn) {
         auto* impl = i_.get();
         h = [impl, inner = std::move(h)](const SDL_Event& e) {
@@ -1738,13 +1745,9 @@ void DirectRenderHost::pumpEvents() {
             }
         }
         // 🎯T63 High-refresh-rate during press.
-        // Track all pointer down/up events to maintain an accurate press
-        // counter. SDL_TOUCH_MOUSEID synthetic mouse events from touch are
-        // filtered: on platforms that generate both finger and synthetic
-        // mouse events for a touch (iOS/Android), only the finger events
-        // arrive here (the player filters SDL_TOUCH_MOUSEID in sdl_input).
-        // DirectRenderHost runs on real hardware so SDL finger events are
-        // the authoritative source; mouse button events cover desktop too.
+        // Mouse-to-touch emulation is disabled at startup. Count real mouse
+        // buttons on mobile and desktop, ignoring SDL's duplicate mouse
+        // events for touches already counted by the finger path.
         if (e.type == SDL_EVENT_FINGER_DOWN) {
             i_->refreshRateBoost.engagePress();
         } else if (e.type == SDL_EVENT_FINGER_UP ||

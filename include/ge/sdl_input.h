@@ -21,10 +21,8 @@ namespace ge::input {
 //
 // Returns `std::nullopt` if:
 //   - The event isn't a pointer event (key down, gamepad, sensor, …).
-//   - The event is a touch-synthetic mouse event (filtered by
-//     `SDL_TOUCH_MOUSEID`) — SDL emits both a finger event and a
-//     mock mouse event on mobile, and forwarding both would
-//     double-pump the state machine.
+//   - SDL emulated a mouse from touch (`SDL_TOUCH_MOUSEID`) or a finger
+//     from a mouse (`SDL_MOUSE_TOUCHID`). Only forward the original input.
 //
 // `surfaceSizePts` is the render-surface size in points (i.e.
 // `ctx.fullRectInPts().size()`). Finger events use it to denormalize

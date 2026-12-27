@@ -26,9 +26,7 @@
 
 #include <ge/Linalg.h>
 #include <ge/SessionHost.h>
-#include <ge/hint_input.h>
-
-#include "SensorControl.h"
+#include "../TouchSource.h"
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
@@ -278,12 +276,7 @@ inline void surfaceToFrameEvent(PresentRotation r, SDL_Event& e, float winW, flo
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_MOTION:
     case SDL_EVENT_FINGER_CANCELED: {
-        // Fingers ge makes in the app's own frame stay as they are: app-
-        // channel injection (in the space of the app's hit targets) and the
-        // hint input driver (drawn in the frame).
-        if (e.tfinger.touchID == SDL_TouchID(kAppChannelTouchId) ||
-            e.tfinger.touchID == hint::kSyntheticTouchId)
-            break;
+        if (touchSource(e.tfinger) == TouchSource::SyntheticFrame) break;
         const la::float2 p = surfaceToFramePoint(r, {e.tfinger.x, e.tfinger.y}, 1.0f, 1.0f);
         const la::float2 d = surfaceToFrameDelta(r, {e.tfinger.dx, e.tfinger.dy});
         e.tfinger.x = p.x;
