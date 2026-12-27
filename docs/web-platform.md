@@ -22,7 +22,7 @@ by `tools/prebuild.sh web-wasm`) through `cmake/web-wasm.cmake`.
 
 | Concern | Choice |
 |---|---|
-| Renderer | `SOKOL_GLES3` over WebGL2, `SOKOL_IMPL` inline in `src/SokolContext_web.cpp` (the Apple single-backend model — no T107 dispatch). WebGPU is 🎯T157.1, gated. |
+| Renderer | `SOKOL_GLES3` over WebGL2. The geometry pass dispatches to `src/render/SokolBackendWeb.c`. WebGPU is 🎯T157.1, gated. |
 | Run loop | The **native blocking loop runs verbatim**, suspending between frames via a RAF-aligned Asyncify await (`ge_web_await_frame`, `src/SessionHost.mm`). A hidden tab stops RAF → the game pauses. |
 | Exceptions | JS-based (`-fexceptions`); Asyncify rejects `-fwasm-exceptions`. |
 | Persistence | `SDL_GetPrefPath` → `/libsdl/<org>/<app>/game.db` on an **IDBFS** mount; `tools/web-template/pre.js` hydrates it before `main()` and syncs every 5 s + on tab hide. sqlite cooks with `SQLITE_NO_SYNC` on web (durability is the explicit `FS.syncfs`). |
@@ -53,10 +53,11 @@ trampoline, so the whole suspend chain must be plain wasm calls:
   sqlite's fsync (`__wasi_fd_sync`) is compiled out (`SQLITE_NO_SYNC`),
   SDL's own swap sleep is disabled (`SDL_HINT_EMSCRIPTEN_ASYNCIFY=0`
   plus swap interval 0 in `SokolContext_web.cpp`).
-- `-sASYNCIFY_IGNORE_INDIRECT=1` keeps instrumentation to the direct
-  `main → run → loop` chain — game callbacks pay no Asyncify tax, but it
-  also means **a suspend reached through an indirect call will abort**
-  ("Aborted(invalid state)"). If that abort ever reappears, link once
+- `-sASYNCIFY_IGNORE_INDIRECT=1` keeps game callbacks out of the suspend
+  chain. SDL calls the game's entry point through a function pointer, so
+  `cmake/web-wasm.cmake` explicitly includes the SDL entry frames with
+  `ASYNCIFY_ADD`. Without them, the first rewind can trap on a stale
+  scene even after WebGL setup succeeds. To diagnose a rewind failure, link once
   with `-sASSERTIONS=2 -sASYNCIFY_ADVISE=1` and read the report.
 
 ## Shutdown semantics
@@ -67,6 +68,16 @@ the exit. Persistence does not depend on it (periodic + hide-event
 `FS.syncfs`).
 
 ## Verification
+
+For a geometry smoke, let TiltBuggy run past the first animation frame.
+Check that the arena, buggy and title are visible, that WebGL keeps drawing
+and that the console shows no Wasm trap. A successful context log alone
+misses a failure on the first Asyncify rewind.
+
+On 28 December 2026, Chrome with Emscripten 7.0.1 trapped after setup on
+1cb1e12 and with the 4dfab01 renderer linked back in (cv 12220 and 12230).
+With the SDL entry fix in b3c351d, the normal web build (cv 12232) showed
+the scene, issued 162 draws in half a second and returned no GL error.
 
 Desktop-browser smoke used for 🎯T157 acceptance (all pass as of the T157
 branch): boot + tick + screenshot in Chrome, Firefox, WebKit; Shift-drag

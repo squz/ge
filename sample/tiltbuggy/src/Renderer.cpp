@@ -21,10 +21,15 @@
 
 #include "sokol_gfx.h"
 
+#include <SDL3/SDL_timer.h>
+#include <spdlog/spdlog.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <exception>
+#include <string_view>
 
 namespace tiltbuggy {
 
@@ -117,6 +122,29 @@ struct Renderer::Impl {
     ge::Sprite      titleBorder; // flowery SVG frame (cmdstream MakeSvg)
     ge::Sprite      titleText;   // "TiltBuggy" (cmdstream MakeText)
     ge::SpriteBatch batch;     // reused per frame
+
+    // 🎯T276. Opt in at launch. Keep the counters local to this renderer.
+    const bool measure = [] {
+        const char* flag = std::getenv("GE_A9");
+        return flag && std::string_view(flag) == "1";
+    }();
+    Uint64 start = 0;
+    int frames = 0;
+    int window = 0;
+
+    void measureFrame() {
+        const auto now = SDL_GetTicksNS();
+        if (!start) start = now;
+        if (now - start >= SDL_SECONDS_TO_NS(2)) {
+            SPDLOG_INFO("GE_A9 window={} frames={} elapsed_ns={} backend={}",
+                        window, frames, now - start, int(sg_query_backend()));
+            ++window;
+            frames = 0;
+            start = now;
+        }
+        ++frames;
+        ge::debug::setEnabled(true);
+    }
 };
 
 Renderer::Renderer() : i_(std::make_unique<Impl>()) {}
@@ -149,6 +177,8 @@ void Renderer::init(const char* /*shaderDir*/) {
 void Renderer::drawFrame(const Scene& scene, const ge::Context& c,
                          float /*tiltX*/, float /*tiltY*/) {
     if (!sg_isvalid()) return;
+
+    if (i_->measure) i_->measureFrame();
 
     // 🎯T101 Open the swapchain pass — ends/commits/presents on scope exit.
     auto pass = c.swapchainPass();
@@ -226,6 +256,15 @@ void Renderer::drawFrame(const Scene& scene, const ge::Context& c,
             i_->buggy);
     }
 
+    // Six normal windows, then 20 × 15 alternating texture runs per frame.
+    if (i_->window >= 6) {
+        for (int y = -7; y <= 7; ++y) {
+            for (int x = -10; x < 10; ++x) {
+                i_->batch.addSprite(ge::frame(ge::Rect{x * 0.42f, y * 0.42f, 0.4f, 0.4f}),
+                                    x % 2 ? i_->ice : i_->dirt);
+            }
+        }
+    }
     i_->batch.submit(mvp);
 
     // ── Title (screen pts, y-down) — top of *draw*-safe ───────────────
