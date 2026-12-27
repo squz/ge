@@ -299,7 +299,6 @@
     "tools/sokol-dispatch/generated/ge_sokol_dispatch.h": "921255c21ee8a96f1569f0a9fecd708c55fac836c213a96b59d9993c523c06f5",
     "tools/sokol-dispatch/generated/ge_sokol_fill.inc": "5d44d47f0c2bc218cf463b811888dbac6a35af5ab282553167084b3f97f889a1",
     "vendor/github.com/floooh/sokol/sokol_gfx.h": "615f764c521837e3e78f5f822decabf21a3981ff0a317339f369b143fabe07f3",
-    "vendor/github.com/floooh/sokol/sokol_log.h": "b1bf1403c738b8f18b09819d9190ac160298dd590440c9df57cb9d90b77eb29d",
     "vendor/github.com/marcelocantos/deepparser/src/arena.c": "fb2e1c8bd60afbef6d24cea6af83972159f3a5d1f6f77588951abf5f45fb3440",
     "vendor/github.com/marcelocantos/deepparser/src/arena.h": "a0ce5bb8614c8dca2a15d0963274102ce6269fb74b0d7258f6a1779cc6fcb4b2",
     "vendor/github.com/marcelocantos/deepparser/src/liteparser.c": "62f914bebfcc06e474bdc5d391edc29e456fd3b3380e112219bc18c22be49d90",
