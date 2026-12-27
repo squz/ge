@@ -1416,12 +1416,19 @@ ge::iap::setCatalogue({
 
 if (ge::iap::owned("pro")) { /* gate */ }
 
-ge::iap::buy("pro", [](ge::iap::Result r) {
-    if (r.ok) celebrate();
-});
-
-ge::iap::restore([](auto){ });  // Apple App Review requires a "Restore Purchases" button — route here.
+buyButton.onFire = [] {
+    ge::iap::buy("pro", [](ge::iap::Result r) {
+        if (r.ok) celebrate();
+    });
+};
+restoreButton.onFire = [] {
+    ge::iap::restore([](auto){ });
+};
 ```
+
+Never call `restore()` at launch. Call it only when the player taps Restore
+Purchases. Catalogue registration reconciles ownership silently. On iOS,
+explicit restore calls `AppStore.sync()`, which can ask for the Apple password.
 
 **Backend selection** at process startup from `IAP_MODE`:
 
