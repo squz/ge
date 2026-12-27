@@ -92,22 +92,11 @@ cook-identity-check:
 cook-identity:
 	@python3 tools/write-manifest.py --refresh
 
-bullseye: cook-identity-check sample-iap-check
+bullseye: cook-identity-check iap-restore-check
 
-# Only the Restore button may request an interactive store sync. Track the
-# sample's onFire block so moving the call into its constructor also fails.
-.PHONY: sample-iap-check
-sample-iap-check:
-	@awk '\
-	  FNR == 1 { tap = 0 } \
-	  FILENAME == "sample/tiltbuggy/src/IapDemo.cpp" && /restore[.]onFire = .*[{]/ { tap = 1 } \
-	  /^    [}];/ { tap = 0 } \
-	  /iap[[:space:]]*::[[:space:]]*restore/ && !/^[[:space:]]*SPDLOG_/ { \
-	    if (!tap) { print FILENAME ":" FNR ": restore outside Restore button"; bad = 1 } \
-	    calls++ \
-	  } \
-	  END { if (calls != 1) print "Expected one sample Restore call"; exit (calls != 1 || bad) }' \
-	  $$(git ls-files 'sample/*.cpp' 'sample/*.cc' 'sample/*.mm' 'sample/*.h' 'sample/*.hpp')
+.PHONY: iap-restore-check
+iap-restore-check:
+	$(CXX) -std=c++20 -Iinclude -fsyntax-only test/iap_restore.cpp
 
 # What cook-identity-check cannot see: an input the manifest does not list. A
 # source added to the cook, or a header a source newly includes, shows only when

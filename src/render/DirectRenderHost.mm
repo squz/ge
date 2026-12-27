@@ -1368,6 +1368,7 @@ void DirectRenderHost::send(const wire::SessionConfig& cfg) {
 }
 
 void DirectRenderHost::setEventHandler(std::function<void(const SDL_Event&)> h) {
+    h = detail::GestureDispatch::wrap(std::move(h));
     if (i_->sensorTraceOn) {
         auto* impl = i_.get();
         h = [impl, inner = std::move(h)](const SDL_Event& e) {

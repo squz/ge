@@ -1,0 +1,43 @@
+// Copyright 2026 Marcelo Cantos
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <functional>
+#include <utility>
+
+namespace ge {
+
+namespace detail { struct GestureDispatch; }
+
+// A synchronous pointer press or release delivered to RunConfig::onEvent.
+// Bind the action of a specific button or menu item. Invoking the bound
+// callback at startup, on a timer or on another thread does nothing.
+// Pass the gesture by reference through synchronous helpers only.
+class UserGesture final {
+public:
+    UserGesture(const UserGesture&) = delete;
+    UserGesture& operator=(const UserGesture&) = delete;
+
+    static std::function<void()> bind(std::function<void(const UserGesture&)> action) {
+        return [action = std::move(action)] {
+            if (current_ && action) action(*current_);
+        };
+    }
+
+    bool active() const { return current_ == this; }
+
+private:
+    friend struct detail::GestureDispatch;
+
+    // Nesting a non-pointer event must mask an outer gesture. Restore the
+    // previous dispatch on every exit, including an exception in the game.
+    explicit UserGesture(bool pointer)
+        : previous_(std::exchange(current_, pointer ? this : nullptr)) {}
+    ~UserGesture() { current_ = previous_; }
+
+    inline static thread_local const UserGesture* current_ = nullptr;
+    const UserGesture* previous_;
+};
+
+} // namespace ge

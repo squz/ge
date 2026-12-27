@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <doctest.h>
+#include <ge/button.h>
 #include <ge/iap.h>
+#include <ge/sdl_input.h>
+
+#include "render/DirectRenderHost.h"
 
 #include <algorithm>
+#include <type_traits>
 
 namespace iap = ge::iap;
 
@@ -84,14 +89,38 @@ TEST_CASE("iap: buy unknown product returns ok=false") {
     CHECK_FALSE(r2.error.empty());
 }
 
-TEST_CASE("iap: restore fires the callback with ok=true on stub") {
+static_assert(!std::is_default_constructible_v<ge::UserGesture>);
+static_assert(!std::is_copy_constructible_v<ge::UserGesture>);
+static_assert(!std::is_move_constructible_v<ge::UserGesture>);
+
+TEST_CASE("iap: Restore needs a button tap during event dispatch") {
     Reset r;
-    bool fired = false;
-    iap::restore([&](iap::Result res) {
-        fired = true;
-        CHECK(res.ok);
+    int calls = 0;
+    ge::Button button;
+    button.setHitRect({0, 0, 100, 100});
+    button.onFire = ge::UserGesture::bind([&](const ge::UserGesture& gesture) {
+        iap::Operation answer = 0;
+        const auto op = iap::restore(gesture, [&](iap::Result res) {
+            ++calls;
+            CHECK(res.ok);
+            answer = res.op;
+        });
+        CHECK(answer == op);
     });
-    CHECK(fired);
+    const auto dispatch = ge::detail::GestureDispatch::wrap([&](const SDL_Event& e) {
+        if (auto pointer = ge::input::fromSdl(e, {100, 100})) button.handleEvent(*pointer);
+    });
+    button.onFire(); // startup
+    SDL_Event e{};
+    e.tfinger.type = SDL_EVENT_FINGER_DOWN;
+    e.tfinger.x = e.tfinger.y = 0.5f;
+    dispatch(e);
+    CHECK(calls == 0);
+    e.tfinger.type = SDL_EVENT_FINGER_UP;
+    dispatch(e);
+    CHECK(calls == 1);
+    button.onFire(); // deferred
+    CHECK(calls == 1);
 }
 
 TEST_CASE("iap: testing::setOwned controls owned() directly") {
@@ -242,15 +271,54 @@ TEST_CASE("iap::DebugPanel: visibility helpers") {
     CHECK_FALSE(panel.visible);
 }
 
-TEST_CASE("iap::DebugPanel: onForceRestore fires the callback") {
+TEST_CASE("iap::DebugPanel: a custom menu action needs a pointer press or release") {
     Reset r;
-    bool fired = false;
+    int calls = 0;
     iap::DebugPanel panel;
-    panel.onForceRestore([&](iap::Result res) {
-        fired = true;
-        CHECK(res.ok);
+    const auto action = ge::UserGesture::bind([&](const ge::UserGesture& gesture) {
+        panel.onForceRestore(gesture, [&](iap::Result res) {
+            ++calls;
+            CHECK(res.ok);
+        });
     });
-    CHECK(fired);
+    const auto dispatch = ge::detail::GestureDispatch::wrap([&](const SDL_Event&) { action(); });
+    action();
+    SDL_Event e{};
+    e.type = SDL_EVENT_FINGER_CANCELED;
+    dispatch(e);
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    dispatch(e);
+    e.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.which = SDL_TOUCH_MOUSEID;
+    dispatch(e);
+    CHECK(calls == 0);
+    e.button.which = 1;
+    dispatch(e);
+    CHECK(calls == 1);
+    e.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    dispatch(e);
+    CHECK(calls == 2);
+}
+
+TEST_CASE("iap: nested lifecycle dispatch suspends the gesture and restores it on return") {
+    Reset r;
+    bool rejected = false;
+    const auto action = ge::UserGesture::bind([&](const ge::UserGesture& gesture) {
+        const auto nested = ge::detail::GestureDispatch::wrap([&](const SDL_Event&) {
+            iap::restore(gesture, [&](iap::Result res) {
+                rejected = !res.ok && res.error == "gestureRequired";
+            });
+        });
+        SDL_Event background{};
+        background.type = SDL_EVENT_DID_ENTER_BACKGROUND;
+        nested(background);
+        CHECK(gesture.active());
+    });
+    const auto dispatch = ge::detail::GestureDispatch::wrap([&](const SDL_Event&) { action(); });
+    SDL_Event e{};
+    e.type = SDL_EVENT_FINGER_DOWN;
+    dispatch(e);
+    CHECK(rejected);
 }
 
 TEST_CASE("iap stub: undeclared coverage blocks sales and bundle ownership is reversible") {

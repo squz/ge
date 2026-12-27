@@ -40,6 +40,8 @@
 
 #pragma once
 
+#include <ge/UserGesture.h>
+
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -157,11 +159,12 @@ Operation buy(const std::string& id, BuyCallback cb);
 
 // Re-query the platform for previously-purchased non-consumables.
 // Apple App Review requires a visible "Restore Purchases" button —
-// route it to this function. cb fires exactly once after the query
-// completes (or fails or times out); the entitlement cache is updated
+// bind its onFire with UserGesture::bind and pass the gesture here.
+// A gesture outside its dispatch fails with "gestureRequired". Otherwise
+// cb fires once after the query completes, fails or times out. The cache is updated
 // before cb runs. Repeated calls while one is in flight share one store
 // query and all get an answer. Returns the call's Operation id.
-Operation restore(RestoreCallback cb);
+Operation restore(const UserGesture& gesture, RestoreCallback cb);
 
 // Called on the game thread whenever owned() answers change for any reason:
 // a purchase, a purchase approved later (Ask to Buy, a pending payment that
@@ -220,7 +223,7 @@ struct DebugPanel {
 
     // Trigger restore(). Useful for verifying the restore code path
     // on stub before sandbox accounts are wired up.
-    void onForceRestore(RestoreCallback cb = {});
+    void onForceRestore(const UserGesture& gesture, RestoreCallback cb = {});
 };
 
 } // namespace ge::iap

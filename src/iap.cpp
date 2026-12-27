@@ -323,8 +323,12 @@ Operation buy(const std::string& id, BuyCallback cb) {
     return op;
 }
 
-Operation restore(RestoreCallback cb) {
+Operation restore(const UserGesture& gesture, RestoreCallback cb) {
     const Operation op = g_nextOperation++;
+    if (!gesture.active()) {
+        if (cb) cb({.error = "gestureRequired", .op = op});
+        return op;
+    }
     store().restore(op, stamped(op, std::move(cb)));
     return op;
 }
@@ -360,6 +364,8 @@ std::vector<DebugPanel::Row> DebugPanel::rows() const {
 
 void DebugPanel::onRowTap(const std::string& id)        { testing::setOwned(id, !owned(id)); }
 void DebugPanel::onResetAll()                            { testing::clearAll(); }
-void DebugPanel::onForceRestore(RestoreCallback cb)      { restore(std::move(cb)); }
+void DebugPanel::onForceRestore(const UserGesture& gesture, RestoreCallback cb) {
+    restore(gesture, std::move(cb));
+}
 
 } // namespace ge::iap

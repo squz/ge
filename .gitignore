@@ -69,3 +69,6 @@ bin/*/shaderc
 # leaves `make ge/android-init` scaffolding a project whose ./gradlew
 # cannot start. 54 KB plain blob; never was a cook output.
 !**/gradle-wrapper.jar
+
+# Local cv build state
+/.cv/

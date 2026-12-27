@@ -78,12 +78,12 @@ IapDemo::IapDemo() : i_(std::make_shared<Impl>()) {
     i_->restore.id = "iap_restore";
     i_->restore.role = "iap";
     i_->restore.label = "Restore";
-    i_->restore.onFire = [weak] {
+    i_->restore.onFire = ge::UserGesture::bind([weak](const ge::UserGesture& gesture) {
         auto m = weak.lock();
         if (!m || m->busy) return;
         m->busy = true;
         SPDLOG_INFO("tiltbuggy: Restore tapped — ge::iap::restore()");
-        ge::iap::restore([weak](ge::iap::Result r) {
+        ge::iap::restore(gesture, [weak](ge::iap::Result r) {
             auto m = weak.lock();
             if (!m) return;
             m->busy = false;
@@ -92,7 +92,7 @@ IapDemo::IapDemo() : i_(std::make_shared<Impl>()) {
                         kProduct, ge::iap::owned(kProduct));
             m->redraw();
         });
-    };
+    });
 }
 
 IapDemo::~IapDemo() = default;

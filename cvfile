@@ -1,0 +1,4 @@
+!gate: bullseye
+
+!bullseye:
+    make bullseye

@@ -1421,14 +1421,22 @@ buyButton.onFire = [] {
         if (r.ok) celebrate();
     });
 };
-restoreButton.onFire = [] {
-    ge::iap::restore([](auto){ });
-};
+restoreButton.onFire = ge::UserGesture::bind([](const ge::UserGesture& gesture) {
+    ge::iap::restore(gesture, [](ge::iap::Result) {});
+});
 ```
 
 Never call `restore()` at launch. Call it only when the player taps Restore
 Purchases. Catalogue registration reconciles ownership silently. On iOS,
 explicit restore calls `AppStore.sync()`, which can ask for the Apple password.
+
+Bind only the Restore action. The same adapter works for a custom menu's
+`std::function<void()>`. GE invokes the bound action only during synchronous
+finger or mouse down/up dispatch to `RunConfig::onEvent`. Forward the gesture
+by const reference through helpers, including `DebugPanel::onForceRestore`.
+Never retain it or defer the call. The completion callback can still run later.
+GE cannot tell which control a tap targeted or distinguish injected pointer
+events from physical input.
 
 **Backend selection** at process startup from `IAP_MODE`:
 
