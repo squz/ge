@@ -4,6 +4,14 @@
 # variables, include ge/Module.mk, done. Everything else (link/compile rules,
 # default target, shader compilation, run, clean, depgraph, compile_commands)
 # is inherited.
+#
+# 🎯T276 frame timing on a reserved Tab A9 (debug APK, direct rendering).
+# Run make ge/android-init once, then make ge/android. Within spyder run:
+#   spyder deploy "A9 tablet" android/app/build/outputs/apk/debug/app-debug.apk --bundle-id com.squz.tiltbuggy.dev --env GE_A9=1
+# After window 14 (about 32 s), read spyder log "A9 tablet" --since -40s --regex GE_A9
+# for this PID. Divide total elapsed_ns by total frames and 1e6 for ms/frame.
+# Use windows 1–5 for debug drawing and 7–14 for 300 extra texture runs.
+# Omit startup (0) and the transition (6). No launch flag gives the stock scene.
 
 ge := ../..
 
