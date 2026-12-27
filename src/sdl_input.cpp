@@ -9,7 +9,7 @@ namespace ge::input {
 
 // PointerEvent.pos is in point space (🎯T60).
 //
-// Mouse events: SDL delivers mouse coords in window-point space already.
+// Mouse events: the host delivers mouse coords in window-point space.
 // No pt→pixel conversion — PointerEvent.pos uses them as-is.
 //
 // Finger events: SDL delivers (0..1) normalized coords; we denormalize

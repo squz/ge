@@ -26,12 +26,8 @@ namespace ge::input {
 //
 // `surfaceSizePts` is the render-surface size in points (i.e.
 // `ctx.fullRectInPts().size()`). Finger events use it to denormalize
-// SDL's (0..1) touch coords into pt coords. Mouse events use the SDL
-// window's own point→pixel scaling (queried via `SDL_GetWindowSize` /
-// `SDL_GetWindowSizeInPixels`) and ignore `surfaceSizePts` — mouse
-// coords from SDL_Event are already in window points and are then
-// scaled to pixels to maintain consistency with finger events; on
-// desktop where pixelsPerPt == 1, pixels == points.
+// SDL's (0..1) touch coords into pt coords. The host delivers
+// mouse coordinates in points, so mouse events ignore `surfaceSizePts`.
 //
 // Touch `fingerID` is propagated as-is; mouse synthesises a single
 // virtual finger with `ge::kMouseId`.

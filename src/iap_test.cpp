@@ -8,6 +8,7 @@
 #include <ge/sdl_input.h>
 
 #include "GestureDispatch.h"
+#include "render/PresentRotation.h"
 #include "appchannel_internal.h"
 #include "TouchSource.h"
 
@@ -136,23 +137,30 @@ TEST_CASE("iap: mobile mouse emulation restores exactly once through Button") {
     Reset r;
     int calls = 0;
     ge::Button button;
-    button.setHitRect({0, 0, 100, 100});
+    // Pixel Tablet, 2560 x 1600 at 2 px/pt. TiltBuggy's Restore target.
+    button.setHitRect({1118, 744, 150, 44});
     button.onFire = ge::UserGesture::bind([&](const ge::UserGesture& gesture) {
         iap::restore(gesture, [&](iap::Result res) {
             CHECK(res.ok);
             ++calls;
         });
     });
-    const auto dispatch = ge::detail::GestureDispatch::wrap([&](const SDL_Event& e) {
-        if (auto pointer = ge::input::fromSdl(e, {100, 100})) button.handleEvent(*pointer);
+    const auto deliver = ge::detail::GestureDispatch::wrap([&](const SDL_Event& e) {
+        if (auto pointer = ge::input::fromSdl(e, {1280, 800})) button.handleEvent(*pointer);
     });
+    const auto dispatch = [&](SDL_Event e) {
+        ge::detail::mousePixelsToPoints(e, 2);
+        deliver(e);
+    };
     // SDL_PrivateSendMouseButton queues the emulated finger first on both edges.
     SDL_Event finger{}, mouse{};
     finger.tfinger.windowID = mouse.button.windowID = 1;
     finger.tfinger.touchID = SDL_MOUSE_TOUCHID;
     finger.tfinger.fingerID = mouse.button.button = SDL_BUTTON_LEFT;
-    finger.tfinger.x = finger.tfinger.y = 0.5f;
-    mouse.button.x = mouse.button.y = 50;
+    finger.tfinger.x = 2386.f / 2560;
+    finger.tfinger.y = 1532.f / 1600;
+    mouse.button.x = 2386;
+    mouse.button.y = 1532;
     mouse.button.which = 0; // SDL_GLOBAL_MOUSE_ID
     finger.type = SDL_EVENT_FINGER_DOWN;
     mouse.type = SDL_EVENT_MOUSE_BUTTON_DOWN;

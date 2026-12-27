@@ -189,6 +189,31 @@ TEST_CASE("the side follows gravity, with hysteresis") {
     CHECK(g.update(0, -9.8f) == PresentRotation::BottomRight);      // upside down: keep
 }
 
+TEST_CASE("Android mouse motion and wheel anchors use points before rotation") {
+    SDL_Event m{};
+    m.type = SDL_EVENT_MOUSE_MOTION;
+    m.motion.x = 1800;
+    m.motion.y = 100;
+    m.motion.xrel = 5;
+    m.motion.yrel = -10;
+    d::mousePixelsToPoints(m, 2.5f);
+    d::surfaceToFrameEvent(PresentRotation::BottomLeft, m, 720, 528);
+    CHECK(m.motion.x == 40);
+    CHECK(m.motion.y == 0);
+    CHECK(m.motion.xrel == -4);
+    CHECK(m.motion.yrel == -2);
+
+    SDL_Event w{};
+    w.type = SDL_EVENT_MOUSE_WHEEL;
+    w.wheel.mouse_x = 1800;
+    w.wheel.mouse_y = 100;
+    w.wheel.y = 1;
+    d::mousePixelsToPoints(w, 2.5f);
+    CHECK(w.wheel.mouse_x == 720);
+    CHECK(w.wheel.mouse_y == 40);
+    CHECK(w.wheel.y == 1);
+}
+
 TEST_CASE("pointer and sensor events are rewritten into the frame") {
     SDL_Event e{};
     e.type = SDL_EVENT_FINGER_DOWN;

@@ -265,6 +265,30 @@ inline std::vector<std::uint8_t> surfaceToFramePixels(PresentRotation r, const s
     return out;
 }
 
+// Android SDL window coordinates are pixels. Convert to GE points before
+// rotating or hit-testing. Wheel scroll amounts and normalized fingers
+// have their own units and are independent of display density.
+inline void mousePixelsToPoints(SDL_Event& e, float pixelsPerPt) {
+    if (pixelsPerPt <= 0 || pixelsPerPt == 1) return;
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        e.button.x /= pixelsPerPt;
+        e.button.y /= pixelsPerPt;
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        e.motion.x /= pixelsPerPt;
+        e.motion.y /= pixelsPerPt;
+        e.motion.xrel /= pixelsPerPt;
+        e.motion.yrel /= pixelsPerPt;
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        e.wheel.mouse_x /= pixelsPerPt;
+        e.wheel.mouse_y /= pixelsPerPt;
+        break;
+    }
+}
+
 // Rewrites a pointer or sensor event from surface coordinates into the
 // frame's. winW × winH is the window in the unit SDL uses for mouse events
 // (points). Sensor events must already be in the screen frame. Other events

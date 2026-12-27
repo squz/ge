@@ -765,7 +765,7 @@ struct DirectRenderHost::Impl {
     std::unique_ptr<PresentRotator> rotator;
     SDL_Sensor* gravitySensor = nullptr;
 
-    // The physical window in points (SDL's mouse units).
+    // The physical window in the same points as the converted mouse events.
     la::float2 windowPts() const {
         // 🎯T204.5 A streamed glass's surface, in its points: the space its
         // input arrives in on a host with no window of its own.
@@ -773,6 +773,10 @@ struct DirectRenderHost::Impl {
         int w = 0, h = 0;
         if (SDL_Window* win = sokolCtx ? sokolCtx->window() : nullptr)
             SDL_GetWindowSize(win, &w, &h);
+#if defined(__ANDROID__)
+        const float scale = ctx->pixelsPerPt();
+        if (scale > 0) return {w / scale, h / scale};
+#endif
         return {float(w), float(h)};
     }
     la::float2 streamSurfacePts{0.f, 0.f};
@@ -1690,6 +1694,11 @@ void DirectRenderHost::pumpEvents() {
                 break;
             }
         }
+#if defined(__ANDROID__)
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+            e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_WHEEL)
+            detail::mousePixelsToPoints(e, i_->ctx->pixelsPerPt());
+#endif
         // 🎯T231 The private gravity accelerometer is the host's, not the app's.
         if (e.type == SDL_EVENT_SENSOR_UPDATE && i_->gravitySensor &&
             e.sensor.which == SDL_GetSensorID(i_->gravitySensor)) {
