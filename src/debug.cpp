@@ -20,7 +20,7 @@
 #include <ge/text.h>
 #include <ge/transform.h>
 
-#include "sokol_gfx.h"
+#include "render/GeometryPass.h"
 #include "ge_debug.h"  // sokol-shdc generated; -I via Module.mk
 
 #include <SDL3/SDL_timer.h>
@@ -66,22 +66,18 @@ struct CircleItem {
     int        minVerts;
 };
 
-// ~16k vertices per frame; debug overlays in tiltbuggy / multimaze2 sit far
-// below that. Overflow warns and drops the run rather than corrupting.
-constexpr int   kStreamBufferBytes = 256 * 1024;
 constexpr float kTextPt            = 13.0f;
 constexpr float kFpsMarginPt       = 10.0f;
 // Upper bound on circle() tessellation, so a pathological zoom-in on a tight
 // quality can't ask for thousands of verts.
 constexpr int   kMaxCircleSegments = 256;
 
-// GPU pipelines, stream buffer, and the monospace font are process-global
+// GPU pipelines and the monospace font are process-global
 // on purpose — they live on the shared sokol device and carry no
 // session-varying content.
 struct GpuState {
     sg_pipeline lines  = {};
     sg_pipeline tris   = {};
-    sg_buffer   stream = {};
     bool        ready  = false;
 
     bool    fontTried = false;
@@ -171,15 +167,6 @@ bool ensureState() {
     if (s.ready) return true;
     if (!sg_isvalid()) return false;
 
-    s.stream = sg_make_buffer((sg_buffer_desc){
-        .size  = kStreamBufferBytes,
-        .usage = (sg_buffer_usage){
-            .vertex_buffer = true,
-            .stream_update = true,
-        },
-        .label = "ge.debug.stream",
-    });
-
     sg_pipeline_desc pd{};
     pd.shader = sg_make_shader(ge_debug_shader_desc(sg_query_backend()));
     pd.layout.attrs[ATTR_ge_debug_a_position].format = SG_VERTEXFORMAT_FLOAT3;
@@ -208,20 +195,14 @@ bool ensureState() {
 
 void drawRun(sg_pipeline pipe, const DebugVertex* verts, int count,
              const la::float4x4& mvp) {
-    auto& g = gpu();
-    const int bytes = int(count * sizeof(DebugVertex));
-    sg_range r{ .ptr = verts, .size = size_t(bytes) };
-    const int offset = sg_append_buffer(g.stream, &r);
-    if (sg_query_buffer_overflow(g.stream)) {
-        SPDLOG_WARN("ge::debug: stream buffer overflow ({} bytes)", bytes);
-        return;
-    }
+    const auto slice = ge::detail::stageVertices({verts, size_t(count) * sizeof(DebugVertex)});
+    if (!slice.buffer.id) return;
 
     sg_apply_pipeline(pipe);
 
     sg_bindings b{};
-    b.vertex_buffers[0]        = g.stream;
-    b.vertex_buffer_offsets[0] = offset;
+    b.vertex_buffers[0]        = slice.buffer;
+    b.vertex_buffer_offsets[0] = slice.offset;
     sg_apply_bindings(&b);
 
     vs_params_t vsp;

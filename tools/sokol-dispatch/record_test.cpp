@@ -11,6 +11,10 @@
 #include <ge/CmdStreamSg.h>
 #include <ge/Protocol.h>
 #include <ge/SokolRecord.h>
+#include <ge/debug.h>
+#include <ge/hint_hand.h>
+#include <ge/sprite.h>
+#include "ge_sokol_dispatch.h"
 #include "sokol_gfx.h"
 
 #include <cstdio>
@@ -91,7 +95,37 @@ int main() {
     ge_cmdstream_register_shader_provider(mockMultiBackendShaderDesc);
     CHECK(sokol::registeredShaderProviderCount() >= 1);
 
-    sokol::bindBackend(ge_sokol_bind_dummy());
+    // Observe actual backend calls, below both GE and the wire recorder.
+    static const auto* raw = ge_sokol_bind_dummy();
+    static bool drew = false;
+    static std::vector<uint32_t> uploads;
+    static std::vector<int> offsets;
+    static std::vector<int> drawSizes;
+    ge_sg_api guarded = *raw;
+    guarded.sg_draw = [](int base, int count, int instances) {
+        drew = true;
+        drawSizes.push_back(count);
+        raw->sg_draw(base, count, instances);
+    };
+    guarded.sg_draw_ex = [](int base, int count, int instances, int vertex, int instance) {
+        drew = true;
+        raw->sg_draw_ex(base, count, instances, vertex, instance);
+    };
+    guarded.sg_apply_bindings = [](const sg_bindings* b) {
+        offsets.push_back(b->vertex_buffer_offsets[0]);
+        raw->sg_apply_bindings(b);
+    };
+    guarded.sg_end_pass = [] { raw->sg_end_pass(); drew = false; };
+    guarded.sg_append_buffer = [](sg_buffer buf, const sg_range* data) {
+        CHECK(!drew);
+        return raw->sg_append_buffer(buf, data);
+    };
+    guarded.sg_update_buffer = [](sg_buffer buf, const sg_range* data) {
+        CHECK(!drew);
+        uploads.push_back(buf.id);
+        raw->sg_update_buffer(buf, data);
+    };
+    sokol::bindBackend(&guarded);
     sg_desc sgd{};
     sgd.logger.func = testLog;
     sgd.environment.defaults.color_format = SG_PIXELFORMAT_RGBA8;
@@ -127,6 +161,14 @@ int main() {
     dynBd.size = 1024;
     sg_buffer dynBuf = sg_make_buffer(&dynBd);
     CHECK(dynBuf.id != SG_INVALID_ID);
+
+    // Saved stream data from before the player joined. One buffer is reused,
+    // the other overwritten after the first draw, before its first use.
+    sg_buffer saved = sg_make_buffer(&dynBd);
+    sg_buffer fresh = sg_make_buffer(&dynBd);
+    sg_update_buffer(saved, sg_range{verts, sizeof(verts)});
+    sg_update_buffer(fresh, sg_range{verts, sizeof(verts)});
+    sg_commit();
 
     // Offscreen color attachment image + view
     sg_image_desc offImgD{};
@@ -193,7 +235,7 @@ int main() {
     sg_apply_scissor_rect(0, 0, 256, 256, true);
     sg_apply_pipeline(pip);
     sg_bindings binds{};
-    binds.vertex_buffers[0] = vbuf;
+    binds.vertex_buffers[0] = saved;
     binds.views[0] = eacTexView;
     binds.samplers[0] = smp;
     sg_apply_bindings(&binds);
@@ -213,6 +255,11 @@ int main() {
     sg_apply_bindings(&binds);
     sg_apply_uniforms(0, sg_range{mvp, sizeof(mvp)});
     sg_draw(0, 3, 1);
+    float replacement[9] = {1.f};
+    sg_update_buffer(fresh, sg_range{replacement, sizeof(replacement)});
+    binds.vertex_buffers[0] = fresh;
+    sg_apply_bindings(&binds);
+    sg_draw(0, 3, 1);
     sg_end_pass();
     sg_commit();
 
@@ -221,7 +268,7 @@ int main() {
     CHECK(res1.missingShaderReason.empty());
     CHECK(res1.unsupportedCalls == 0);
     CHECK(res1.passCount == 2);
-    CHECK(res1.drawCalls == 2);
+    CHECK(res1.drawCalls == 3);
     CHECK(!res1.payload.empty());
 
     // Decode and verify SPIR-V shader, resource IDs, EAC→R8 fallback, and offscreen+swap passes!
@@ -233,6 +280,9 @@ int main() {
         bool sawVbuf = false, sawShdSpirv = false, sawPip = false;
         bool sawEacAsR8 = false, sawOffPass = false, sawSwapPass = false;
         int draws = 0;
+        bool inPass = false;
+        std::vector<uint32_t> updates;
+        std::vector<float> firstValues;
     } audit{&playerCache, vbuf.id, shd.id, pip.id, eacImg.id};
 
     bool ok = reader.decode(res1.payload, [](Op op, Reader::Cursor& c, void* u) -> bool {
@@ -246,12 +296,15 @@ int main() {
             return c.ok;
         case Op::FrameEnd:
         case Op::SgEndPass:
+            a->inPass = false;
+            return true;
         case Op::SgCommit:
         case Op::SgResetStateCache:
             return true;
         case Op::SgMakeBuffer: {
             uint32_t id = 0; sg_buffer_desc d{}; std::vector<uint8_t> data;
             if (!readSgMakeBuffer(c, *a->cache, id, d, data)) return false;
+            if (d.usage.stream_update) CHECK(data.empty());
             if (id == a->vbufId) a->sawVbuf = true;
             return true;
         }
@@ -287,11 +340,25 @@ int main() {
             if (id == a->pipId && d.shader.id == a->shdId) a->sawPip = true;
             return true;
         }
+        case Op::SgUpdateBuffer: {
+            CHECK(!a->inPass);
+            uint32_t id = 0;
+            std::span<const uint8_t> data;
+            if (!readSgUpdateBuffer(c, id, data)) return false;
+            CHECK(data.size() == sizeof(verts));
+            a->updates.push_back(id);
+            float value;
+            std::memcpy(&value, data.data(), sizeof(value));
+            a->firstValues.push_back(value);
+            return true;
+        }
         case Op::SgAppendBuffer: {
+            CHECK(!a->inPass);
             uint32_t id = 0; int32_t off = 0; std::span<const uint8_t> data;
             return readSgAppendBuffer(c, id, off, data);
         }
         case Op::SgBeginPass: {
+            a->inPass = true;
             DecodedPass p;
             if (!readSgBeginPass(c, p)) return false;
             if (p.isSwapchain) a->sawSwapPass = true;
@@ -335,7 +402,9 @@ int main() {
     CHECK(audit.sawEacAsR8);
     CHECK(audit.sawOffPass);
     CHECK(audit.sawSwapPass);
-    CHECK(audit.draws == 2);
+    CHECK(audit.draws == 3);
+    CHECK((audit.updates == std::vector<uint32_t>{saved.id, fresh.id}));
+    CHECK((audit.firstValues == std::vector<float>{verts[0], replacement[0]}));
 
     // 2. Warm frame: zero full blobs re-sent!
     sokol::beginFrame(2, 2560, 1600, &serverCache, vkCaps);
@@ -539,6 +608,50 @@ int main() {
         sg_destroy_image(etcImg);
     }
 
+    // A second sprite after a draw used to write into the live stream.
+    // Two passes without a commit must use distinct pages. A real commit
+    // makes them reusable.
+    {
+        uploads.clear();
+        offsets.clear();
+        ge::Sprite sprite;
+        sprite.tex = eacImg;
+        sprite.view = eacTexView;
+        for (int i = 0; i < 3; ++i) {
+            sg_begin_pass(&swapPass);
+            sprite.draw({});
+            sprite.draw({});
+            sg_end_pass();
+            if (i != 0) sg_commit();
+        }
+        CHECK(uploads.size() == 3);
+        CHECK(uploads[0] != uploads[1]);
+        CHECK(uploads[0] == uploads[2]);
+        CHECK(offsets.size() == 6);
+        for (int i = 0; i < 6; ++i)
+            CHECK(offsets[i] == (i % 2) * 6 * sizeof(ge::SpriteVertex));
+
+        // The real pinch shader, debug fill and outline, and surrounding
+        // sprites share one upload. Preserve the order across pipelines.
+        ge::Context ctx(640, 480, ge::DeviceClass::Desktop, ":memory:");
+        ge::debug::internal::bindContext(ctx);
+        ge::hint::Player pinch(ge::hint::Kind::PinchZoom);
+        pinch.update(pinch.duration() / 2);
+        uploads.clear();
+        drawSizes.clear();
+        sg_begin_pass(&swapPass);
+        sprite.draw({});
+        ge::debug::setEnabled(true);
+        ge::debug::box(ctx.fullRectInPts(), ge::debug::kWireColor, ge::debug::kFillColor);
+        ge::debug::setEnabled(false); // omit the font-dependent FPS label
+        ge::debug::flush(ctx, {});
+        ge::hint::drawHand(ctx, pinch, ctx.fullRectInPts());
+        sprite.draw({});
+        sg_end_pass();
+        sg_commit();
+        CHECK(uploads.size() == 1);
+        CHECK((drawSizes == std::vector<int>{6, 6, 8, 6, 6}));
+    }
     sg_shutdown();
     std::printf("PASS: sokol-record-test (dispatch capture, SPIR-V shader pick, EAC->R8 / ASTC8x8 / ETC2 "
                 "fallbacks, player-cap pixelformat queries, missing-shader/texture detect, unsupported guard)\n");

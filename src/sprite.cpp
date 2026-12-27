@@ -3,15 +3,10 @@
 //
 // T38 spike: sokol_gfx port of ge::Sprite + ge::SpriteBatch.
 //
-// One global pipeline (created lazily), one sampler, and one
-// SG_USASTREAM vertex buffer fed via sg_append_buffer. sokol's
-// "one update per frame, many appends per frame" model maps cleanly
-// onto how SpriteBatch streams its per-frame quad-vertex runs.
-
 #include <ge/sprite.h>
 #include <ge/CmdStream.h>
 
-#include "sokol_gfx.h"
+#include "render/GeometryPass.h"
 #include "ge_sprite.h"  // sokol-shdc generated; -I via Module.mk
 #include "sprite_internal.h"
 
@@ -71,26 +66,10 @@ Sprite& Sprite::operator=(Sprite&& o) noexcept {
 
 namespace {
 
-// Per-buffer size of each pooled SG_USASTREAM vertex buffer (~1820
-// quads). All Sprite::draw + SpriteBatch::submit calls in a frame share
-// the pool, appending into the current buffer until it fills, then
-// spilling into the next pooled buffer (🎯T113). A frame that needs
-// more than one buffer's worth grows the pool rather than dropping
-// quads — see drawRun + planSpriteRun.
-constexpr int kStreamBufferBytes = 256 * 1024;
-
 struct State {
     sg_pipeline pipeline = {};
     sg_sampler  sampler  = {};
-    // Pool of per-frame stream buffers. `used[i]` is the byte count
-    // appended to pool[i] so far this frame; `curIdx` is the buffer
-    // currently being filled. The commit listener rewinds both each
-    // frame (sokol independently resets each buffer's own append cursor
-    // on first touch after a commit, so the two stay in lockstep).
-    std::vector<sg_buffer> pool;
-    std::vector<int>       used;
-    std::size_t            curIdx = 0;
-    bool                   ready  = false;
+    bool        ready    = false;
 };
 
 State& globalState() {
@@ -98,46 +77,10 @@ State& globalState() {
     return s;
 }
 
-sg_buffer makeStreamBuffer() {
-    return sg_make_buffer((sg_buffer_desc){
-        .size  = kStreamBufferBytes,
-        .usage = (sg_buffer_usage){
-            .vertex_buffer = true,
-            .stream_update = true,
-        },
-        .label = "ge.sprite.stream",
-    });
-}
-
-// Frame-boundary reset: rewind the pool cursor and zero the per-buffer
-// byte counters so the next frame refills from pool[0]. Registered once
-// via sg_add_commit_listener; fires on every sg_commit (game thread).
-//
-// T175.11 concurrency decision (docs/globals-audit.md, "frame cursor"
-// entry): these per-frame append cursors are process-global while
-// sessions are per-Context. That is SAFE BY SERIALISATION, structurally:
-// sokol_gfx is single-threaded by contract, ge issues every sg_* call on
-// the one game thread (DirectRenderHost owns the loop; sokol's debug
-// validation aborts on cross-thread use), and each frame ends in exactly
-// one sg_commit. Any future in-process multi-world must render sessions
-// sequentially on that thread — under which the cursors remain a
-// per-frame resource, never contended. If that axiom ever changes
-// (parallel session rendering), these cursors must move into a
-// per-session pool BEFORE the second render thread exists.
-void onSpriteCommit(void* userData) {
-    auto& s = *static_cast<State*>(userData);
-    s.curIdx = 0;
-    std::fill(s.used.begin(), s.used.end(), 0);
-}
-
 bool ensureState() {
     auto& s = globalState();
     if (s.ready) return true;
     if (!sg_isvalid()) return false;
-
-    s.pool.push_back(makeStreamBuffer());
-    s.used.push_back(0);
-    s.curIdx = 0;
 
     s.sampler = sg_make_sampler((sg_sampler_desc){
         .min_filter = SG_FILTER_LINEAR,
@@ -165,10 +108,6 @@ bool ensureState() {
     pd.label = "ge.sprite.pipeline";
     s.pipeline = sg_make_pipeline(&pd);
 
-    sg_add_commit_listener((sg_commit_listener){
-        .func = onSpriteCommit, .user_data = &s,
-    });
-
     s.ready = true;
     return true;
 }
@@ -178,11 +117,7 @@ inline la::float2 applyMatrix(const la::float4x4& m, float x, float y) {
     return {v.x, v.y};
 }
 
-// Draw one same-texture run, spreading it across as many pooled stream
-// buffers as it takes so nothing is dropped on overflow (🎯T113). The
-// split is decided by detail::planSpriteRun; this loop just executes it:
-// each step appends a chunk to the current (or next) pooled buffer and
-// issues a draw.
+// Split on whole quads, even when a previous pipeline used part of the page.
 void drawRun(sg_view view, const SpriteVertex* verts, int count,
              const la::float4x4& mvp) {
     if (count <= 0) return;
@@ -190,36 +125,19 @@ void drawRun(sg_view view, const SpriteVertex* verts, int count,
     auto& s = globalState();
 
     constexpr int kVBytes   = int(sizeof(SpriteVertex));
-    const int     fullVerts = kStreamBufferBytes / kVBytes;
-    const int     firstFree = (kStreamBufferBytes - s.used[s.curIdx]) / kVBytes;
+    const int     fullVerts = detail::kGeometryPageBytes / kVBytes;
+    const int     firstFree = detail::freeVertexBytes() / kVBytes;
 
     const SpriteVertex* p = verts;
     for (const auto& step : detail::planSpriteRun(count, firstFree, fullVerts)) {
-        if (step.newBuffer) {
-            ++s.curIdx;
-            if (s.curIdx >= s.pool.size()) {
-                s.pool.push_back(makeStreamBuffer());
-                s.used.push_back(0);
-            }
-        }
-        const sg_buffer buf   = s.pool[s.curIdx];
-        const int       bytes = step.verts * kVBytes;
-        const sg_range  r{ .ptr = p, .size = size_t(bytes) };
-        const int       offset = sg_append_buffer(buf, &r);
-        if (sg_query_buffer_overflow(buf)) {
-            // Unreachable by construction: planSpriteRun sizes every
-            // step to fit its buffer. Loud, not silent, if it ever isn't.
-            SPDLOG_ERROR("ge::sprite: unexpected stream overflow ({} bytes)",
-                         bytes);
-            return;
-        }
-        s.used[s.curIdx] += bytes;
+        const auto slice = detail::stageVertices({p, size_t(step.verts) * kVBytes});
+        if (!slice.buffer.id) return;
 
         sg_apply_pipeline(s.pipeline);
 
         sg_bindings b{};
-        b.vertex_buffers[0]        = buf;
-        b.vertex_buffer_offsets[0] = offset;
+        b.vertex_buffers[0]        = slice.buffer;
+        b.vertex_buffer_offsets[0] = slice.offset;
         b.views[VIEW_s_tex]        = view;
         b.samplers[SMP_s_smp]      = s.sampler;
         sg_apply_bindings(&b);

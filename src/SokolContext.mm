@@ -18,17 +18,12 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 
+#include "render/GeometryPass.h"
 #ifdef GE_SERVER_BUILD
-// 🎯T128.2.2: Server builds route sg_* through the T107 dispatch table +
-// recording layer (Metal or Dummy backend bound in SokolContext ctor).
-#include "sokol_gfx.h"
 #include <ge/SokolRecord.h>
 #include <cstdlib>
 #else
-#define SOKOL_IMPL
-#define SOKOL_METAL
-#include "sokol_gfx.h"
-#include "sokol_log.h"
+extern "C" const ge_sg_api* ge_sokol_bind_metal(void);
 #endif
 
 #include <TargetConditionals.h>
@@ -224,6 +219,8 @@ SokolContext::SokolContext(const SokolConfig& config)
 #ifdef GE_SERVER_BUILD
     ge::cmdstream::sokol::bindBackend(ge_sokol_bind_metal());
     SPDLOG_INFO("SokolContext: dispatch table bound → Metal + SokolRecord (🎯T128.2.2)");
+#else
+    detail::bindGeometryPass(ge_sokol_bind_metal());
 #endif
     sg_setup(&desc);
     if (!sg_isvalid()) {

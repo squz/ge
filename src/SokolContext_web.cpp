@@ -3,11 +3,6 @@
 //
 // 🎯T157: sokol_gfx backend glue for the web build (Emscripten/wasm).
 //
-// WebGL2 via SOKOL_GLES3 with SOKOL_IMPL inline — the Apple single-backend
-// model, not Android's dispatch-shim/.so split (🎯T107): the browser has
-// exactly one backend, so there is nothing to select at runtime. A future
-// WebGPU backend (🎯T157.1) would revisit this the T107 way.
-//
 // This TU is deliberately self-contained (window/canvas + GL context +
 // swapchain pass + readback) so a future SP2S command-stream replayer (browser
 // player, post-🎯T128.2) can sit on it without the DirectRenderHost loop.
@@ -30,10 +25,8 @@
 #include <cstring>
 #include <vector>
 
-#define SOKOL_GLES3
-#define SOKOL_IMPL
-#include "sokol_gfx.h"
-#include "sokol_log.h"
+#include "render/GeometryPass.h"
+extern "C" const ge_sg_api* ge_sokol_bind_web(void);
 
 namespace ge {
 
@@ -127,6 +120,7 @@ SokolContext::SokolContext(const SokolConfig& config) : m(new M) {
     desc.logger.func = sokolLog;
     desc.image_pool_size = 2048; // 🎯T168.2 room for a full tile pyramid (~300 tiles)
     desc.view_pool_size = 4096;
+    detail::bindGeometryPass(ge_sokol_bind_web());
     sg_setup(&desc);
     if (!sg_isvalid()) {
         SPDLOG_ERROR("sg_setup (WebGL2) failed");

@@ -66,8 +66,7 @@ ge/INCLUDES = \
 	$(if $(GE_SERVER),-I$(ge/ASTCENC_DIR)/Source -DGE_HAS_ASTCENC) \
 	$(if $(GE_SERVER),-I$(ge)/vendor/github.com/xiph/opus/include)
 
-# sokol_gfx (vendored single-header — no separate compile step;
-# SokolContext.mm / SokolContext_android.cpp do the SOKOL_IMPL include).
+# The backend translation units under src/render supply SOKOL_IMPL.
 # T38: bgfx/bx/bimg vendor compile retired; the empty ge/BGFX_* shim
 # variables were removed in the 🎯T98 cleanup (an undefined make variable
 # expands to nothing, so any external Makefile that still referenced them
@@ -130,13 +129,10 @@ ge/SRC_BROKERED := $(addprefix $(ge)/,$(GE_SRC_BROKERED))
 # T38: brokered streaming sources still reference bgfx and are not being
 # ported in this phase. Direct-only build for libge.a until the bridge
 # subsystem is ported.
-# 🎯T128.2.2: Server builds route sg_* through the T107 dispatch table +
-# recording layer (Metal + Dummy backends, static linkage inside backend TUs).
+# 🎯T128.2.2: Server builds add recording and a headless backend to the shared dispatch path.
 ge/SRC_SERVER_SOKOL := $(if $(GE_SERVER), \
 	$(ge)/src/SokolRecord.cpp \
-	$(ge)/src/render/SokolBackendMetal_apple.mm \
 	$(ge)/src/render/SokolBackendDummy.c \
-	$(ge)/tools/sokol-dispatch/generated/ge_sokol_dispatch.c \
 	$(ge)/tools/sokol-dispatch/generated/ge_sokol_record_table.c)
 
 # 🎯T218: server builds capture game audio and Opus-encode it for the player.
@@ -610,12 +606,6 @@ $(BUILD_DIR)/ge/vendor/lunasvg/%.o: $(ge/LUNASVG_DIR)/source/%.cpp
 $(BUILD_DIR)/ge/vendor/plutovg/%.o: $(ge/PLUTOVG_DIR)/source/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(ge/PLUTOVG_CFLAGS) -MMD -MP -c $< -o $@
-
-# T38: bgfx / bx / bimg vendor build rules removed. The sokol_gfx single-header
-# is dropped in at #include time by SokolContext.mm (Apple) and
-# SokolContext_android.cpp (Android) via SOKOL_IMPL — no separate static
-# library to build. Include path lives in ge/INCLUDES; vendored at
-# vendor/github.com/floooh/sokol/{sokol_gfx,sokol_log}.h.
 
 # sokol-shdc shader compilation. Parent lists desired `.h` outputs (e.g.
 # in APP_SHADERS) and makes its app depend on them. Pattern rules below

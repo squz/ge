@@ -49,6 +49,8 @@ GE_SRC_COMMON := \
 	src/hint_hand.cpp \
 	src/hint_input.cpp \
 	src/solid.cpp \
+	src/render/GeometryPass.cpp \
+	tools/sokol-dispatch/generated/ge_sokol_dispatch.c \
 	src/Pass.cpp \
 	src/svg.cpp \
 	src/png.cpp \
@@ -96,6 +98,7 @@ GE_SRC_APPLE := \
 	src/DeviceTier_apple.mm \
 	src/MemoryFootprint_apple.mm \
 	src/SokolContext.mm \
+	src/render/SokolBackendMetal_apple.mm \
 	src/render/RefreshRateBoost_apple.mm \
 	src/devupdate_stub.cpp \
 	src/commentary_ears_stub.cpp
@@ -116,11 +119,9 @@ GE_SRC_ANDROID := \
 	src/commentary_ears_android.cpp \
 	src/SokolContext_android.cpp \
 	src/render/RefreshRateBoost_android.cpp \
-	tools/sokol-dispatch/generated/ge_sokol_dispatch.c \
 	tools/vkprobe/ge_vkprobe.c
 
-# 🎯T157 Web (Emscripten/wasm) glue. Single WebGL2 backend, so SOKOL_IMPL is
-# inline in SokolContext_web.cpp (the Apple model — no T107 dispatch shim).
+# 🎯T157 Web (Emscripten/wasm) glue with a single WebGL2 backend.
 # iap/log/audio need no web variant: neither __APPLE__ nor __ANDROID__ is
 # defined, so their cross-platform paths (StubStore, stderr sink → browser
 # console, plain SDL audio) apply.
@@ -129,13 +130,13 @@ GE_SRC_WEB := \
 	src/MemoryFootprint_stub.cpp \
 	src/effects_stub.cpp \
 	src/SokolContext_web.cpp \
+	src/render/SokolBackendWeb.c \
 	src/render/RefreshRateBoost_web.cpp \
 	src/devupdate_stub.cpp \
 	src/commentary_ears_stub.cpp
 # 🎯T107: the sokol IMPL is NOT in libge on Android — it lives in
 # libgesokol-{gles,vk}.so. libge instead links the generated dispatch shim
-# (real sg_* → the table a backend .so installs). Apple keeps SOKOL_IMPL inline
-# in SokolContext.mm (one backend), so GE_SRC_APPLE is unchanged.
+# shared with Metal, WebGL and the recording server.
 # ge_vkprobe.c (compiled WITHOUT GE_VKPROBE_CLI, so no main) is the Vulkan
 # capability probe SokolContext_android calls to pick a backend; it references
 # only vkGetInstanceProcAddr (resolved at the consumer's libmain link).

@@ -10,6 +10,7 @@
 #include <ge/texture.h>
 
 #include "ge_sokol_dispatch.h"
+#include "render/GeometryPass.h"
 #include "ge_sokol_record_hooks.h"
 #include "render/Etc2Decode.h"
 
@@ -902,15 +903,16 @@ void reconcileLiveResourcesLocked(RecorderState& st) {
     for (const auto* b : sortedByOrder(st.buffers)) {
         if (st.emittedBuffers.count(b->id) == 0) {
             sg_buffer_desc d = b->desc;
-            if (!b->data.empty()) {
+            // Stream/dynamic buffers must be created empty. The queued pass
+            // tells us whether to restore this snapshot or a new update wins.
+            if (d.usage.dynamic_update || d.usage.stream_update) {
+                d.data = {};
+                st.buffers.at(b->id).dirtyUpdate = !b->data.empty();
+            } else if (!b->data.empty()) {
                 d.data = {b->data.data(), b->data.size()};
             }
             writeSgMakeBuffer(*st.writer, b->id, d);
             st.emittedBuffers.insert(b->id);
-            const_cast<SavedBuffer*>(b)->dirtyUpdate = false;
-        } else if (b->dirtyUpdate && !b->data.empty()) {
-            writeSgUpdateBuffer(*st.writer, b->id, b->data.data(), b->data.size());
-            const_cast<SavedBuffer*>(b)->dirtyUpdate = false;
         }
     }
     for (const auto* img : sortedByOrder(st.images)) {
@@ -957,7 +959,7 @@ void reconcileLiveResourcesLocked(RecorderState& st) {
 // ── Public C++ API ───────────────────────────────────────────────────────────
 
 void bindBackend(const ge_sg_api* backend) {
-    ge_sokol_set_api(ge_sokol_record_bind(backend));
+    ge::detail::bindGeometryPass(ge_sokol_record_bind(backend));
 }
 
 void setStrictUnsupported(bool strict) {
@@ -1409,6 +1411,11 @@ void ge_sokol_rec_sg_append_buffer(int offset, sg_buffer buf, const sg_range* da
     if (buf.id == SG_INVALID_ID || !data || !data->ptr || data->size == 0) return;
     auto& st = ge::cmdstream::sokol::state();
     std::lock_guard<std::mutex> lk(st.mu);
+    if (auto it = st.buffers.find(buf.id); it != st.buffers.end()) {
+        // An append starts a new stream, superseding any previous update.
+        it->second.data.clear();
+        it->second.dirtyUpdate = false;
+    }
     if (st.frameActive && st.writer) {
         ge::cmdstream::writeSgAppendBuffer(*st.writer, buf.id, offset,
                                            data->ptr, data->size);
@@ -1420,6 +1427,27 @@ void ge_sokol_rec_sg_begin_pass(const sg_pass* pass) {
     auto& st = ge::cmdstream::sokol::state();
     std::lock_guard<std::mutex> lk(st.mu);
     if (st.frameActive && st.writer) {
+        // A cold join or an out-of-frame update can leave saved bytes.
+        // Resolve them just before first use, after the pass's own uploads
+        // have cleared dirtyUpdate. Never replay stale pages ahead of a
+        // later pass that will update them itself.
+        auto restore = [&](sg_buffer buffer) {
+            if (!buffer.id) return;
+            auto it = st.buffers.find(buffer.id);
+            if (it == st.buffers.end() || !it->second.dirtyUpdate) return;
+            auto& saved = it->second;
+            ge::cmdstream::writeSgUpdateBuffer(*st.writer, buffer.id, saved.data.data(), saved.data.size());
+            saved.dirtyUpdate = false;
+        };
+        for (const auto& b : ge::detail::passBindings()) {
+            for (auto v : b.vertex_buffers) restore(v);
+            restore(b.index_buffer);
+            for (auto view : b.views) {
+                if (!view.id) continue;
+                if (auto it = st.views.find(view.id); it != st.views.end())
+                    restore(it->second.desc.storage_buffer.buffer);
+            }
+        }
         st.writer->setInPass(true);
         ++st.framePassCount;
         ge::cmdstream::writeSgBeginPass(*st.writer, *pass);

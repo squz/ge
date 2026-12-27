@@ -22,7 +22,7 @@
 
 #include "hint_hand_art.h"
 
-#include "sokol_gfx.h"
+#include "render/GeometryPass.h"
 #include "ge_hint.h"  // sokol-shdc generated; -I via Module.mk
 
 #include <spdlog/spdlog.h>
@@ -62,7 +62,6 @@ constexpr int kMaxCaps = 24;  // must match u_caps_* array size in ge_hint.glsl
 struct State {
     sg_shader   shader = {};
     sg_pipeline pip    = {};
-    sg_buffer   stream = {};
     bool        ready  = false;
 };
 
@@ -75,13 +74,6 @@ bool ensureState() {
     auto& s = st();
     if (s.ready) return true;
     if (!sg_isvalid()) return false;
-
-    sg_buffer_desc bd{};
-    bd.usage.vertex_buffer = true;
-    bd.usage.stream_update = true;
-    bd.size                = 4096;
-    bd.label               = "ge.hint.stream";
-    s.stream               = sg_make_buffer(&bd);
 
     s.shader = sg_make_shader(hint_shader_desc(sg_query_backend()));
     if (s.shader.id == SG_INVALID_ID) {
@@ -375,17 +367,13 @@ void drawHand(const Context& ctx, const Player& player, const Rect& areaPts) {
     const float quad[12] = {lo.x, lo.y, hi.x, lo.y, hi.x, hi.y,
                             lo.x, lo.y, hi.x, hi.y, lo.x, hi.y};
     auto& s = st();
-    sg_range vr{quad, sizeof(quad)};
-    int      offset = sg_append_buffer(s.stream, &vr);
-    if (sg_query_buffer_overflow(s.stream)) {
-        SPDLOG_WARN("ge::hint: vertex stream overflow; hand dropped this frame");
-        return;
-    }
+    const auto slice = ge::detail::stageVertices({quad, sizeof(quad)});
+    if (!slice.buffer.id) return;
 
     sg_apply_pipeline(s.pip);
     sg_bindings b{};
-    b.vertex_buffers[0]        = s.stream;
-    b.vertex_buffer_offsets[0] = offset;
+    b.vertex_buffers[0]        = slice.buffer;
+    b.vertex_buffer_offsets[0] = slice.offset;
     sg_apply_bindings(&b);
 
     // Point space → clip.

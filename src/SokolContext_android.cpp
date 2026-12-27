@@ -55,7 +55,7 @@
 // structs (sg_environment / sg_swapchain) carry every backend's substruct
 // unconditionally, so this TU fills sc.gl.* OR sc.vulkan.* freely. No SOKOL_IMPL.
 #define SOKOL_GLES3
-#include "sokol_gfx.h"
+#include "render/GeometryPass.h"
 #include "sokol_log.h"
 #include "ge_sokol_dispatch.h"   // ge_sg_api, ge_sokol_set_api (libge shim)
 
@@ -165,7 +165,7 @@ struct GlesM final : SokolContext::M {
         desc.logger.func = sokolLog;
         desc.image_pool_size = 2048; // 🎯T168.2 room for a full tile pyramid (~300 tiles)
         desc.view_pool_size = 4096;
-        ge_sokol_set_api(ge_sokol_bind_gles());
+        detail::bindGeometryPass(ge_sokol_bind_gles());
         sg_setup(&desc);
         if (!sg_isvalid()) { SPDLOG_ERROR("sg_setup (GLES) failed"); return false; }
 
@@ -333,7 +333,7 @@ struct VkM final : SokolContext::M {
         desc.logger.func = sokolLog;
         desc.image_pool_size = 2048; // 🎯T168.2 room for a full tile pyramid (~300 tiles)
         desc.view_pool_size = 4096;
-        ge_sokol_set_api(ge_sokol_bind_vk());
+        detail::bindGeometryPass(ge_sokol_bind_vk());
         sg_setup(&desc);
         if (!sg_isvalid()) { SPDLOG_ERROR("sg_setup (Vulkan) failed"); return false; }
 

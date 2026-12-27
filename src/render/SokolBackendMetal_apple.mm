@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // 🎯T128.2.2: macOS Metal sokol_gfx backend bound through the T107 dispatch
-// table (GE_SERVER_BUILD). All sg_* implementations are static-linkage inside
+// table in both direct and server builds. All sg_* implementations are static-linkage inside
 // this TU so they never collide with ge_sokol_dispatch.c's exported sg_*
 // forwarders.
 
