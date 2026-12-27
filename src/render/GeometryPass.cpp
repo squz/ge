@@ -7,8 +7,8 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
-#include <cassert>
 #include <climits>
+#include <exception>
 #include <functional>
 #include <string>
 #include <vector>
@@ -20,9 +20,16 @@ namespace {
 // (including raw game draws, scissor changes and resource destruction).
 // Resource creation and game buffer writes still run immediately, while
 // there is no open GPU pass. All pointer arguments to queued calls are owned.
+// sg_append_buffer rounds each append up to a multiple of four bytes.
+constexpr size_t kAppendAlignment = 4;
+size_t appendSize(size_t bytes) {
+    return (bytes + kAppendAlignment - 1) & ~(kAppendAlignment - 1);
+}
+
 struct Page {
     sg_buffer buffer{};
     size_t capacity = 0;
+    size_t submitted = 0; // Sokol's four-byte-aligned append cursor
     std::vector<uint8_t> bytes;
 };
 
@@ -34,9 +41,10 @@ struct PassQueue {
     std::vector<sg_bindings> bindings;
     std::vector<uint8_t> uniforms;
     std::vector<Page> pages;
-    size_t first = 0; // pages below first were submitted since the last commit
+    size_t first = 0; // first page this pass can append to
     size_t end = 0;
     bool listening = false;
+    bool reportedOutsidePass = false;
 };
 
 PassQueue q;
@@ -45,6 +53,7 @@ const ge_sg_api* next;
 void rewindPages(void*) {
     // An offscreen pass can be followed by another render without a commit.
     // Only sokol knows when we may reuse the buffers.
+    for (size_t i = 0; i < q.end; ++i) q.pages[i].submitted = 0;
     q.first = q.end = 0;
 }
 
@@ -54,8 +63,15 @@ void ordered(Args... args) {
     q.commands.emplace_back([=] { (next->*fn)(args...); });
 }
 
+// These void calls have no error return. Continuing after a contract
+// violation would submit a different frame even with validation disabled.
+[[noreturn]] void invalidPass(const char* reason) {
+    SPDLOG_CRITICAL("Invalid geometry pass: {}", reason);
+    std::terminate();
+}
+
 void begin(const sg_pass* pass) {
-    assert(!q.active);
+    if (q.active) invalidPass("cannot begin a nested pass");
     q.active = true;
     q.desc = *pass;
     q.label = pass->label ? pass->label : "";
@@ -63,15 +79,21 @@ void begin(const sg_pass* pass) {
 }
 
 void end() {
-    assert(q.active);
+    if (!q.active) invalidPass("end without begin");
     q.active = false;
     for (size_t i = q.first; i < q.end; ++i) {
         auto& page = q.pages[i];
+        if (page.bytes.empty()) continue;
+        // One contiguous upload per touched page, always before the first
+        // draw. Further passes can use the tail without consuming a handle.
         const sg_range data{page.bytes.data(), page.bytes.size()};
-        next->sg_update_buffer(page.buffer, &data);
+        const int offset = next->sg_append_buffer(page.buffer, &data);
+        if (offset != int(page.submitted) || next->sg_query_buffer_overflow(page.buffer))
+            invalidPass("geometry append did not match reserved range");
+        page.submitted += appendSize(data.size);
         page.bytes.clear();
     }
-    q.first = q.end;
+    if (q.end) q.first = q.end - 1;
     next->sg_begin_pass(&q.desc);
     for (auto& command : q.commands) command();
     next->sg_end_pass();
@@ -106,12 +128,19 @@ std::span<const sg_bindings> passBindings() { return q.bindings; }
 int freeVertexBytes() {
     if (q.first == q.end) return kGeometryPageBytes;
     const auto& page = q.pages[q.end - 1];
-    return int(page.capacity - page.bytes.size());
+    return int(page.capacity - page.submitted - page.bytes.size());
 }
 
 VertexSlice stageVertices(sg_range vertices) {
-    if (!q.active || !vertices.size || vertices.size > INT_MAX) {
-        SPDLOG_ERROR("Invalid geometry submission ({} bytes, pass active={})", vertices.size, q.active);
+    if (!q.active) {
+        if (!q.reportedOutsidePass) {
+            SPDLOG_ERROR("Geometry submitted outside a pass. Further occurrences suppressed until shutdown.");
+            q.reportedOutsidePass = true;
+        }
+        return {};
+    }
+    if (!vertices.size || vertices.size > INT_MAX - (kAppendAlignment - 1)) {
+        SPDLOG_ERROR("Invalid geometry submission ({} bytes)", vertices.size);
         return {};
     }
     if (!q.listening) {
@@ -127,7 +156,7 @@ VertexSlice stageVertices(sg_range vertices) {
         if (page.capacity < vertices.size) {
             if (page.buffer.id) next->sg_destroy_buffer(page.buffer);
             sg_buffer_desc desc{};
-            desc.size = std::max(size_t(kGeometryPageBytes), vertices.size);
+            desc.size = std::max(size_t(kGeometryPageBytes), appendSize(vertices.size));
             desc.usage.vertex_buffer = true;
             desc.usage.stream_update = true;
             desc.label = "ge.geometry";
@@ -143,7 +172,7 @@ VertexSlice stageVertices(sg_range vertices) {
         ++q.end;
     }
     auto& page = q.pages[q.end - 1];
-    const int offset = int(page.bytes.size());
+    const int offset = int(page.submitted + page.bytes.size());
     const auto* bytes = static_cast<const uint8_t*>(vertices.ptr);
     page.bytes.insert(page.bytes.end(), bytes, bytes + vertices.size);
     return {page.buffer, offset};
@@ -156,17 +185,24 @@ void bindGeometryPass(const ge_sg_api* backend) {
     api.sg_shutdown = [] { q = {}; next->sg_shutdown(); };
     api.sg_begin_pass = begin;
     api.sg_end_pass = end;
+    api.sg_commit = [] {
+        if (q.active) invalidPass("commit before end");
+        next->sg_commit();
+    };
     // A whole-buffer replacement cannot move ahead of an earlier reader.
     // Fail visibly instead of changing the geometry of that draw. Appends
     // are disjoint by construction and retain sokol's own offset handling.
     api.sg_update_buffer = [](sg_buffer buffer, const sg_range* data) {
         for (const auto& b : q.bindings) {
             auto same = [buffer](sg_buffer id) { return id.id == buffer.id; };
-            if (same(b.index_buffer) || std::any_of(std::begin(b.vertex_buffers), std::end(b.vertex_buffers), same)) {
-                SPDLOG_ERROR("Buffer {} updated after binding in the same pass", buffer.id);
-                assert(false && "update the buffer before binding it");
-                return;
-            }
+            auto reads = [same](sg_view v) {
+                return v.id && next->sg_query_view_type(v) == SG_VIEWTYPE_STORAGEBUFFER &&
+                       same(next->sg_query_view_buffer(v));
+            };
+            if (same(b.index_buffer) ||
+                std::any_of(std::begin(b.vertex_buffers), std::end(b.vertex_buffers), same) ||
+                std::any_of(std::begin(b.views), std::end(b.views), reads))
+                invalidPass("update the buffer before binding it in this pass");
         }
         next->sg_update_buffer(buffer, data);
     };

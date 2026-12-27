@@ -118,6 +118,7 @@ int main() {
     guarded.sg_end_pass = [] { raw->sg_end_pass(); drew = false; };
     guarded.sg_append_buffer = [](sg_buffer buf, const sg_range* data) {
         CHECK(!drew);
+        uploads.push_back(buf.id);
         return raw->sg_append_buffer(buf, data);
     };
     guarded.sg_update_buffer = [](sg_buffer buf, const sg_range* data) {
@@ -250,6 +251,10 @@ int main() {
     swapPass.swapchain.sample_count = 1;
     swapPass.swapchain.color_format = SG_PIXELFORMAT_RGBA8;
     swapPass.swapchain.depth_format = SG_PIXELFORMAT_NONE;
+    // The offscreen pass already read the restored bytes. This replacement
+    // must be visible to the swapchain pass on this very wire frame.
+    float later[9] = {2.f};
+    sg_update_buffer(saved, sg_range{later, sizeof(later)});
     sg_begin_pass(&swapPass);
     sg_apply_pipeline(pip);
     sg_apply_bindings(&binds);
@@ -283,9 +288,14 @@ int main() {
         bool inPass = false;
         std::vector<uint32_t> updates;
         std::vector<float> firstValues;
+        uint32_t savedId = 0;
+        bool recreated = false;
+        float savedValue = -1;
+        std::vector<float> boundValues;
     } audit{&playerCache, vbuf.id, shd.id, pip.id, eacImg.id};
 
-    bool ok = reader.decode(res1.payload, [](Op op, Reader::Cursor& c, void* u) -> bool {
+    audit.savedId = saved.id;
+    auto decode = [](Op op, Reader::Cursor& c, void* u) -> bool {
         auto* a = static_cast<Audit*>(u);
         switch (op) {
         case Op::Blob:
@@ -305,9 +315,17 @@ int main() {
             uint32_t id = 0; sg_buffer_desc d{}; std::vector<uint8_t> data;
             if (!readSgMakeBuffer(c, *a->cache, id, d, data)) return false;
             if (d.usage.stream_update) CHECK(data.empty());
+            if (id == a->savedId && a->sawOffPass) {
+                CHECK(!a->inPass);
+                a->recreated = true;
+                a->savedValue = -1;
+            }
             if (id == a->vbufId) a->sawVbuf = true;
             return true;
         }
+        case Op::SgDestroyBuffer:
+            CHECK(!a->inPass && c.u32() == a->savedId);
+            return c.ok;
         case Op::SgMakeImage: {
             uint32_t id = 0; sg_image_desc d{}; std::vector<std::vector<uint8_t>> mips;
             if (!readSgMakeImage(c, *a->cache, id, d, mips)) return false;
@@ -350,12 +368,18 @@ int main() {
             float value;
             std::memcpy(&value, data.data(), sizeof(value));
             a->firstValues.push_back(value);
+            if (id == a->savedId) a->savedValue = value;
             return true;
         }
         case Op::SgAppendBuffer: {
             CHECK(!a->inPass);
             uint32_t id = 0; int32_t off = 0; std::span<const uint8_t> data;
-            return readSgAppendBuffer(c, id, off, data);
+            if (!readSgAppendBuffer(c, id, off, data)) return false;
+            if (id == a->savedId) {
+                CHECK(a->recreated && off == 0 && data.size() == sizeof(verts));
+                std::memcpy(&a->savedValue, data.data(), sizeof(float));
+            }
+            return true;
         }
         case Op::SgBeginPass: {
             a->inPass = true;
@@ -378,7 +402,9 @@ int main() {
             return c.ok;
         case Op::SgApplyBindings: {
             sg_bindings b{};
-            return readSgApplyBindings(c, b);
+            if (!readSgApplyBindings(c, b)) return false;
+            if (b.vertex_buffers[0].id == a->savedId) a->boundValues.push_back(a->savedValue);
+            return true;
         }
         case Op::SgApplyUniforms: {
             uint8_t slot; std::span<const uint8_t> data;
@@ -393,9 +419,9 @@ int main() {
         default:
             return false;
         }
-    }, &audit);
+    };
 
-    CHECK(ok);
+    CHECK(reader.decode(res1.payload, decode, &audit));
     CHECK(audit.sawVbuf);
     CHECK(audit.sawShdSpirv);
     CHECK(audit.sawPip);
@@ -404,10 +430,12 @@ int main() {
     CHECK(audit.sawSwapPass);
     CHECK(audit.draws == 3);
     CHECK((audit.updates == std::vector<uint32_t>{saved.id, fresh.id}));
+    CHECK((audit.boundValues == std::vector<float>{verts[0], later[0]}));
     CHECK((audit.firstValues == std::vector<float>{verts[0], replacement[0]}));
 
     // 2. Warm frame: zero full blobs re-sent!
     sokol::beginFrame(2, 2560, 1600, &serverCache, vkCaps);
+    binds.vertex_buffers[0] = saved;
     sg_begin_pass(&swapPass);
     sg_apply_pipeline(pip);
     sg_apply_bindings(&binds);
@@ -419,6 +447,13 @@ int main() {
     CHECK(!res2.coldFrame);
     CHECK(res2.stats.fullBlobCount == 0);
     CHECK(res2.drawCalls == 1);
+    // A player dropping the previous frame skips its appends. It still
+    // needs the latest value before the next draw, without another make.
+    Audit warm{&playerCache, vbuf.id, shd.id, pip.id, eacImg.id};
+    warm.savedId = saved.id;
+    CHECK(reader.decode(res2.payload, decode, &warm));
+    CHECK((warm.updates == std::vector<uint32_t>{saved.id}));
+    CHECK((warm.boundValues == std::vector<float>{later[0]}));
 
     // 3. Missing shader backend (WebGPU) → missingShaderReason populated (triggers H.264 fallback)!
     sokol::resetSession();
@@ -609,8 +644,7 @@ int main() {
     }
 
     // A second sprite after a draw used to write into the live stream.
-    // Two passes without a commit must use distinct pages. A real commit
-    // makes them reusable.
+    // Two passes must use disjoint ranges. A real commit rewinds the page.
     {
         uploads.clear();
         offsets.clear();
@@ -625,11 +659,11 @@ int main() {
             if (i != 0) sg_commit();
         }
         CHECK(uploads.size() == 3);
-        CHECK(uploads[0] != uploads[1]);
+        CHECK(uploads[0] == uploads[1]);
         CHECK(uploads[0] == uploads[2]);
         CHECK(offsets.size() == 6);
         for (int i = 0; i < 6; ++i)
-            CHECK(offsets[i] == (i % 2) * 6 * sizeof(ge::SpriteVertex));
+            CHECK(offsets[i] == (i % 4) * 6 * sizeof(ge::SpriteVertex));
 
         // The real pinch shader, debug fill and outline, and surrounding
         // sprites share one upload. Preserve the order across pipelines.

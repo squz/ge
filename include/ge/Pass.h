@@ -19,6 +19,20 @@
 // the render host so the platform-specific drawable / commit / present logic
 // stays in the host, not duplicated here). Exactly one swapchain Pass per frame.
 //
+// GE defers sg_begin_pass until sg_end_pass (normally the Pass destructor).
+// At that point it uploads staged geometry, begins the backend pass and
+// replays draws, dispatches, state (including bindings and uniforms), debug
+// groups, image updates, cache resets and sg_destroy_* calls in order.
+//
+// Other calls execute immediately, before the backend pass begins. In
+// particular, sg_make_*, sg_query_*, sg_append_buffer and sg_update_buffer
+// see the backend as it stands, without queued commands. Use the offsets
+// returned by appends. Replace a buffer before its first binding in a pass,
+// including bindings through a storage view. Leave low-level resource
+// lifecycle operations (alloc/init/fail/uninit/dealloc) outside the pass.
+// A late replacement, nested begin, unmatched end or commit inside a pass
+// is a fatal programming error even in release builds.
+//
 // This header names no rendering backend in its *includes* — `sg_pass` is only
 // forward-declared, so SessionHost.h (which returns a Pass from
 // Context::swapchainPass) doesn't drag sokol_gfx.h across the public surface.
