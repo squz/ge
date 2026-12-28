@@ -9,6 +9,11 @@
 #   {"v":1,"alias":"upload","password":"…","p12_b64":"…"}
 # PKCS12 password is generated at mint; humans do not type it.
 #
+# No secret goes on a command line: `ps` shows every argument to every
+# user on the machine. Passwords reach keytool through the environment
+# (`-storepass:env`), the envelope reaches python and `security` on
+# stdin. tools/test_android_upload_keychain_argv.py holds that line.
+#
 # Gradle cannot read the keychain. `export` writes a 0600 temp PKCS12
 # and prints shell assignments; the caller wipes the file.
 #
@@ -132,7 +137,7 @@ cmd_mint() {
   [[ -n "$ST" ]] && dname+=", ST=${ST}"
   [[ -n "$C" ]]  && dname+=", C=${C}"
 
-  keytool -genkeypair \
+  PLAY_UPLOAD_PASS="$password" keytool -genkeypair \
     -v \
     -keystore "$tmp" \
     -alias "$ALIAS" \
@@ -140,13 +145,14 @@ cmd_mint() {
     -keysize 2048 \
     -validity "$VALIDITY_DAYS" \
     -storetype PKCS12 \
-    -storepass "$password" \
-    -keypass "$password" \
+    -storepass:env PLAY_UPLOAD_PASS \
+    -keypass:env PLAY_UPLOAD_PASS \
     -dname "$dname"
 
-  payload="$(python3 - "$tmp" "$password" "$ALIAS" <<'PY'
-import base64, json, sys
-path, password, alias = sys.argv[1], sys.argv[2], sys.argv[3]
+  payload="$(PLAY_UPLOAD_PASS="$password" python3 - "$tmp" "$ALIAS" <<'PY'
+import base64, json, os, sys
+path, alias = sys.argv[1], sys.argv[2]
+password = os.environ["PLAY_UPLOAD_PASS"]
 with open(path, "rb") as fh:
     p12 = fh.read()
 sys.stdout.write(json.dumps({
@@ -161,13 +167,21 @@ PY
   if item_exists; then
     security delete-generic-password -s "$SERVICE" -a "$ACCOUNT" >/dev/null
   fi
-  security add-generic-password \
-    -s "$SERVICE" \
-    -a "$ACCOUNT" \
-    -l "Play upload ($ACCOUNT)" \
-    -w "$payload" \
-    -T /usr/bin/security \
-    -U
+  # `security -i` reads the command from stdin, so the envelope (password
+  # and private key) is never an argument. Its parser has shell-like
+  # quoting; refuse the characters that would break out of it.
+  local q="'"
+  if [[ "$payload" == *"$q"* || "$payload" == *\\* || "$payload" == *$'\n'* ]]; then
+    echo "error: upload-key envelope has a quote, backslash or newline (check ANDROID_KEY_ALIAS)" >&2
+    exit 1
+  fi
+  if [[ "$SERVICE$ACCOUNT" == *[\"\'\\]* || "$SERVICE$ACCOUNT" == *$'\n'* ]]; then
+    echo "error: keychain service and account must not hold quotes, backslashes or newlines" >&2
+    exit 1
+  fi
+  printf 'add-generic-password -s "%s" -a "%s" -l "Play upload (%s)" -T /usr/bin/security -U -w %s%s%s\n' \
+    "$SERVICE" "$ACCOUNT" "$ACCOUNT" "$q" "$payload" "$q" \
+    | security -i
 
   echo
   echo "Stored Play upload key in keychain:"
@@ -176,10 +190,10 @@ PY
   echo "  alias:   $ALIAS"
   echo
   echo "SHA-256 fingerprint (record next to the keychain item / Play Console):"
-  keytool -list -v \
+  PLAY_UPLOAD_PASS="$password" keytool -list -v \
     -keystore "$tmp" \
     -alias "$ALIAS" \
-    -storepass "$password" 2>/dev/null \
+    -storepass:env PLAY_UPLOAD_PASS 2>/dev/null \
     | grep -E 'SHA256:|SHA1:|Alias name:|Valid from:' || true
   echo
   echo "Next steps:"
@@ -203,7 +217,7 @@ cmd_export() {
   parsed="$(
     SERVICE="$SERVICE" ACCOUNT="$ACCOUNT" python3 -c '
 import base64, json, os, sys
-dest, raw = sys.argv[1], sys.argv[2]
+dest, raw = sys.argv[1], sys.stdin.read()
 service, account = os.environ["SERVICE"], os.environ["ACCOUNT"]
 try:
     data = json.loads(raw)
@@ -222,7 +236,7 @@ with open(dest, "wb") as fh:
 os.chmod(dest, 0o600)
 sys.stdout.write(data["password"] + "\n")
 sys.stdout.write(data.get("alias", "upload") + "\n")
-' "$dest" "$payload"
+' "$dest" <<<"$payload"
   )"
   password="$(printf '%s\n' "$parsed" | sed -n '1p')"
   alias="$(printf '%s\n' "$parsed" | sed -n '2p')"
@@ -246,7 +260,7 @@ cmd_fingerprint() {
   keytool -list -v \
     -keystore "$tmp" \
     -alias "$ANDROID_KEY_ALIAS" \
-    -storepass "$ANDROID_KEYSTORE_PASSWORD" 2>/dev/null \
+    -storepass:env ANDROID_KEYSTORE_PASSWORD 2>/dev/null \
     | grep -E 'SHA256:|SHA1:|Alias name:|Valid from:' || true
 }
 
