@@ -15,6 +15,7 @@
 #include <ge/hint_hand.h>
 #include <ge/sprite.h>
 #include "ge_sokol_dispatch.h"
+#include "ge_sokol_record_hooks.h"
 #include "sokol_gfx.h"
 
 #include <cstdio>
@@ -52,6 +53,9 @@ const sg_shader_desc* mockMultiBackendShaderDesc(sg_backend b) {
         d.views[0].texture.stage = SG_SHADERSTAGE_FRAGMENT;
         d.views[0].texture.image_type = SG_IMAGETYPE_2D;
         d.views[0].texture.sample_type = SG_IMAGESAMPLETYPE_FLOAT;
+        d.views[1].storage_buffer.stage = SG_SHADERSTAGE_FRAGMENT;
+        d.views[1].storage_buffer.readonly = true;
+        d.views[1].storage_buffer.spirv_set1_binding_n = 2;
         d.samplers[0].stage = SG_SHADERSTAGE_FRAGMENT;
         d.samplers[0].sampler_type = SG_SAMPLERTYPE_FILTERING;
         d.texture_sampler_pairs[0].stage = SG_SHADERSTAGE_FRAGMENT;
@@ -160,7 +164,13 @@ int main() {
     dynBd.usage.vertex_buffer = true;
     dynBd.usage.stream_update = true;
     dynBd.size = 1024;
-    sg_buffer dynBuf = sg_make_buffer(&dynBd);
+    auto storageDesc = dynBd;
+    storageDesc.usage.storage_buffer = true;
+    sg_buffer dynBuf = sg_make_buffer(&storageDesc);
+    sg_view_desc storage{};
+    storage.storage_buffer.buffer = dynBuf;
+    sg_view storageView = sg_make_view(&storage);
+    sg_update_buffer(dynBuf, sg_range{verts, sizeof(verts)});
     CHECK(dynBuf.id != SG_INVALID_ID);
 
     // Saved stream data from before the player joined. One buffer is reused,
@@ -225,9 +235,13 @@ int main() {
 
     Cache serverCache;
     sokol::beginFrame(1, 2560, 1600, &serverCache, vkCaps);
-
-    const int off = sg_append_buffer(dynBuf, sg_range{verts, sizeof(verts)});
-    CHECK(off == 0);
+    // Exercise stale handles at the recorder boundary without passing them to sokol.
+    const sg_range stale{verts, sizeof(verts)};
+    ge_sokol_rec_sg_update_buffer({UINT32_MAX}, &stale);
+    ge_sokol_rec_sg_append_buffer(0, {UINT32_MAX}, &stale);
+    sg_image_data staleImage{};
+    staleImage.mip_levels[0] = stale;
+    ge_sokol_rec_sg_update_image({UINT32_MAX}, &staleImage);
 
     sg_pass offPass{};
     offPass.attachments.colors[0] = offColView;
@@ -238,6 +252,7 @@ int main() {
     sg_bindings binds{};
     binds.vertex_buffers[0] = saved;
     binds.views[0] = eacTexView;
+    binds.views[1] = storageView;
     binds.samplers[0] = smp;
     sg_apply_bindings(&binds);
     float mvp[16] = {1.f};
@@ -255,6 +270,11 @@ int main() {
     // must be visible to the swapchain pass on this very wire frame.
     float later[9] = {2.f};
     sg_update_buffer(saved, sg_range{later, sizeof(later)});
+    // 🎯T285: the first pass read dynBuf through its storage view only.
+    // Appends start afresh. Both the view and vertex offsets must follow.
+    CHECK(sg_append_buffer(dynBuf, sg_range{later, sizeof(later)}) == 0);
+    const int second = sg_append_buffer(dynBuf, sg_range{verts, sizeof(verts)});
+    CHECK(second == sizeof(later));
     sg_begin_pass(&swapPass);
     sg_apply_pipeline(pip);
     sg_apply_bindings(&binds);
@@ -265,7 +285,12 @@ int main() {
     binds.vertex_buffers[0] = fresh;
     sg_apply_bindings(&binds);
     sg_draw(0, 3, 1);
+    binds.vertex_buffers[0] = dynBuf;
+    binds.vertex_buffer_offsets[0] = second;
+    sg_apply_bindings(&binds);
+    sg_draw(0, 3, 1);
     sg_end_pass();
+    binds.vertex_buffer_offsets[0] = 0;
     sg_commit();
 
     auto res1 = sokol::endFrame();
@@ -273,7 +298,7 @@ int main() {
     CHECK(res1.missingShaderReason.empty());
     CHECK(res1.unsupportedCalls == 0);
     CHECK(res1.passCount == 2);
-    CHECK(res1.drawCalls == 3);
+    CHECK(res1.drawCalls == 4);
     CHECK(!res1.payload.empty());
 
     // Decode and verify SPIR-V shader, resource IDs, EAC→R8 fallback, and offscreen+swap passes!
@@ -292,9 +317,20 @@ int main() {
         bool recreated = false;
         float savedValue = -1;
         std::vector<float> boundValues;
+        uint32_t storageId = 0, storageView = 0;
+        bool hasStorage = false, hasView = false;
+        std::vector<uint8_t> bytes;
+        std::vector<float> storageReads;
+        int vertexOffset = -1;
+        uint32_t image = 0, texture = 0;
+        bool hasImage = false, hasTexture = false, updated = false;
+        uint32_t pixel = 0;
+        std::vector<uint32_t> samples;
     } audit{&playerCache, vbuf.id, shd.id, pip.id, eacImg.id};
 
     audit.savedId = saved.id;
+    audit.storageId = dynBuf.id;
+    audit.storageView = storageView.id;
     auto decode = [](Op op, Reader::Cursor& c, void* u) -> bool {
         auto* a = static_cast<Audit*>(u);
         switch (op) {
@@ -320,15 +356,56 @@ int main() {
                 a->recreated = true;
                 a->savedValue = -1;
             }
+            if (id == a->storageId) {
+                CHECK(!a->hasStorage && d.usage.storage_buffer);
+                a->hasStorage = true;
+                a->bytes.clear();
+            }
             if (id == a->vbufId) a->sawVbuf = true;
             return true;
         }
-        case Op::SgDestroyBuffer:
-            CHECK(!a->inPass && c.u32() == a->savedId);
+        case Op::SgDestroyBuffer: {
+            const auto id = c.u32();
+            CHECK(!a->inPass);
+            if (id == a->storageId) {
+                CHECK(a->hasStorage && !a->hasView);
+                a->hasStorage = false;
+            } else CHECK(id == a->savedId);
             return c.ok;
+        }
+        case Op::SgDestroyView: {
+            const auto id = c.u32();
+            if (id == a->texture) {
+                CHECK(a->hasTexture);
+                a->hasTexture = false;
+            } else {
+                CHECK(id == a->storageView && a->hasView);
+                a->hasView = false;
+            }
+            return c.ok;
+        }
+        case Op::SgDestroyImage:
+            CHECK(c.u32() == a->image && a->hasImage && !a->hasTexture);
+            a->hasImage = false;
+            return c.ok;
+        case Op::SgUpdateImage: {
+            uint32_t id;
+            sg_image_data data{};
+            if (!readSgUpdateImage(c, id, data)) return false;
+            CHECK(id == a->image && a->hasImage && !a->updated);
+            a->updated = true;
+            CHECK(data.mip_levels[0].size == sizeof(a->pixel));
+            std::memcpy(&a->pixel, data.mip_levels[0].ptr, sizeof(a->pixel));
+            return true;
+        }
         case Op::SgMakeImage: {
             uint32_t id = 0; sg_image_desc d{}; std::vector<std::vector<uint8_t>> mips;
             if (!readSgMakeImage(c, *a->cache, id, d, mips)) return false;
+            if (id == a->image) {
+                CHECK(!a->hasImage && d.usage.stream_update && mips.empty());
+                a->hasImage = true;
+                a->updated = false;
+            }
             if (id == a->eacId && d.pixel_format == SG_PIXELFORMAT_R8 &&
                 mips.size() == 1 && mips[0].size() == 16) {
                 a->sawEacAsR8 = true;
@@ -341,7 +418,16 @@ int main() {
         }
         case Op::SgMakeView: {
             uint32_t id = 0; sg_view_desc d{};
-            return readSgMakeView(c, id, d);
+            if (!readSgMakeView(c, id, d)) return false;
+            if (id == a->texture) {
+                CHECK(a->hasImage && !a->hasTexture && d.texture.image.id == a->image);
+                a->hasTexture = true;
+            }
+            if (id == a->storageView) {
+                CHECK(a->hasStorage && !a->hasView && d.storage_buffer.buffer.id == a->storageId);
+                a->hasView = true;
+            }
+            return true;
         }
         case Op::SgMakeShader: {
             uint32_t id = 0; uint8_t wb = 0; OwnedShaderDesc owned;
@@ -364,6 +450,7 @@ int main() {
             std::span<const uint8_t> data;
             if (!readSgUpdateBuffer(c, id, data)) return false;
             CHECK(data.size() == sizeof(verts));
+            if (id == a->storageId) a->bytes.assign(data.begin(), data.end());
             a->updates.push_back(id);
             float value;
             std::memcpy(&value, data.data(), sizeof(value));
@@ -375,6 +462,11 @@ int main() {
             CHECK(!a->inPass);
             uint32_t id = 0; int32_t off = 0; std::span<const uint8_t> data;
             if (!readSgAppendBuffer(c, id, off, data)) return false;
+            CHECK(id != UINT32_MAX);
+            if (id == a->storageId) {
+                CHECK(a->hasStorage && off == int(a->bytes.size()));
+                a->bytes.insert(a->bytes.end(), data.begin(), data.end());
+            }
             if (id == a->savedId) {
                 CHECK(a->recreated && off == 0 && data.size() == sizeof(verts));
                 std::memcpy(&a->savedValue, data.data(), sizeof(float));
@@ -403,6 +495,19 @@ int main() {
         case Op::SgApplyBindings: {
             sg_bindings b{};
             if (!readSgApplyBindings(c, b)) return false;
+            if (a->image) {
+                CHECK(b.views[0].id == a->texture && a->hasTexture && a->updated);
+                a->samples.push_back(a->pixel);
+            }
+            if (a->storageId) {
+                CHECK(b.views[1].id == a->storageView && a->hasView);
+                CHECK(a->bytes.size() >= sizeof(float));
+                float value;
+                std::memcpy(&value, a->bytes.data(), sizeof(value));
+                a->storageReads.push_back(value);
+                if (b.vertex_buffers[0].id == a->storageId)
+                    a->vertexOffset = b.vertex_buffer_offsets[0];
+            }
             if (b.vertex_buffers[0].id == a->savedId) a->boundValues.push_back(a->savedValue);
             return true;
         }
@@ -428,10 +533,14 @@ int main() {
     CHECK(audit.sawEacAsR8);
     CHECK(audit.sawOffPass);
     CHECK(audit.sawSwapPass);
-    CHECK(audit.draws == 3);
-    CHECK((audit.updates == std::vector<uint32_t>{saved.id, fresh.id}));
+    CHECK(audit.draws == 4);
+    CHECK((audit.storageReads == std::vector<float>{verts[0], later[0], later[0], later[0]}));
+    CHECK(audit.vertexOffset == second && audit.bytes.size() == second + sizeof(verts));
+    CHECK(std::memcmp(audit.bytes.data(), later, sizeof(later)) == 0);
+    CHECK(std::memcmp(audit.bytes.data() + second, verts, sizeof(verts)) == 0);
+    CHECK((audit.updates == std::vector<uint32_t>{saved.id, dynBuf.id, fresh.id}));
     CHECK((audit.boundValues == std::vector<float>{verts[0], later[0]}));
-    CHECK((audit.firstValues == std::vector<float>{verts[0], replacement[0]}));
+    CHECK((audit.firstValues == std::vector<float>{verts[0], verts[0], replacement[0]}));
 
     // 2. Warm frame: zero full blobs re-sent!
     sokol::beginFrame(2, 2560, 1600, &serverCache, vkCaps);
@@ -454,6 +563,50 @@ int main() {
     CHECK(reader.decode(res2.payload, decode, &warm));
     CHECK((warm.updates == std::vector<uint32_t>{saved.id}));
     CHECK((warm.boundValues == std::vector<float>{later[0]}));
+
+    // 🎯T284: both initial emission and a warm, out-of-frame update
+    // restore a pixel before the first pass. The next pass sees a new one.
+    sg_image_desc stream{};
+    stream.width = stream.height = 1;
+    stream.pixel_format = SG_PIXELFORMAT_RGBA8;
+    stream.usage.stream_update = true;
+    auto image = sg_make_image(stream);
+    sg_view_desc texture{};
+    texture.texture.image = image;
+    binds.views[0] = sg_make_view(texture);
+    auto upload = [&](uint32_t pixel) {
+        sg_image_data data{};
+        data.mip_levels[0] = {&pixel, sizeof(pixel)};
+        sg_update_image(image, data);
+    };
+    auto draw = [&](const sg_pass& pass) {
+        sg_begin_pass(pass);
+        sg_apply_pipeline(pip);
+        sg_apply_bindings(binds);
+        sg_apply_uniforms(0, sg_range{mvp, sizeof(mvp)});
+        sg_draw(0, 3, 1);
+        sg_end_pass();
+    };
+    for (uint32_t i : {0u, 1u}) {
+        upload(10 + i);
+        sg_commit();
+        sokol::beginFrame(3 + i, 2560, 1600, &serverCache, vkCaps);
+        const sg_image_data empty{};
+        ge_sokol_rec_sg_update_image(image, &empty);
+        draw(offPass);
+        upload(20 + i);
+        draw(swapPass);
+        sg_commit();
+        auto frame = sokol::endFrame();
+        Audit pixels{&playerCache};
+        pixels.image = image.id;
+        pixels.texture = binds.views[0].id;
+        pixels.hasImage = pixels.hasTexture = i != 0;
+        CHECK(reader.decode(frame.payload, decode, &pixels));
+        CHECK((pixels.samples == std::vector<uint32_t>{10 + i, 20 + i}));
+    }
+    sg_destroy_view(binds.views[0]);
+    sg_destroy_image(image);
 
     // 3. Missing shader backend (WebGPU) → missingShaderReason populated (triggers H.264 fallback)!
     sokol::resetSession();

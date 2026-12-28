@@ -81,6 +81,7 @@ struct SavedImage {
     sg_image_desc desc{};
     std::vector<std::vector<uint8_t>> mips;
     bool dirtyUpdate = false;
+    bool uploaded = false;
 };
 
 struct SavedSampler {
@@ -793,23 +794,13 @@ bool buildPlayerCompatibleImage(RecorderState& st, const SavedImage& img,
 
 void emitImageLocked(RecorderState& st, const SavedImage& img) {
     // Dynamic / stream images cannot be created with data (sokol validation:
-    // VALIDATE_IMAGEDESC_DYNAMIC_NO_DATA). Their saved mips hold the latest
-    // update, so a cold re-emission (late joiner, or the 🎯T204.9 SP2R
-    // resync) creates them empty and then replays that content as an update.
+    // VALIDATE_IMAGEDESC_DYNAMIC_NO_DATA). As for buffers, restore the
+    // saved bytes only if a pass needs them before the next write.
     if (img.desc.usage.dynamic_update || img.desc.usage.stream_update) {
         sg_image_desc d = img.desc;
         d.data = {};
         writeSgMakeImage(*st.writer, img.id, d);
         st.emittedImages.insert(img.id);
-        sg_image_data data{};
-        bool any = false;
-        for (size_t i = 0; i < img.mips.size() && i < SG_MAX_MIPMAPS; ++i) {
-            if (!img.mips[i].empty()) {
-                data.mip_levels[i] = {img.mips[i].data(), img.mips[i].size()};
-                any = true;
-            }
-        }
-        if (any) writeSgUpdateImage(*st.writer, img.id, data);
         return;
     }
     const PlayerTextureCaps tc = textureCapsFromPlayer(st.playerCaps);
@@ -881,19 +872,45 @@ std::vector<typename MapT::mapped_type*> sortedByOrder(MapT& m) {
     return out;
 }
 
-// The player defers a second update of the same id to the next frame.
-// After an earlier pass consumed a restore, give the new version fresh
-// storage and populate it with an append at zero. Rebind storage views
-// too: they reference the old GPU object, not just its wire id.
+// One upload mode per GPU object per frame. Once a pass has consumed a
+// restore, replace the object and all its views together under the same
+// wire ids. Only texture views can refer to a CPU-updatable image.
+void replaceWithViewsLocked(RecorderState& st, auto references, auto replace) {
+    for (const auto& [id, v] : st.views) {
+        if (references(v.desc)) writeSgDestroyView(*st.writer, id);
+    }
+    replace();
+    for (const auto& [id, v] : st.views) {
+        if (references(v.desc)) writeSgMakeView(*st.writer, id, v.desc);
+    }
+}
+
 void replaceBufferLocked(RecorderState& st, const SavedBuffer& b) {
-    for (const auto& [id, v] : st.views) {
-        if (v.desc.storage_buffer.buffer.id == b.id) writeSgDestroyView(*st.writer, id);
+    replaceWithViewsLocked(st, [&](const sg_view_desc& v) {
+        return v.storage_buffer.buffer.id == b.id;
+    }, [&] {
+        writeSgDestroyBuffer(*st.writer, b.id);
+        writeSgMakeBuffer(*st.writer, b.id, b.desc);
+    });
+}
+
+void uploadImageLocked(RecorderState& st, SavedImage& img) {
+    if (img.uploaded) {
+        replaceWithViewsLocked(st, [&](const sg_view_desc& v) {
+            return v.texture.image.id == img.id;
+        }, [&] {
+            writeSgDestroyImage(*st.writer, img.id);
+            writeSgMakeImage(*st.writer, img.id, img.desc);
+        });
     }
-    writeSgDestroyBuffer(*st.writer, b.id);
-    writeSgMakeBuffer(*st.writer, b.id, b.desc);
-    for (const auto& [id, v] : st.views) {
-        if (v.desc.storage_buffer.buffer.id == b.id) writeSgMakeView(*st.writer, id, v.desc);
+    sg_image_data data{};
+    for (size_t i = 0; i < img.mips.size() && i < SG_MAX_MIPMAPS; ++i) {
+        if (!img.mips[i].empty())
+            data.mip_levels[i] = {img.mips[i].data(), img.mips[i].size()};
     }
+    writeSgUpdateImage(*st.writer, img.id, data);
+    img.uploaded = true;
+    img.dirtyUpdate = false;
 }
 
 void reconcileLiveResourcesLocked(RecorderState& st) {
@@ -934,17 +951,11 @@ void reconcileLiveResourcesLocked(RecorderState& st) {
         }
     }
     for (auto* img : sortedByOrder(st.images)) {
+        img->uploaded = false;
         if (st.emittedImages.count(img->id) == 0) {
             emitImageLocked(st, *img);
-            img->dirtyUpdate = false;
-        } else if (img->dirtyUpdate && !img->mips.empty()) {
-            sg_image_data data{};
-            for (size_t i = 0; i < img->mips.size() && i < SG_MAX_MIPMAPS; ++i) {
-                if (!img->mips[i].empty())
-                    data.mip_levels[i] = {img->mips[i].data(), img->mips[i].size()};
-            }
-            writeSgUpdateImage(*st.writer, img->id, data);
-            img->dirtyUpdate = false;
+            img->dirtyUpdate = !img->mips.empty() &&
+                (img->desc.usage.dynamic_update || img->desc.usage.stream_update);
         }
     }
     for (const auto* s : sortedByOrder(st.samplers)) {
@@ -1398,6 +1409,8 @@ void ge_sokol_rec_sg_update_buffer(sg_buffer buf, const sg_range* data) {
             }
             saved.upload = Upload::Update;
         }
+    } else {
+        return;
     }
     if (ge::cmdstream::sokol::blobLogEnabled() && data->size >= ge::cmdstream::sokol::kBlobLogMinBytes) {
         SPDLOG_INFO("cmdstream blob: update_buffer id={} bytes={}", buf.id, data->size);
@@ -1416,6 +1429,7 @@ void ge_sokol_rec_sg_update_image(sg_image img, const sg_image_data* data) {
         for (int i = 0; i < SG_MAX_MIPMAPS; ++i) {
             if (data->mip_levels[i].ptr && data->mip_levels[i].size > 0) maxMip = i + 1;
         }
+        if (!maxMip) return;  // Preserve the last usable snapshot.
         it->second.mips.resize(static_cast<size_t>(maxMip));
         for (int i = 0; i < maxMip; ++i) {
             if (data->mip_levels[i].ptr && data->mip_levels[i].size > 0) {
@@ -1425,7 +1439,9 @@ void ge_sokol_rec_sg_update_image(sg_image img, const sg_image_data* data) {
                 it->second.mips[i].clear();
             }
         }
-        it->second.dirtyUpdate = !st.frameActive;
+        it->second.dirtyUpdate = true;
+        if (st.frameActive && st.writer)
+            ge::cmdstream::sokol::uploadImageLocked(st, it->second);
     }
     if (ge::cmdstream::sokol::blobLogEnabled()) {
         size_t bytes = 0;
@@ -1433,9 +1449,6 @@ void ge_sokol_rec_sg_update_image(sg_image img, const sg_image_data* data) {
         if (bytes >= ge::cmdstream::sokol::kBlobLogMinBytes) {
             SPDLOG_INFO("cmdstream blob: update_image id={} bytes={}", img.id, bytes);
         }
-    }
-    if (st.frameActive && st.writer) {
-        ge::cmdstream::writeSgUpdateImage(*st.writer, img.id, *data);
     }
 }
 
@@ -1453,6 +1466,8 @@ void ge_sokol_rec_sg_append_buffer(int offset, sg_buffer buf, const sg_range* da
         // An append starts a new stream, superseding any previous update.
         it->second.data.clear();
         it->second.dirtyUpdate = false;
+    } else {
+        return;
     }
     if (st.frameActive && st.writer) {
         ge::cmdstream::writeSgAppendBuffer(*st.writer, buf.id, offset,
@@ -1485,8 +1500,15 @@ void ge_sokol_rec_sg_begin_pass(const sg_pass* pass) {
             restore(b.index_buffer);
             for (auto view : b.views) {
                 if (!view.id) continue;
-                if (auto it = st.views.find(view.id); it != st.views.end())
-                    restore(it->second.desc.storage_buffer.buffer);
+                auto it = st.views.find(view.id);
+                if (it == st.views.end()) continue;
+                const auto& desc = it->second.desc;
+                restore(desc.storage_buffer.buffer);
+                if (desc.texture.image.id) {
+                    auto img = st.images.find(desc.texture.image.id);
+                    if (img != st.images.end() && img->second.dirtyUpdate)
+                        ge::cmdstream::sokol::uploadImageLocked(st, img->second);
+                }
             }
         }
         st.writer->setInPass(true);
