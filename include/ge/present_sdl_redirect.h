@@ -15,12 +15,12 @@
 //   SDL_GetCurrentDisplayOrientation                   the frame's orientation
 //   SDL_GetDisplayBounds, SDL_GetDisplayUsableBounds   swapped
 //   SDL_GetCurrentDisplayMode, SDL_GetDesktopDisplayMode  swapped
-//   SDL_GetMouseState, SDL_GetRelativeMouseState       in frame coordinates
+//   SDL_GetMouseState, SDL_GetRelativeMouseState       in frame points
 //   SDL_GetTouchFingers                                in frame coordinates
 //   SDL_SetTextInputArea, SDL_GetTextInputArea         taken / given in frame coordinates
-//   SDL_WarpMouseInWindow                              taken in frame coordinates
+//   SDL_WarpMouseInWindow                              taken in frame points
 //
-// With no rotation in force every call is SDL's own answer. Events, the
+// Mouse positions and deltas use points even on unrotated Android windows. Events, the
 // Context and parallax are converted by the host itself and need nothing
 // here. SDL_GetSensorData passes through: it is in the device's frame, and
 // code that frames it by SDL_GetCurrentDisplayOrientation (as above) gets the

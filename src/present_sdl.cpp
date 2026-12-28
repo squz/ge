@@ -3,8 +3,8 @@
 //
 // 🎯T231 The SDL calls ge/present_sdl_redirect.h renames in game code, and
 // ge/presentation.h. Each asks SDL for the physical answer and converts it
-// into the frame the game draws while ge presents it rotated; with no
-// rotation in force each is SDL's own answer. This file is engine code
+// into the frame the game draws while ge presents it rotated; mouse coordinates use GE
+// points even without rotation. This file is engine code
 // (GE_BUILDING_ENGINE), so the SDL names below are the real ones.
 
 #include "render/PresentRotation.h"
@@ -37,8 +37,13 @@ SDL_Window* publishedPresentWindow() { return g_window.load(); }
 namespace {
 using detail::publishedPresentRotation;
 
-// The physical window size in points (SDL window units).
-la::float2 surfacePts(SDL_Window* w) {
+float windowScale(SDL_Window* w) {
+    if (!w) w = detail::publishedPresentWindow();
+    return detail::windowUnitsPerPoint(w ? SDL_GetWindowDisplayScale(w) : 1.0f);
+}
+
+// Safe areas and text input use SDL window units on both sides.
+la::float2 windowSize(SDL_Window* w) {
     if (!w) w = detail::publishedPresentWindow();
     int pw = 0, ph = 0;
     if (w) SDL_GetWindowSize(w, &pw, &ph);
@@ -58,21 +63,21 @@ void swapIfRotated(int* w, int* h) {
 
 namespace presentation {
 PresentRotation rotation() { return publishedPresentRotation(); }
-la::float2 surfaceSizeInPts() { return surfacePts(nullptr); }
+la::float2 surfaceSizeInPts() { return windowSize(nullptr) / windowScale(nullptr); }
 la::float2 frameToSurface(la::float2 p) {
-    const la::float2 s = surfacePts(nullptr);
+    const la::float2 s = surfaceSizeInPts();
     return detail::frameToSurfacePoint(publishedPresentRotation(), p, s.x, s.y);
 }
 la::float2 surfaceToFrame(la::float2 p) {
-    const la::float2 s = surfacePts(nullptr);
+    const la::float2 s = surfaceSizeInPts();
     return detail::surfaceToFramePoint(publishedPresentRotation(), p, s.x, s.y);
 }
 Rect frameToSurface(Rect r) {
-    const la::float2 s = surfacePts(nullptr);
+    const la::float2 s = surfaceSizeInPts();
     return detail::frameToSurfaceRect(publishedPresentRotation(), r, s.x, s.y);
 }
 Rect surfaceToFrame(Rect r) {
-    const la::float2 s = surfacePts(nullptr);
+    const la::float2 s = surfaceSizeInPts();
     return detail::surfaceToFrameRect(publishedPresentRotation(), r, s.x, s.y);
 }
 }  // namespace presentation
@@ -99,7 +104,7 @@ bool ge_present_SDL_GetWindowSafeArea(SDL_Window* window, SDL_Rect* rect) {
     if (!SDL_GetWindowSafeArea(window, rect)) return false;
     const PresentRotation r = publishedPresentRotation();
     if (r != PresentRotation::None && rect) {
-        const ge::la::float2 s = ge::surfacePts(window);
+        const ge::la::float2 s = ge::windowSize(window);
         *rect = ge::toSdl(ge::detail::surfaceToFrameRect(r, ge::fromSdl(*rect), s.x, s.y));
     }
     return true;
@@ -143,9 +148,11 @@ const SDL_DisplayMode* ge_present_SDL_GetDesktopDisplayMode(SDL_DisplayID displa
 SDL_MouseButtonFlags ge_present_SDL_GetMouseState(float* x, float* y) {
     float sx = 0, sy = 0;
     const SDL_MouseButtonFlags b = SDL_GetMouseState(&sx, &sy);
-    const ge::la::float2 s = ge::surfacePts(SDL_GetMouseFocus());
+    SDL_Window* window = SDL_GetMouseFocus();
+    const float scale = ge::windowScale(window);
+    const ge::la::float2 s = ge::windowSize(window) / scale;
     const ge::la::float2 f =
-        ge::detail::surfaceToFramePoint(publishedPresentRotation(), {sx, sy}, s.x, s.y);
+        ge::detail::surfaceToFramePoint(publishedPresentRotation(), {sx / scale, sy / scale}, s.x, s.y);
     if (x) *x = f.x;
     if (y) *y = f.y;
     return b;
@@ -154,7 +161,9 @@ SDL_MouseButtonFlags ge_present_SDL_GetMouseState(float* x, float* y) {
 SDL_MouseButtonFlags ge_present_SDL_GetRelativeMouseState(float* x, float* y) {
     float dx = 0, dy = 0;
     const SDL_MouseButtonFlags b = SDL_GetRelativeMouseState(&dx, &dy);
-    const ge::la::float2 f = ge::detail::surfaceToFrameDelta(publishedPresentRotation(), {dx, dy});
+    const float scale = ge::windowScale(SDL_GetMouseFocus());
+    const ge::la::float2 f =
+        ge::detail::surfaceToFrameDelta(publishedPresentRotation(), {dx / scale, dy / scale});
     if (x) *x = f.x;
     if (y) *y = f.y;
     return b;
@@ -179,7 +188,7 @@ SDL_Finger** ge_present_SDL_GetTouchFingers(SDL_TouchID touchID, int* count) {
 bool ge_present_SDL_SetTextInputArea(SDL_Window* window, const SDL_Rect* rect, int cursor) {
     const PresentRotation r = publishedPresentRotation();
     if (r == PresentRotation::None || !rect) return SDL_SetTextInputArea(window, rect, cursor);
-    const ge::la::float2 s = ge::surfacePts(window);
+    const ge::la::float2 s = ge::windowSize(window);
     const SDL_Rect phys =
         ge::toSdl(ge::detail::frameToSurfaceRect(r, ge::fromSdl(*rect), s.x, s.y));
     return SDL_SetTextInputArea(window, &phys, cursor);
@@ -189,16 +198,17 @@ bool ge_present_SDL_GetTextInputArea(SDL_Window* window, SDL_Rect* rect, int* cu
     if (!SDL_GetTextInputArea(window, rect, cursor)) return false;
     const PresentRotation r = publishedPresentRotation();
     if (r != PresentRotation::None && rect) {
-        const ge::la::float2 s = ge::surfacePts(window);
+        const ge::la::float2 s = ge::windowSize(window);
         *rect = ge::toSdl(ge::detail::surfaceToFrameRect(r, ge::fromSdl(*rect), s.x, s.y));
     }
     return true;
 }
 
 void ge_present_SDL_WarpMouseInWindow(SDL_Window* window, float x, float y) {
-    const ge::la::float2 s = ge::surfacePts(window);
+    const ge::la::float2 s = ge::windowSize(window);
     const ge::la::float2 p =
-        ge::detail::frameToSurfacePoint(publishedPresentRotation(), {x, y}, s.x, s.y);
+        ge::detail::frameToSurfacePoint(publishedPresentRotation(),
+                                        ge::la::float2{x, y} * ge::windowScale(window), s.x, s.y);
     SDL_WarpMouseInWindow(window, p.x, p.y);
 }
 

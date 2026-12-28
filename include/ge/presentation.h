@@ -12,7 +12,7 @@
 // parentheses — gets physical values. These convert between the two.
 //
 // "Frame" is what the game draws and touches; "surface" is the physical
-// window. Both in window points (SDL's window units), y down.
+// window. Both in GE points (divide Android SDL pixels by pixelsPerPt), y down.
 #pragma once
 
 #include <ge/Linalg.h>
