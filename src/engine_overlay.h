@@ -59,6 +59,7 @@ struct EngineOverlay {
     commentary::Status mic;     // the microphone's dot
     SessionHostConfig::MicDot micDot;
     float flash = 0.f;          // 0..1
+    int recLeft = -1;           // seconds of video still to record; -1: none
 };
 
 // Draw it, and the perf HUD when it is enabled and the game's own flush() did

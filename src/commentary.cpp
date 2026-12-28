@@ -5,6 +5,7 @@
 // spoken play-test notes. See include/ge/commentary.h and docs/commentary.md.
 // Compiled out entirely under NDEBUG.
 
+#include <cmath>
 #include <ge/appchannel.h>
 #include <ge/commentary.h>
 
@@ -16,6 +17,7 @@
 #include <ge/debug.h>
 #include <ge/tts.h>
 
+#include "commentary_clip.h"
 #include "commentary_commands.h"
 #include "commentary_detect.h"
 #include "commentary_ears.h"
@@ -136,6 +138,7 @@ constexpr int kShotSide = 1400;
 constexpr std::size_t kMaxShots = 3;
 constexpr std::size_t kShotBytes = 180 * 1000;
 constexpr int kShotFiles = 20;  // kept on the device, the oldest overwritten
+constexpr std::size_t kClipFiles = 5;  // videos, likewise
 
 // "Slow motion" and "double speed".
 constexpr float kSlowSpeed = 0.25f;
@@ -175,7 +178,27 @@ struct Heard {
     std::int64_t tMs = 0;       // when the burst began, audio time
     int sinceVoiceMs = 0;       // from the last voiced frame to the decision
     std::uint64_t decided = 0;  // SDL ticks at the decision
+    int number = -1;            // said in the phrase's slot, if it has one
+    std::string phrase;         // the phrase it was, as registered
 };
+
+// The last video made. One being filmed is known to the recorder alone.
+struct Clip {
+    std::shared_ptr<const clip::Take> take;  // null: none has been made
+    int ms = 0, w = 0, h = 0;
+    std::uintmax_t bytes = 0;
+    std::string why;        // why it ended early, or ""
+    bool waiting = false;   // for the next note, as a screenshot does
+};
+
+void clipDone(clip::Result r);
+
+// Under a note's state: the videos waiting to go with it, oldest first,
+// "<name>, N s, asked for at mm:ss" each, "; " between.
+constexpr const char* kClipKey = "Video clip";
+
+struct M;
+M& m();
 
 struct Done {
     std::int64_t tMs;
@@ -198,9 +221,39 @@ struct M {
     Worker probes;        // availability may wait on the OS
     Worker audioCleanup;  // releasing the microphone must not wait on the recogniser
     Worker shooting;  // screenshots: each waits for a frame
+    Worker filming;   // a video's frames, in order, to the encoder
     std::atomic<bool> ending{false};
 
-    M() : book(engineCommands()) { rephrase(); }
+    M()
+        : film([](std::string& why) { return m().encoder(why); },
+               [](std::function<void()> job) { m().filming.post(std::move(job)); }, clipDone),
+          book(engineCommands()) {
+        rephrase();
+    }
+
+    // The video being made. Its own lock; the game thread's but for Done.
+    clip::Recorder film;
+    clip::Recorder::Make makeEncoder;  // a unit test's stand-in
+    std::string clipDir;               // and where it keeps its clips
+    Clip lastVideo;
+    // The ones made before it whose files are still kept (kClipFiles in all,
+    // as prune() keeps), oldest first. Each is given by its name, and each
+    // still waiting is told under the next note: a video made before
+    // another was fetched is not lost to it.
+    std::deque<Clip> earlierVideos;
+    std::string clipWhy;               // why the last one failed, or ""
+    // How a video ended while the game was off the screen: said on return,
+    // when somebody can read it.
+    std::string clipNews;
+    std::atomic<bool> clipEnded{false};  // the end's flash is the game thread's
+    std::unique_ptr<clip::Encoder> encoder(std::string& why) {
+        clip::Recorder::Make make;
+        {
+            std::lock_guard lk(mu);
+            make = makeEncoder;
+        }
+        return make ? make(why) : clip::deviceEncoder(why);
+    }
 
     // The app channel and the recogniser, or a unit test's stand-ins
     // (commentary_testing.h).
@@ -306,7 +359,7 @@ struct M {
     void rephrase() {
         phrases.clear();
         for (const Command& c : book)
-            for (const std::string& p : c.phrases) phrases.push_back({c.id, p, cmd::spelt(p), c.disruptive});
+            for (const std::string& p : c.phrases) phrases.push_back(cmd::phrase(c.id, p, c.disruptive));
     }
 };
 
@@ -491,7 +544,8 @@ std::string commandsOff(const M& s, std::uint64_t now) {
 // worker, in the order things happened.
 void earsStart(M& s) {
     std::vector<std::string> say;
-    for (const cmd::Phrase& p : s.phrases) say.push_back(p.text);
+    // A hint of what a number in a phrase sounds like.
+    for (const cmd::Phrase& p : s.phrases) say.push_back(p.numbered ? cmd::filled(p.text, 10) : p.text);
     s.jobs.post([ears = s.ears, id = s.burst, say = std::move(say)] {
         if (!ears->start(id, say)) ears::failed(id, -2);
     });
@@ -554,7 +608,8 @@ void settleCommand(M& s, const cmd::Phrase& p) {
     s.contextDue = false;
     s.vad.endBurst();
     s.frameSpeech = false;  // the frame being filled is its tail, not the next words
-    hear(s, {p.id, s.judge.readings(), s.burstStart, s.judge.quietMs(), SDL_GetTicks()});
+    hear(s, {p.id, s.judge.readings(), s.burstStart, s.judge.quietMs(), SDL_GetTicks(),
+             s.judge.number(s.phrases), p.text});
 }
 
 // Caller holds mu. The recogniser cannot say whether it was a command. A
@@ -940,6 +995,19 @@ nlohmann::json statusJson(M& s) {
             {"note", s.lastNote},
             {"shots", s.shots.size()},
         }},
+        {"clip", {
+            {"recording", s.film.recording()},
+            {"left_s", s.film.secondsLeft(SDL_GetTicks())},
+            {"saving", s.film.ending()},
+            {"last", s.lastVideo.take ? s.lastVideo.take->name : std::string{}},
+            {"ms", s.lastVideo.ms},
+            {"bytes", s.lastVideo.bytes},
+            {"waiting", s.lastVideo.waiting},
+            {"earlier_waiting", std::count_if(s.earlierVideos.begin(), s.earlierVideos.end(),
+                                              [](const Clip& v) { return v.waiting; })},
+            {"ended_early", s.lastVideo.why},
+            {"error", s.clipWhy},
+        }},
     };
 }
 
@@ -983,6 +1051,10 @@ std::string setTime(bool paused, float speed, std::string say) {
 
 // Where this app may keep a file, or "".
 std::string storageDir() {
+    {
+        std::lock_guard lk(m().mu);
+        if (!m().clipDir.empty()) return m().clipDir;  // a unit test's
+    }
 #if defined(__ANDROID__)
     const char* d = SDL_GetAndroidInternalStoragePath();
     return d ? d : "";
@@ -1040,22 +1112,95 @@ void takeScreenshot(std::int64_t tMs) {
     });
 }
 
+std::string secondsText(int n) { return std::to_string(n) + " s"; }
+
+// Film the game for `asked` seconds (none asked: clip::kDefaultSeconds). The
+// frames come from the render host; clipDone says how it went.
+std::string takeVideo(std::int64_t tMs, int asked) {
+    M& s = m();
+    const std::string dir = storageDir();
+    if (dir.empty()) return "Video failed: nowhere to keep it";
+    {
+        std::lock_guard lk(s.mu);
+        if (s.background) return "Video failed: the game is not on the screen";
+    }
+    const std::string name = clip::clipName();
+    const int seconds = clip::seconds(asked);
+    std::string why;
+    if (!s.film.start({name, dir + "/" + name, seconds, tMs}, SDL_GetTicks(), why)) return why;
+    {
+        std::lock_guard lk(s.mu);
+        s.clipWhy.clear();
+    }
+    SPDLOG_INFO("commentary: video {}, {} s, asked for at {}{}", name, seconds, clock(tMs),
+                asked > seconds ? " (" + std::to_string(asked) + " s asked)" : "");
+    return asked > clip::kMaxSeconds
+               ? "Recording " + secondsText(seconds) + ", the most (" + std::to_string(asked) + " asked)"
+               : "Recording " + secondsText(seconds);
+}
+
+// A capture: what "take a screenshot" and "take a video ten seconds" share.
+// Each is dated when it was said, flashes the screen the moment it is heard,
+// and is given the number said with it (-1: none). A new kind of capture is
+// a row here.
+struct Capture {
+    const char* id;
+    std::vector<std::string> phrases;
+    std::string (*take)(std::int64_t tMs, int number);
+};
+
+const std::vector<Capture>& captures() {
+    static const std::vector<Capture> all{
+        {"screenshot",
+         {"take a screenshot", "take screenshot", "screenshot", "grab a screenshot", "save a screenshot",
+          "take a picture", "capture the screen"},
+         [](std::int64_t tMs, int) {
+             takeScreenshot(tMs);  // says so itself, once it is taken
+             return std::string("Taking a screenshot");
+         }},
+        {"video",
+         {"take a video {n} seconds", "take a video {n} second", "take a {n} second video",
+          "take a video for {n} seconds", "take a video of {n} seconds", "take {n} seconds of video",
+          "record a video {n} seconds", "record a {n} second video", "record {n} seconds", "record for {n} seconds",
+          "take a video", "record a video", "record video", "start recording"},
+         takeVideo},
+    };
+    return all;
+}
+
+Command captureCommand(const Capture& k) {
+    const auto take = [take = k.take](int number) {
+        std::int64_t at;
+        {
+            std::lock_guard lk(m().mu);
+            at = m().runningAt >= 0 ? m().runningAt : m().capturedMs;
+        }
+        // Now, not once the capture is there: it says "heard".
+        ge::detail::flashScreenshotHeard();
+        return take(at, number);
+    };
+    Command c{k.id, k.phrases, [take] { return take(-1); }};
+    c.runWith = take;
+    return c;
+}
+
+// A command's name on screen and under a note: what was said for it when that
+// took a number, else its first phrase.
+std::string nameOf(const Command& c, const Heard& h) {
+    if (cmd::slots(h.phrase)) return cmd::filled(h.phrase, h.number);
+    const std::string& first = c.phrases.front();
+    if (!cmd::slots(first)) return first;
+    return h.phrase.empty() ? cmd::filled(first, -1) : h.phrase;
+}
+
 std::vector<Command> engineCommands() {
     namespace dbg = ge::debug;
     std::vector<Command> c;
-    c.push_back({"screenshot",
-                 {"take a screenshot", "take screenshot", "screenshot", "grab a screenshot", "save a screenshot",
-                  "take a picture", "capture the screen"},
+    for (const Capture& k : captures()) c.push_back(captureCommand(k));
+    c.push_back({"stop_video", {"stop recording", "stop the video", "stop the recording", "end the recording"},
                  [] {
-                     std::int64_t at;
-                     {
-                         std::lock_guard lk(m().mu);
-                         at = m().runningAt >= 0 ? m().runningAt : m().capturedMs;
-                     }
-                     // Now, not once the picture is there: it says "heard".
-                     ge::detail::flashScreenshotHeard();
-                     takeScreenshot(at);  // says so itself, once it is taken
-                     return std::string("Taking a screenshot");
+                     return std::string(m().film.stop(SDL_GetTicks()) ? "Stopping the video"
+                                                                      : "No video is being recorded");
                  }});
     c.push_back({"stats_show", {"show game stats", "show stats", "game stats on", "stats on"},
                  [] { dbg::setHudEnabled(true); return std::string("Game stats on"); }});
@@ -1103,7 +1248,7 @@ std::vector<Command> engineCommands() {
                      std::size_t line = 0;
                      for (const Command& x : commands()) {
                          if (x.id == "help") continue;
-                         const std::string& p = x.phrases.front();
+                         const std::string p = cmd::filled(x.phrases.front(), -1);
                          const bool wrap = line && line + p.size() + 3 > kListLine;
                          all += all.empty() ? "" : wrap ? "\n" : "   ";
                          line = (wrap || !line ? 0 : line + 3) + p.size();
@@ -1134,13 +1279,13 @@ bool runHeard() {
             c = *it;
             if (SDL_GetTicks() - h.decided > kStaleMs) {
                 SPDLOG_WARN("commentary: command {} not run: heard {} ms ago", h.id, SDL_GetTicks() - h.decided);
-                showToast(s, "Too late for \"" + c.phrases.front() + "\": say it again", 3.f);
+                showToast(s, "Too late for \"" + nameOf(c, h) + "\": say it again", 3.f);
                 continue;
             }
             s.lastCommand = h.id;
             s.lastLatencyMs = h.sinceVoiceMs + int(SDL_GetTicks() - h.decided);
             s.runningAt = h.tMs;
-            s.done.push_back({h.tMs, c.phrases.front(), ++s.doneCount});
+            s.done.push_back({h.tMs, nameOf(c, h), ++s.doneCount});
             if (s.done.size() > kMaxDone) s.done.erase(s.done.begin());
             SPDLOG_INFO("commentary: command {} at {}, heard as {}, acted on {} ms after the last word", h.id,
                         clock(h.tMs), h.words, s.lastLatencyMs);
@@ -1148,12 +1293,12 @@ bool runHeard() {
         ran = true;
         std::string say;
         try {
-            say = c.run();
+            say = c.runWith && (h.number >= 0 || !c.run) ? c.runWith(h.number) : c.run();
         } catch (const std::exception& e) {
             SPDLOG_ERROR("commentary: command {} threw: {}", h.id, e.what());
-            say = "Failed: " + c.phrases.front();
+            say = "Failed: " + nameOf(c, h);
         }
-        if (say.empty()) say = c.phrases.front();
+        if (say.empty()) say = nameOf(c, h);
         std::lock_guard lk(s.mu);
         s.runningAt = -1;
         showToast(s, say, readingTime(say));
@@ -1175,6 +1320,45 @@ std::string doneLine(const std::vector<Done>& done) {
     return out;
 }
 
+// The video is finished, or was not made. On the encoder's thread. All that is
+// told here is of r.take, whatever has been asked for since.
+void clipDone(clip::Result r) {
+    M& s = m();
+    std::error_code ec;
+    const std::uintmax_t bytes = r.ok ? std::filesystem::file_size(r.take->path, ec) : 0;
+    if (r.ok && (ec || !bytes)) {
+        r.ok = false;
+        r.why = "the file was not written";
+    }
+    if (r.ok) clip::prune(std::filesystem::path(r.take->path).parent_path().string(), r.take->name, kClipFiles);
+    std::lock_guard lk(s.mu);
+    if (s.ending) return;
+    s.clipEnded = true;  // the recording mark is gone: the game thread flashes
+    const auto tell = [&](const std::string& text, float seconds) {
+        if (s.background) s.clipNews = text;
+        else showToast(s, text, seconds);
+    };
+    if (!r.ok) {
+        s.clipWhy = r.why.empty() ? "the encoder failed" : r.why;
+        SPDLOG_ERROR("commentary: video {}, asked for at {}, was not made: {}", r.take->name, clock(r.take->tMs),
+                     s.clipWhy);
+        return tell("Video failed: " + s.clipWhy, 5.f);
+    }
+    const bool fits = bytes <= clip::kMaxBytes;
+    if (s.lastVideo.take) s.earlierVideos.push_back(std::move(s.lastVideo));
+    while (s.earlierVideos.size() >= kClipFiles) s.earlierVideos.pop_front();
+    s.lastVideo = {r.take, r.ms, r.size.w, r.size.h, bytes, r.why, fits};
+    const bool heard = M::channelUp() && SDL_GetTicks() < s.leaseUntil;
+    SPDLOG_INFO("commentary: video {} made: {} ms, {}x{}, {} frames ({} dropped), {} bytes{}{}", r.take->path, r.ms,
+                r.size.w, r.size.h, r.frames, r.dropped, bytes, r.why.empty() ? "" : ", ended early: ", r.why);
+    std::string say = "Video " + secondsText((r.ms + 500) / 1000);
+    if (!r.why.empty()) say += " (ended early: " + r.why + ")";
+    say += !fits                   ? ": too big to send, kept on the device"
+           : heard || s.background ? ": goes with your next note"  // off the screen nobody listens, for now
+                                   : ": kept on the device, nobody is listening";
+    tell(say, 3.f);
+}
+
 } // namespace
 
 bool addCommand(Command c) {
@@ -1192,10 +1376,12 @@ bool addCommand(Command c) {
         return false;
     };
     if (c.id.empty()) return refuse("it has no id");
-    if (!c.run) return refuse("it has no handler");
+    if (!c.run && !c.runWith) return refuse("it has no handler");
     if (c.phrases.empty()) return refuse("it has no phrases");
     for (const std::string& p : c.phrases) {
         if (!cmd::distinct(p)) return refuse("\"" + p + "\" is too short to be told from chatter");
+        if (cmd::slots(p) > 1) return refuse("\"" + p + "\" has more than one number");
+        if (cmd::slots(p) && !c.runWith) return refuse("\"" + p + "\" takes a number and the command has no runWith");
         const cmd::Phrase* other = cmd::match(s.phrases, p);
         if (other && other->id != c.id) return refuse("\"" + p + "\" is already said for " + other->id);
     }
@@ -1274,6 +1460,20 @@ void testing::listen(Sink sink, Ears with) {
     settled();
     std::lock_guard lk(s.mu);
     openLocked(s);  // as the run loop does
+}
+
+void testing::useClips(clip::Recorder::Make encoder, std::string dir) {
+    M& s = m();
+    s.film.abandon();
+    s.filming.idle(kShutdownWait);
+    std::lock_guard lk(s.mu);
+    s.makeEncoder = std::move(encoder);
+    s.clipDir = std::move(dir);
+    s.lastVideo = {};
+    s.earlierVideos.clear();
+    s.clipWhy.clear();
+    s.clipNews.clear();
+    s.clipEnded = false;
 }
 
 void testing::useEars(Ears with) {
@@ -1443,8 +1643,75 @@ void registerCommentaryMethods(const std::function<void(const char*, Handler)>& 
         const std::string say = p["say"].get<std::string>();
         const auto* hit = c::spoken::match(s.phrases, say);
         if (!hit) throw Error{-32602, "commentary_command: \"" + say + "\" is no command"};
-        c::hear(s, {hit->id, "\"" + say + "\"", s.capturedMs, 0, SDL_GetTicks()});
-        return nlohmann::json{{"command", hit->id}};
+        const int number = hit->numbered ? c::spoken::number(say) : -1;
+        c::hear(s, {hit->id, "\"" + say + "\"", s.capturedMs, 0, SDL_GetTicks(), number, hit->text});
+        nlohmann::json out{{"command", hit->id}};
+        if (number >= 0) out["number"] = number;
+        return out;
+    });
+    // A video asked for by voice: {format: "mp4", name, t_ms, seconds,
+    // ms, width, height, bytes, offset, data}. With no name, the last one;
+    // with a name, that one, if its file is still kept. The listener asks when a note's
+    // state says one is waiting ("Video clip"). {offset, limit} ask for a part
+    // of it, for a carrier that caps what one answer may hold; {name} says
+    // which video that is, and a part of any other is refused: no two videos
+    // share a name, and past the first byte it must be given. The video has
+    // gone with a note once its last byte has been given.
+    reg("commentary_clip", [](const nlohmann::json& p) {
+        namespace c = ge::commentary;
+        const auto whole = [&](const char* key, std::int64_t least, std::int64_t otherwise) {
+            if (!p.is_object() || !p.contains(key)) return otherwise;
+            // A number that crossed spyder arrives as a double (Go reads
+            // every JSON number as one), so 4.0 is as whole as 4.
+            const auto& n = p[key];
+            const double d = n.is_number() ? n.get<double>() : -1.0;
+            if (!n.is_number() || d != std::floor(d) || d < double(least) || d > 9.0e15)
+                throw Error{-32602, std::string("commentary_clip: ") + key + " is a whole number, " +
+                                        std::to_string(least) + " or more"};
+            return std::int64_t(d);
+        };
+        const std::int64_t offset = whole("offset", 0, 0);
+        const std::int64_t limit = whole("limit", 1, std::int64_t(c::clip::kMaxBytes));
+        const bool named = p.is_object() && p.contains("name");
+        c::Clip v;
+        {
+            auto& s = m();
+            std::lock_guard lk(s.mu);
+            v = s.lastVideo;
+            if (v.take && named && p["name"] != v.take->name) {
+                const auto it = std::find_if(s.earlierVideos.begin(), s.earlierVideos.end(),
+                                             [&](const c::Clip& e) { return p["name"] == e.take->name; });
+                if (it == s.earlierVideos.end())
+                    throw Error{-32000, "commentary_clip: that video is no longer kept; the newest is " +
+                                            v.take->name};
+                v = *it;
+            }
+        }
+        if (!v.take) throw Error{-32000, "commentary_clip: no video has been made"};
+        if (!named && offset > 0) throw Error{-32602, "commentary_clip: a later part needs the video's name"};
+        if (v.bytes > c::clip::kMaxBytes) throw Error{-32000, "commentary_clip: the video is too big to send"};
+        const std::int64_t bytes = std::int64_t(v.bytes);
+        if (offset >= bytes) throw Error{-32602, "commentary_clip: offset is past the end of the video"};
+        const std::int64_t end = limit < bytes - offset ? offset + limit : bytes;
+        // The part alone is read; the file must still be the one that was made.
+        std::error_code ec;
+        std::vector<std::uint8_t> data(std::size_t(end - offset));
+        std::ifstream in(v.take->path, std::ios::binary);
+        if (std::filesystem::file_size(v.take->path, ec) != v.bytes || ec || !in.seekg(offset) ||
+            !in.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size())))
+            throw Error{-32000, "commentary_clip: the video could not be read"};
+        if (end == bytes) {
+            auto& s = m();
+            std::lock_guard lk(s.mu);
+            // All given: it has gone with a note.
+            if (s.lastVideo.take == v.take) s.lastVideo.waiting = false;
+            for (auto& e : s.earlierVideos)
+                if (e.take == v.take) e.waiting = false;
+        }
+        return nlohmann::json{{"format", "mp4"}, {"name", v.take->name}, {"t_ms", v.take->tMs},
+                              {"seconds", v.take->seconds}, {"ms", v.ms}, {"width", v.w}, {"height", v.h},
+                              {"bytes", bytes}, {"offset", offset},
+                              {"data", nlohmann::json::binary(std::move(data))}};
     });
     // {pcm: bin | base64 text}: audio in the wire format, taken as if the
     // microphone had heard it: through the same detector, so silence in it
@@ -1476,10 +1743,18 @@ bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
     std::uint64_t contextSession = 0;
     int contextBurst = 0;
     float duck = 1.f;
-    std::string done;
+    std::string done, video;
     std::uint64_t doneUpTo = 0;
     s.ending = false;
     bool acted = c::runHeard();
+    // A video: ended when its time is up, and while it runs every frame is
+    // wanted, whatever the game would draw by itself.
+    s.film.tick(SDL_GetTicks());
+    if (s.clipEnded.exchange(false)) {
+        ge::detail::flashScreenshotHeard();  // as it began
+        acted = true;
+    }
+    acted = acted || s.film.recording();
     const ge::tts::Status voice = ge::tts::status();
     auto mute = c::det::MuteControl::Action::None;
     {
@@ -1571,6 +1846,16 @@ bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
                 contextBurst = s.burst;
                 sliceName = s.contextSlice;
                 done = c::doneLine(s.done);
+                // Every video still waiting, oldest first, "; " between:
+                // no clip's name holds a comma or a semicolon (isClipName).
+                const auto tell = [&](const c::Clip& v) {
+                    if (!v.waiting) return;
+                    if (!video.empty()) video += "; ";
+                    video += v.take->name + ", " + c::secondsText((v.ms + 500) / 1000) + ", asked for at " +
+                             c::clock(v.take->tMs);
+                };
+                for (const auto& e : s.earlierVideos) tell(e);
+                tell(s.lastVideo);
                 doneUpTo = s.doneCount;
             }
         }
@@ -1588,6 +1873,9 @@ bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
     // writes the values in key order and a capital sorts first, so a long
     // state cannot push it off the line.
     if (!done.empty() && (state.is_null() || state.is_object())) state["Voice commands"] = done;
+    // A video waiting for a note: the listener reads this and asks for it
+    // (commentary_clip).
+    if (!video.empty() && (state.is_null() || state.is_object())) state[c::kClipKey] = video;
     if (state.is_null()) return acted;
     nlohmann::json context{{"t_ms", tMs}, {"state", std::move(state)}};
     std::lock_guard lk(s.mu);
@@ -1611,10 +1899,13 @@ void commentaryShutdown() {
         s.done.clear();
         s.shots.clear();
         s.toast.clear();
+        s.clipNews.clear();
         if (std::exchange(s.timeHeld, false)) setTimeControl(false, 1.f);
         gone = std::exchange(s.book, c::engineCommands());
         s.rephrase();
     }
+    s.film.abandon();
+    const bool filmed = s.filming.idle(c::kShutdownWait);
     // A screenshot waits for a frame that will not come now. It may be about
     // to ask for one still, so it is told more than once.
     ge::detail::clearScreenshotFlash();
@@ -1625,8 +1916,8 @@ void commentaryShutdown() {
     }
     const bool released = s.audioCleanup.idle(c::kShutdownWait);
     const bool cancelled = s.jobs.idle(c::kShutdownWait);
-    if (!released || !cancelled || !free)
-        SPDLOG_WARN("commentary: a screenshot, the microphone or the recogniser did not let go in time");
+    if (!released || !cancelled || !free || !filmed)
+        SPDLOG_WARN("commentary: a screenshot, a video, the microphone or the recogniser did not let go in time");
     // Closing the microphone can queue the whole held note. Give the sender
     // time to write it before the app exits.
     ge::appchannel::flush();
@@ -1636,6 +1927,20 @@ std::string commentaryToast() {
     auto& s = ge::commentary::m();
     std::lock_guard lk(s.mu);
     return s.toastNow(SDL_GetTicks());
+}
+
+int commentaryClipLeft() { return ge::commentary::m().film.secondsLeft(SDL_GetTicks()); }
+
+bool commentaryClipWants(int fw, int fh, int& w, int& h) {
+    ge::commentary::clip::Size ask;
+    if (!ge::commentary::m().film.wants(SDL_GetTicks(), fw, fh, ask)) return false;
+    w = ask.w;
+    h = ask.h;
+    return true;
+}
+
+void commentaryClipFrame(const std::uint8_t* rgba, int w, int h) {
+    ge::commentary::m().film.frame(rgba, w, h, SDL_GetTicks());
 }
 
 bool commentaryPicture(const nlohmann::json& p, nlohmann::json& out) {
@@ -1715,9 +2020,13 @@ void commentaryBackground(bool on) {
         if (s.mic == Mic::Open || s.mic == Mic::Opening) SPDLOG_INFO("commentary: in the background; microphone closed");
         c::closeMic(s, Mic::Off, "off");
         s.leaseUntil = 0;
+        // The game thread stops here, and with it the ticks and frames a
+        // video is made of: what was filmed is finished now.
+        if (s.film.suspend("the game left the screen")) SPDLOG_INFO("commentary: in the background; the video ends");
     } else {
         s.lastAnnounce = 0;  // ask at once
         s.waitingSince = SDL_GetTicks();
+        if (!s.clipNews.empty()) c::showToast(s, std::exchange(s.clipNews, {}), 5.f);
     }
 }
 

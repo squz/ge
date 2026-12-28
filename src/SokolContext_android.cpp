@@ -49,6 +49,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 // SOKOL_GLES3 only satisfies sokol_gfx.h's "select a backend" #error; the public
@@ -113,6 +114,8 @@ struct SokolContext::M {
     SDL_Window* window = nullptr;
     bool        paused = false;
     SokolContext::FrameCaptureSink captureSink;  // 🎯T92.6 one-shot
+    // The size captureNextFrameScaled asked this capture to be, or 0.
+    int captureW = 0, captureH = 0;
 
     virtual ~M() = default;
     virtual void beginFrame(const float clearColor[4]) = 0;
@@ -230,7 +233,10 @@ struct GlesM final : SokolContext::M {
             auto sink = std::move(captureSink);
             captureSink = nullptr;
             const int w = width, h = height;
-            if (w > 0 && h > 0) {
+            const int cw = std::exchange(captureW, 0), ch = std::exchange(captureH, 0);
+            if (w > 0 && h > 0 && cw > 0 && ch > 0 && (cw < w || ch < h) && readScaled(cw, ch, sink)) {
+                // The small copy went out.
+            } else if (w > 0 && h > 0) {
                 const std::size_t row = static_cast<std::size_t>(w) * 4;
                 std::vector<std::uint8_t> raw(row * h), rgba(row * h);
                 glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
@@ -242,6 +248,53 @@ struct GlesM final : SokolContext::M {
         }
         SDL_GL_SwapWindow(window);
         return true;
+    }
+
+    // The back buffer, scaled to cw by ch by the GPU and read back top-down: a
+    // clip takes thirty of these a second, where the whole frame would cost
+    // the game its frame rate. False, with nothing delivered: this surface
+    // cannot be scaled so (it is multisampled), and the caller reads it whole.
+    GLuint tapFbo = 0, tapRb = 0;
+    int    tapW = 0, tapH = 0;
+    std::vector<std::uint8_t> tapPixels;
+
+    bool readScaled(int cw, int ch, const SokolContext::FrameCaptureSink& sink) {
+        while (glGetError() != GL_NO_ERROR) {}  // only this call's errors count
+        GLint wasRead = 0, wasDraw = 0, wasRb = 0;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &wasRead);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &wasDraw);
+        glGetIntegerv(GL_RENDERBUFFER_BINDING, &wasRb);
+        const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+        if (!tapFbo || tapW != cw || tapH != ch) {
+            if (!tapFbo) glGenFramebuffers(1, &tapFbo);
+            if (!tapRb) glGenRenderbuffers(1, &tapRb);
+            glBindRenderbuffer(GL_RENDERBUFFER, tapRb);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, cw, ch);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, tapFbo);
+            glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, tapRb);
+            tapW = cw;
+            tapH = ch;
+        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, tapFbo);
+        bool ok = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        if (ok) {
+            glDisable(GL_SCISSOR_TEST);  // a blit is clipped by it
+            // Upside down, so the rows read back are top-down already.
+            glBlitFramebuffer(0, 0, width, height, 0, ch, cw, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, tapFbo);
+            tapPixels.resize(std::size_t(cw) * std::size_t(ch) * 4);
+            glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, tapPixels.data());
+            ok = glGetError() == GL_NO_ERROR;
+        }
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(wasRead));
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(wasDraw));
+        glBindRenderbuffer(GL_RENDERBUFFER, GLuint(wasRb));
+        while (glGetError() != GL_NO_ERROR) {}
+        if (ok) sink(tapPixels.data(), cw, ch);
+        else tapW = tapH = 0;  // made again, should it be asked for again
+        return ok;
     }
 
     void onBackground() override {
@@ -512,8 +565,171 @@ struct VkM final : SokolContext::M {
         depthViews.clear();
         depthImages.clear();
         depthMemories.clear();
+        destroyTap();
         if (swapchain) vkDestroySwapchainKHR(device, swapchain, nullptr);
         swapchain = VK_NULL_HANDLE;
+    }
+
+    // What captureScaled keeps between frames: a clip takes thirty a second.
+    struct Tap {
+        int             w = 0, h = 0;
+        VkImage         image    = VK_NULL_HANDLE;
+        VkDeviceMemory  imageMem = VK_NULL_HANDLE;
+        VkBuffer        buf      = VK_NULL_HANDLE;
+        VkDeviceMemory  bufMem   = VK_NULL_HANDLE;
+        void*           mapped   = nullptr;
+        VkCommandPool   pool     = VK_NULL_HANDLE;
+        VkCommandBuffer cb       = VK_NULL_HANDLE;
+        VkFence         fence    = VK_NULL_HANDLE;
+    } tap;
+
+    void destroyTap() {
+        if (!device) return;
+        if (tap.fence)    vkDestroyFence(device, tap.fence, nullptr);
+        if (tap.pool)     vkDestroyCommandPool(device, tap.pool, nullptr);  // and its buffer
+        if (tap.image)    vkDestroyImage(device, tap.image, nullptr);
+        if (tap.imageMem) vkFreeMemory(device, tap.imageMem, nullptr);
+        if (tap.buf)      vkDestroyBuffer(device, tap.buf, nullptr);
+        if (tap.bufMem)   vkFreeMemory(device, tap.bufMem, nullptr);  // unmaps it
+        tap = {};
+    }
+
+    // The small image is the swapchain's colours as they are: an sRGB
+    // swapchain's blit into a UNORM image would hand back linear light.
+    VkFormat tapFormat() const {
+        return swapchainFormat == VK_FORMAT_R8G8B8A8_SRGB || swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB
+                   ? VK_FORMAT_R8G8B8A8_SRGB
+                   : VK_FORMAT_R8G8B8A8_UNORM;
+    }
+
+    bool makeTap(int w, int h) {
+        destroyTap();
+        VkFormatProperties from{}, to{};
+        vkGetPhysicalDeviceFormatProperties(physicalDevice, swapchainFormat, &from);
+        vkGetPhysicalDeviceFormatProperties(physicalDevice, tapFormat(), &to);
+        const VkFormatFeatureFlags src = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        if ((from.optimalTilingFeatures & src) != src || !(to.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT))
+            return false;
+
+        VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ici.imageType     = VK_IMAGE_TYPE_2D;
+        ici.format        = tapFormat();
+        ici.extent        = {uint32_t(w), uint32_t(h), 1};
+        ici.mipLevels     = 1;
+        ici.arrayLayers   = 1;
+        ici.samples       = VK_SAMPLE_COUNT_1_BIT;
+        ici.tiling        = VK_IMAGE_TILING_OPTIMAL;
+        ici.usage         = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        ici.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
+        ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size        = VkDeviceSize(w) * VkDeviceSize(h) * 4;
+        bci.usage       = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pci.queueFamilyIndex = queueFamily;
+        pci.flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+
+        const auto allocate = [&](const VkMemoryRequirements& mr, VkMemoryPropertyFlags flags, VkDeviceMemory& mem) {
+            const uint32_t mt = findMemoryType(mr.memoryTypeBits, flags);
+            if (mt == UINT32_MAX) return false;
+            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            mai.allocationSize  = mr.size;
+            mai.memoryTypeIndex = mt;
+            return vkOk(vkAllocateMemory(device, &mai, nullptr, &mem), "vkAllocateMemory(clip)");
+        };
+        const auto make = [&] {
+            VkMemoryRequirements mr;
+            if (!vkOk(vkCreateImage(device, &ici, nullptr, &tap.image), "vkCreateImage(clip)")) return false;
+            vkGetImageMemoryRequirements(device, tap.image, &mr);
+            if (!allocate(mr, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, tap.imageMem)) return false;
+            if (!vkOk(vkBindImageMemory(device, tap.image, tap.imageMem, 0), "vkBindImageMemory(clip)")) return false;
+            if (!vkOk(vkCreateBuffer(device, &bci, nullptr, &tap.buf), "vkCreateBuffer(clip)")) return false;
+            vkGetBufferMemoryRequirements(device, tap.buf, &mr);
+            if (!allocate(mr, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, tap.bufMem))
+                return false;
+            if (!vkOk(vkBindBufferMemory(device, tap.buf, tap.bufMem, 0), "vkBindBufferMemory(clip)")) return false;
+            if (!vkOk(vkMapMemory(device, tap.bufMem, 0, bci.size, 0, &tap.mapped), "vkMapMemory(clip)")) return false;
+            if (!vkOk(vkCreateCommandPool(device, &pci, nullptr, &tap.pool), "vkCreateCommandPool(clip)")) return false;
+            VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            cbai.commandPool        = tap.pool;
+            cbai.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            cbai.commandBufferCount = 1;
+            if (!vkOk(vkAllocateCommandBuffers(device, &cbai, &tap.cb), "vkAllocateCommandBuffers(clip)")) return false;
+            return vkOk(vkCreateFence(device, &fci, nullptr, &tap.fence), "vkCreateFence(clip)");
+        };
+        if (!make()) {
+            destroyTap();
+            return false;
+        }
+        tap.w = w;
+        tap.h = h;
+        return true;
+    }
+
+    // The just-rendered swapchain image, scaled to cw by ch by the GPU, into
+    // the sink (RGBA8, top-down). The caller has waited for the queue, as for
+    // captureSwapchain. False, with nothing delivered: this device cannot
+    // blit so, and the caller copies the whole image.
+    bool captureScaled(const SokolContext::FrameCaptureSink& sink, int cw, int ch) {
+        if (width <= 0 || height <= 0 || imageIndex >= images.size()) return false;
+        if ((tap.w != cw || tap.h != ch) && !makeTap(cw, ch)) return false;
+        const auto barrier = [&](VkImage image, VkImageLayout from, VkImageLayout to, VkAccessFlags srcA,
+                                 VkAccessFlags dstA, VkPipelineStageFlags srcS) {
+            VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            b.oldLayout = from;
+            b.newLayout = to;
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = image;
+            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            b.srcAccessMask = srcA;
+            b.dstAccessMask = dstA;
+            vkCmdPipelineBarrier(tap.cb, srcS, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        };
+        const VkImage frame = images[imageIndex];
+        VkCommandBufferBeginInfo cbbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        cbbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (!vkOk(vkResetCommandBuffer(tap.cb, 0), "vkResetCommandBuffer(clip)") ||
+            !vkOk(vkBeginCommandBuffer(tap.cb, &cbbi), "vkBeginCommandBuffer(clip)"))
+            return false;
+        barrier(frame, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0,
+                VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+        // What the small image held is not wanted: UNDEFINED drops it.
+        barrier(tap.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+        VkImageBlit blit{};
+        blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.srcOffsets[1] = {width, height, 1};
+        blit.dstOffsets[1] = {cw, ch, 1};
+        vkCmdBlitImage(tap.cb, frame, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tap.image,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+        barrier(tap.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {uint32_t(cw), uint32_t(ch), 1};
+        vkCmdCopyImageToBuffer(tap.cb, tap.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tap.buf, 1, &region);
+        VkImageMemoryBarrier back{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        back.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        back.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        back.srcQueueFamilyIndex = back.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        back.image = frame;
+        back.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        back.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(tap.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &back);
+        if (!vkOk(vkEndCommandBuffer(tap.cb), "vkEndCommandBuffer(clip)")) return false;
+
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &tap.cb;
+        if (!vkOk(vkResetFences(device, 1, &tap.fence), "vkResetFences(clip)") ||
+            !vkOk(vkQueueSubmit(queue, 1, &si, tap.fence), "vkQueueSubmit(clip)"))
+            return false;
+        if (!vkOk(vkWaitForFences(device, 1, &tap.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences(clip)")) return false;
+        sink(static_cast<const std::uint8_t*>(tap.mapped), cw, ch);
+        return true;
     }
 
     // 🎯T133: pick a DEVICE_LOCAL memory type for the depth image.
@@ -872,8 +1088,10 @@ struct VkM final : SokolContext::M {
         if (captureSink) {
             auto sink = std::move(captureSink);
             captureSink = nullptr;
+            const int cw = std::exchange(captureW, 0), ch = std::exchange(captureH, 0);
             vkQueueWaitIdle(queue);
-            captureSwapchain(sink);
+            const bool smaller = cw > 0 && ch > 0 && (cw < width || ch < height);
+            if (!smaller || !captureScaled(sink, cw, ch)) captureSwapchain(sink);
         }
 
         auto& s = sync[frameIndex % sync.size()];
@@ -972,7 +1190,15 @@ SDL_Window* SokolContext::window()     const { return m->window; }
 
 void SokolContext::beginFrame(const float clearColor[4]) { m->beginFrame(clearColor); }
 bool SokolContext::endFrame()                            { return m->endFrame(); }
-void SokolContext::captureNextFrame(FrameCaptureSink sink) { m->captureSink = std::move(sink); }
+void SokolContext::captureNextFrame(FrameCaptureSink sink) {
+    m->captureSink = std::move(sink);
+    m->captureW = m->captureH = 0;
+}
+void SokolContext::captureNextFrameScaled(FrameCaptureSink sink, int w, int h) {
+    m->captureSink = std::move(sink);
+    m->captureW = w;
+    m->captureH = h;
+}
 void SokolContext::onBackground()                        { m->onBackground(); }
 void SokolContext::onForeground()                        { m->onForeground(); }
 bool SokolContext::ready()                               { return m->ready(); }

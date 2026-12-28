@@ -71,6 +71,11 @@ public:
     // in dev builds (the layer is framebufferOnly in release).
     using FrameCaptureSink = std::function<void(const std::uint8_t* rgba, int w, int h)>;
     void captureNextFrame(FrameCaptureSink sink);
+    // The same, for a caller that takes many frames and wants them small (a
+    // clip): the frame scaled to w by h by the GPU where the backend can do
+    // that, and otherwise the whole frame, as captureNextFrame gives it. The
+    // sink is told which by the size it is handed.
+    void captureNextFrameScaled(FrameCaptureSink sink, int w, int h);
 
     // App-lifecycle hooks. On Apple these are no-ops — the CAMetalLayer
     // survives backgrounding and rendering resumes without a swap-chain

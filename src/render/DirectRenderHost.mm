@@ -1093,6 +1093,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
             // is the next frame's, or the picture would hold the toast and
             // review overlay this one has already drawn.
             const bool shot = ge::detail::screenshotArmed();
+            [[maybe_unused]] const bool turned = rot != PresentRotation::None && i_->rotator;
 #ifndef NDEBUG
             // Over the app's frame, in the frame the app draws. Not when
             // streaming: that frame is the glass's.
@@ -1100,7 +1101,6 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
                 // Review mode's pill and caption. Not in a frame a screenshot
                 // captures: a finding's picture shows the game only.
                 if (!shot) {
-                    const bool turned = rot != PresentRotation::None && i_->rotator;
                     ge::appchannel::detail::reviewDraw(*i_->ctx, turned ? i_->frameW : i_->sokolCtx->width(),
                                                        turned ? i_->frameH : i_->sokolCtx->height());
                 }
@@ -1116,6 +1116,7 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
                     o.mic = ge::commentary::status();
                     o.micDot = i_->micDot;
                     o.flash = g_ssFlash.level();
+                    o.recLeft = ge::appchannel::detail::commentaryClipLeft();
                 }
                 ge::detail::drawEngineOverlay(*i_->ctx, o);
             }
@@ -1139,7 +1140,30 @@ DirectRenderHost::DirectRenderHost(const SessionHostConfig& config, bool nullBac
                             detail::surfaceToFramePixels(rot, rgba, w, h, fw, fh);
                         ge::detail::deliverScreenshot(frame.data(), fw, fh);
                     });
-            } else if (i_->serverActive && i_->serverActive->load()) {
+            }
+#ifndef NDEBUG
+            // A video asked for by voice: the frames it is due, small. Not a
+            // frame that is fading the flash, which would open the clip white.
+            else if (int cw = 0, ch = 0;
+                     !(i_->serverActive && i_->serverActive->load()) && !g_ssFlash.pending() &&
+                     ge::appchannel::detail::commentaryClipWants(turned ? i_->frameW : i_->sokolCtx->width(),
+                                                                 turned ? i_->frameH : i_->sokolCtx->height(), cw,
+                                                                 ch)) {
+                // The surface is the app's frame turned: so is the size asked.
+                i_->sokolCtx->captureNextFrameScaled(
+                    [rot, turned](const std::uint8_t* rgba, int w, int h) {
+                        if (!turned || !rgba) {
+                            ge::appchannel::detail::commentaryClipFrame(rgba, w, h);
+                            return;
+                        }
+                        int fw = 0, fh = 0;
+                        const auto frame = detail::surfaceToFramePixels(rot, rgba, w, h, fw, fh);
+                        ge::appchannel::detail::commentaryClipFrame(frame.data(), fw, fh);
+                    },
+                    turned ? ch : cw, turned ? cw : ch);
+            }
+#endif
+            else if (i_->serverActive && i_->serverActive->load()) {
                 // 🎯T92.2.2 server mode: GPU readback for H.264 / Present.
                 // Command-stream (sprite SP2S) sets capturePixels=false and
                 // serialises via LiveCapture around onRender instead.

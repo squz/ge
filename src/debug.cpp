@@ -96,6 +96,9 @@ struct GpuState {
     Sprite              word;  // beside the microphone's dot
     std::string         wordText;
     float               wordPpt = 0.0f;
+    Sprite              rec;  // the countdown of a video being recorded
+    int                 recLeft = -1;
+    float               recPpt = 0.0f;
 };
 
 // Never destroyed: its sprites would be freed at exit, after the sprite
@@ -682,13 +685,46 @@ void drawMicDot(const Context& ctx, const commentary::Status& mic, const comment
                                        float(g.word.width) * p.wordScale, float(g.word.height) * p.wordScale})));
 }
 
+// The mark of a video being recorded: a red disc and the seconds left, at the
+// top of the safe area, where it is seen without covering the play.
+void drawRec(const Context& ctx, int left) {
+    constexpr float kDiscPt = 10.0f, kGapPt = 6.0f, kTopPt = 6.0f;
+    const float ppt  = ctx.pixelsPerPt();
+    const Rect  full = ctx.fullRectInPts();
+    const la::float4x4 px = ortho::pixelOrtho(full.w * ppt, full.h * ppt);
+    Rect safe = ctx.uiSafeRectInPts();
+    if (safe.empty()) safe = full;
+    auto& g = gpu();
+    la::float2 textPt{0.0f, 0.0f};
+    if (ensureFont()) {
+        if (g.recLeft != left || g.recPpt != ppt) {
+            char label[16];
+            std::snprintf(label, sizeof label, "REC %d:%02d", left / 60, left % 60);
+            g.rec = rasterizeText(label, g.font, kTextPt * ppt, kTextColor);
+            g.recLeft = left;
+            g.recPpt = ppt;
+        }
+        if (!g.rec.isNull()) textPt = la::float2{float(g.rec.width), float(g.rec.height)} / ppt;
+    }
+    const float innerH = std::max(kDiscPt, textPt.y);
+    const float w = kDiscPt + (textPt.x > 0.0f ? kGapPt + textPt.x : 0.0f) + 2.0f * kHudPadPt;
+    const float h = innerH + 2.0f * kHudPadPt;
+    const float x = safe.x + (safe.w - w) * 0.5f, y = safe.y + kTopPt;
+    drawBack(px, x * ppt, y * ppt, w * ppt, h * ppt);
+    drawDisc(px, la::float2{x + kHudPadPt + kDiscPt * 0.5f, y + h * 0.5f} * ppt, kDiscPt * 0.5f * ppt,
+             {0.92f, 0.12f, 0.12f, 1.0f});
+    if (g.rec.isNull()) return;
+    g.rec.draw(la::mul(px, frame(Rect{(x + kHudPadPt + kDiscPt + kGapPt) * ppt, (y + (h - textPt.y) * 0.5f) * ppt,
+                                      float(g.rec.width), float(g.rec.height)})));
+}
+
 void drawEngineLayer(const Context& ctx, const detail::EngineOverlay& o) {
     auto& s = st();
     const bool hud = hudEnabled() && !s.hudDrawn;
     s.hudDrawn = false;
     const commentary::DotLook dot = commentary::dotLook(o.mic);
     const bool text = hud || !o.toast.empty();
-    if ((!text && dot.diameterPt <= 0.0f && o.flash <= 0.0f) || !ensureState()) return;
+    if ((!text && dot.diameterPt <= 0.0f && o.flash <= 0.0f && o.recLeft < 0) || !ensureState()) return;
     const Rect full = ctx.fullRectInPts();
     const float ppt = ctx.pixelsPerPt();
     // The game may have left either set for a part of the screen.
@@ -700,6 +736,7 @@ void drawEngineLayer(const Context& ctx, const detail::EngineOverlay& o) {
         if (!o.toast.empty()) drawToast(ctx, o.toast, o.toastBelow);
     }
     if (dot.diameterPt > 0.0f) drawMicDot(ctx, o.mic, dot, o.micDot);
+    if (o.recLeft >= 0) drawRec(ctx, o.recLeft);
     if (o.flash > 0.0f) {
         const uint32_t white = packAbgr({1.0f, 1.0f, 1.0f, o.flash});
         // One triangle over the whole surface, in clip space.

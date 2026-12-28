@@ -146,7 +146,7 @@ nlohmann::json layoutSnapshot(const ge::Context& ctx, uint32_t bits, uint64_t pa
 void recordLayout(const ge::Context& ctx, uint32_t bits);
 
 // ── Spoken commentary (src/commentary.cpp; debug builds only) ───────
-// Registers commentary_heard / _set / _status / _command / _feed through
+// Registers commentary_heard / _set / _status / _command / _feed / _clip through
 // registerBuiltins' own `reg`.
 void registerCommentaryMethods(
     const std::function<void(const char*, std::function<nlohmann::json(const nlohmann::json&)>)>& reg);
@@ -174,6 +174,15 @@ std::string commentaryToast();
 // screenshot_app, asked for a note's picture: the pictures asked for by voice
 // since the last note, if there are any. False: take one now.
 bool commentaryPicture(const nlohmann::json& params, nlohmann::json& out);
+
+// "Take a video" (src/commentary_clip.h), for the render host. Debug builds
+// only: the host's calls are compiled out with them.
+// Whole seconds of the clip still to film, or -1: the recording mark.
+int commentaryClipLeft();
+// Whether the frame about to be shown, fw by fh, is one to film; w by h is
+// the size to hand it over at (any other is fitted).
+bool commentaryClipWants(int fw, int fh, int& w, int& h);
+void commentaryClipFrame(const std::uint8_t* rgba, int w, int h);
 
 // Time control (app_pause / app_speed / app_step) for the live session, as
 // spoken commands set it.

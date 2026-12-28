@@ -159,6 +159,10 @@ microphone without one, so the app looks for the key first and shows
   heard, fading over ten frames, before the picture is there. The flash means
   only that. The picture a note takes by itself, and `screenshot_app`, are
   silent. Two within half a second share a flash. In a stream there is none.
+- **"Take a video ten seconds" flashes the same way** when it is heard, shows
+  a red disc and `REC 0:07` at the top of the safe area, counting down, while
+  it films, and flashes again when it ends. The mark, the dot and any line on
+  screen are in the clip: it is the frame the player saw.
 - **Neither is in a screenshot**, nor is the line that says a command was
   heard: the frame that is captured is drawn without them. (A picture taken by
   the device itself, or a screen recording, has them.)
@@ -191,7 +195,9 @@ Pushes (app to spyder):
 
 Methods (Mac to app): `commentary_heard`, `commentary_set`,
 `commentary_status`, `commentary_feed`, `commentary_command`,
-`screenshot_app`.
+`commentary_clip` (the last video, or the named one while its file is
+kept, or the part of it that `{name, offset, limit}` ask for: `format: "mp4"`, `name`, `t_ms`, `seconds`, `ms`, `width`,
+`height`, `bytes` in all, `offset`, `data`), `screenshot_app`.
 
 ## Spoken commands
 
@@ -206,6 +212,8 @@ with no network, and a line near the bottom of the screen says what it did.
 | Say | What it does |
 |---|---|
 | take a screenshot | Keeps the frame, at full size on the device and for the next note (below) |
+| take a video ten seconds (or "take a ten second video", "record ten seconds"; any number, said or in digits; "take a video" alone is 10 s) | Films the game's own frames for that long, 30 s at most (it says so when more was asked), as H.264 in an MP4 no wider than 960 px, and sends it to the listener when it ends (below). One at a time |
+| stop recording | Ends the video now and keeps what there is |
 | show / hide game stats | The performance HUD: frame time, fps, and the line the game gives `ge::debug::setHudProvider`. Works in a game that never draws `ge::debug` |
 | show / hide debug drawing (or "wireframe", "physics shapes") | `ge::debug`'s overlay. A game that draws none is told so |
 | pause / resume the game; next frame | The engine's time control, the same as `app_pause` and `app_step` |
@@ -261,6 +269,11 @@ down, and settles one of three ways:
   trailing "please" do not matter; a leading "so", "and" or "right" does,
   because it joins a remark to the one before. It acts at once, and none of
   its audio is sent.
+- **A command whose words begin another** ("take a video" ... "five seconds",
+  "slow motion" ... "off") waits for the end of the speech, 700 ms after the
+  last voice, so a pause in the middle does not run the wrong one. So does a
+  phrase that ends in a number ("level twenty" ... "five"). The rule is
+  `mayGoOn` in `src/commentary_commands.cpp`; it holds for a game's phrases too.
 - **A disruptive command** (restart, the warps, a change of stage, microphone
   off) waits for the end of the speech, 700 ms after the last voice, so
   "restart the game ... takes too long" is a note unless the pause is longer
@@ -314,6 +327,34 @@ command, nor a note: the detector is held shut meanwhile.
   picture. If nothing more is said it stays on the device, as
   `playtest-shot-N.jpg` in the app's own files (the last 20).
   `screenshot_app {fresh: true}` skips it and takes one now.
+- **A video goes with the next note** too. While any wait, the note's
+  state carries `Video clip`: each one waiting, oldest first, `; ` between
+  ("playtest-clip-20261228-221442-9f3a01c7.mp4, 10 s, asked for at 00:51").
+  A second video made before the first was fetched does not take its place.
+  A listener that sees it fetches each clip with `commentary_clip`
+  and posts it with that note as an MP4 attachment. `{offset, limit}` ask for
+  a part (spyder caps what a dial-in app may answer at 256 KiB a call, so a
+  listener asks in parts of 160 KiB), and `{name}` says
+  which video it is: no two share a name, in one run of the app or another,
+  any of the last 5 made is given by its name (a name no longer kept is
+  refused), and past the first byte the name must be given. Once its last byte has been given it is not told again.
+  It is also kept on the device under that name in the app's own files (the
+  last 5, by date); if nothing more is said, or nobody is
+  listening, it stays there, and the line on screen says so. The clip is
+  as long as was asked by the clock: a game that drew little has its last
+  frame held. It has no sound yet. `src/commentary_clip*` and
+  `android-shared/src/debug/java/ge/GeClipRecorder.java` (MediaCodec and
+  MediaMuxer); a platform without an encoder (iOS, desktop, web) answers
+  "Video failed: no video encoder here yet".
+- **One recording is one object** (`Recorder::Recording`): what was asked for,
+  its unique name, its frames and its encoder live in it from the command until
+  its file has been told of, and nothing about a recording is kept elsewhere.
+  Until then another is refused, so no answer can be taken for another's. It
+  removes only a file it made itself.
+- **A capture is a row**: "take a screenshot" and "take a video" are the two
+  rows of `captures()` in `src/commentary.cpp`, which share the date, the
+  flash and the number said. A phrase holds a number as `{n}`
+  (`Command::runWith`), for a game's commands too.
 - The device log says what was heard, and how long it took:
   `commentary: command pause at 00:42, heard as "Pause the game", "Paws the
   game", acted on 303 ms after the last word`, or `commentary: a note at 00:42,
@@ -480,6 +521,15 @@ unless `jevons.json` has:
 | The device's recogniser fails | "No command heard: sent as a note" | Three times in a row: Voice commands off: speech recognition is failing. Everything said is a note; tried again after 10 s |
 | The device's recogniser does not say whether it is there | Voice commands off: speech recogniser not answering | The microphone opens after 1 s all the same |
 | A screenshot cannot be taken | "Screenshot failed" | |
+| A video cannot be made (no encoder, the encoder fails, nothing was drawn for 3 s) | "Video failed: " and the reason, for 5 s | No file is kept; `commentary_status` has the reason in `clip.error` |
+| The screen folds or turns while a video is filmed | "Video 4 s (ended early: the screen changed shape): ..." | What was filmed is kept and sent |
+| The game leaves the screen while a video is filmed | On return: "Video 4 s (ended early: the game left the screen): ..." | The file is finished at once, up to the last frame, and sent with the next note |
+| The encoder will not hold the last frame to the end | "Video 4 s (ended early: " and its reason | The shorter clip is kept and sent |
+| A video grows to 11 MiB | "Video 22 s (ended early: it is as big as can be sent): ..." | What was filmed is kept and sent: 12 MiB is the most that is |
+| A video is asked for while one is filmed | "Already recording: 6 s left" | |
+| A video is asked for while the last is being saved | "Still saving the last video: say it again" | |
+| A video is over 12 MiB all the same | "... too big to send, kept on the device" | |
+| Two numbers are said for one ("ten twenty seconds", "1.5 seconds") | "No command heard: sent as a note", or just a note | Neither is guessed at |
 | The game was stopped for more than 5 s when a command was heard | `Too late for "restart the game": say it again` | It is not run |
 | A game's command throws | "Failed: go to lava" | The reason is in the log |
 | Nobody listens any more while the game is paused or slowed by voice | "Normal speed: nobody is listening", under what ended it ("Microphone off") | The game goes back to normal speed: no spoken "resume" could be heard |
@@ -552,7 +602,8 @@ of the letters wrong allowed, 300 ms for every command.
 - The short remarks were chosen to sound like commands. "Give me a boat",
   the one that used to give a boost, is a note in all six cases.
 - **A pause in the middle of a sentence can still fire a command**: "Slow
-  motion ... would be good there" does, after half a second. Of those that
+  motion ... would be good there" did, after half a second (since then "slow
+  motion" waits 700 ms, as it begins "slow motion off"). Of those that
   move the player or restart, "restart the game" fell from five of the six to two
   and "go to lava" from five to none; "next stage ... has the wrong colour",
   with a pause of 600 ms and a soft "h" after it, still fires in all six. The rest goes

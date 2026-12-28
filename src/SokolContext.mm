@@ -333,6 +333,9 @@ void SokolContext::captureNextFrame(FrameCaptureSink sink) {
     m->captureSink = std::move(sink);
 }
 
+// No scaled readback on Metal yet: the whole frame.
+void SokolContext::captureNextFrameScaled(FrameCaptureSink sink, int, int) { captureNextFrame(std::move(sink)); }
+
 bool SokolContext::endFrame() {
     if (!sg_isvalid()) return false;
     if (!m->nullBackend && !m->currentDrawable) return false;

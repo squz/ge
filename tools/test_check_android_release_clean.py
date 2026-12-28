@@ -293,6 +293,10 @@ class ReleaseCleanTest(unittest.TestCase):
             'review speech log tag (R8-renamed class)': ('classes.dex', b'Lb/d; ge.review.tts'),
             'review mode (native)': ('lib/arm64-v8a/libmain.so', b'review_step'),
             'review speech lookup (native)': ('lib/arm64-v8a/libmain.so', b'ge.GeTts'),
+            'spoken video class': ('classes2.dex', b'Lge/GeClipRecorder;'),
+            'spoken video log tag (R8-renamed class)': ('classes.dex', b'Lb/e; ge.commentary.clip'),
+            'spoken video lookup (native)': ('lib/arm64-v8a/libmain.so', b'ge.GeClipRecorder'),
+            'spoken video note (native)': ('lib/arm64-v8a/libgame.so', b'Video clip'),
             'marker in another ABI': ('lib/x86_64/libmain.so', b'SPYDER_APP_CHANNEL'),
         }
         for label, (name, data) in cases.items():

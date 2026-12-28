@@ -13,6 +13,7 @@
 #include <ge/appchannel.h>
 #include <ge/commentary.h>
 
+#include "engine_overlay.h"
 #include "commentary_mark.h"
 #include "appchannel_internal.h"
 #include "commentary_commands.h"
@@ -26,6 +27,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <cmath>
 #include <future>
 #include <memory>
@@ -42,7 +45,7 @@ namespace {
 std::vector<cmd::Phrase> phrases() {
     std::vector<cmd::Phrase> out;
     for (const auto& c : ge::commentary::commands())
-        for (const auto& p : c.phrases) out.push_back({c.id, p, cmd::spelt(p), c.disruptive});
+        for (const auto& p : c.phrases) out.push_back(cmd::phrase(c.id, p, c.disruptive));
     return out;
 }
 
@@ -328,6 +331,63 @@ TEST_CASE("commentary judge: a command that costs the player waits until the spe
     j.words({"restart the game"}, false);
     j.ended(5);
     CHECK(j.verdict(all, 5) == Verdict::Command);
+}
+
+TEST_CASE("commentary judge: a command that begins another one waits to hear which it is") {
+    const auto all = phrases();
+    const auto pause = [](cmd::Judge& j, const char* words) {
+        j.begin(400);
+        j.words({words}, false);
+        for (int i = 0; i < 50; ++i) j.audio(false);
+    };
+    const auto rest = [](cmd::Judge& j, const char* words) {
+        j.audio(true);
+        j.words({words}, false);
+        j.ended(5);
+        j.words({}, true);
+    };
+    for (const char* begins : {"take a video", "record a video"}) {
+        CAPTURE(std::string(begins));
+        const std::string so = begins;
+        cmd::Judge j;
+        pause(j, begins);
+        CHECK(j.verdict(all, 0) == Verdict::Waiting);
+        rest(j, (so + " five seconds").c_str());
+        REQUIRE(j.verdict(all, 6) == Verdict::Command);
+        CHECK(j.command(all)->id == "video");
+        CHECK(cmd::number(j.heard()) == 5);
+        // ... or a remark that only starts that way.
+        pause(j, begins);
+        rest(j, (so + " of the bridge when it falls").c_str());
+        CHECK(j.verdict(all, 6) == Verdict::Note);
+        // Nothing more: the command, once the speech has ended.
+        pause(j, begins);
+        j.ended(5);
+        CHECK(j.verdict(all, 5) == Verdict::Command);
+    }
+    // The rule, over every phrase there is: what goes on to mean something
+    // else waits, and only that.
+    std::vector<std::string> waits;
+    for (const auto& c : ge::commentary::commands()) {
+        for (const auto& said : c.phrases) {
+            const std::string words = cmd::filled(said, 7);
+            cmd::Judge j;
+            pause(j, words.c_str());
+            if (!c.disruptive && j.verdict(all, 0) == Verdict::Waiting) waits.push_back(words);
+        }
+    }
+    std::sort(waits.begin(), waits.end());
+    std::string list;
+    for (const auto& w : waits) list += w + "; ";
+    CHECK(list == "record a video; record video; slow motion; take a video; ");
+    // A number that ends a phrase may have another word to come.
+    const std::vector<cmd::Phrase> level{cmd::phrase("level", "go to level {n}", false)};
+    cmd::Judge j;
+    pause(j, "go to level twenty");
+    CHECK(j.verdict(level, 0) == Verdict::Waiting);
+    rest(j, "go to level twenty five");
+    CHECK(j.verdict(level, 6) == Verdict::Command);
+    CHECK(cmd::number(j.heard()) == 25);
 }
 
 TEST_CASE("commentary judge: what may have been a command is told from talk") {
@@ -665,6 +725,328 @@ TEST_CASE("commentary: the flash says a screenshot command was heard, and nothin
     CHECK(rig.order() == "");  // and it is no note
     ge::appchannel::detail::commentaryShutdown();
     CHECK_FALSE(ge::detail::screenshotFlashing());
+}
+
+TEST_CASE("commands: a number said in a phrase is heard, in digits or in words") {
+    static const auto all = phrases();
+    const auto heard = [&](const std::string& words) {
+        const cmd::Phrase* p = cmd::match(all, words);
+        return p ? p->id + ":" + std::to_string(p->numbered ? cmd::number(words) : -1) : std::string();
+    };
+    // The owner's phrase, and the ways it comes out of a mouth or a recogniser.
+    CHECK(heard("take a video 10 seconds") == "video:10");
+    CHECK(heard("take a video ten seconds") == "video:10");
+    CHECK(heard("Take a video, 1 second.") == "video:1");
+    CHECK(heard("take a video one second") == "video:1");
+    CHECK(heard("take a 5 second video") == "video:5");
+    CHECK(heard("take a five second video") == "video:5");
+    CHECK(heard("take a twenty five second video") == "video:25");
+    CHECK(heard("okay take a video for 45 seconds please") == "video:45");
+    CHECK(heard("record fifteen seconds") == "video:15");
+    // No number: the default length, and it is the command all the same.
+    CHECK(heard("take a video") == "video:-1");
+    CHECK(heard("stop recording") == "stop_video:-1");
+    // The whole of what was said, as for every command.
+    for (const char* talk : {"take a video ten seconds of the bridge", "we could take a video", "take a video ten",
+                             "ten seconds", "the video is ten seconds long",
+                             "take a screenshot 10 seconds"})
+        CHECK_MESSAGE(heard(talk).empty(), std::string(talk));
+    // Two numbers are not one, and neither is taken for what was meant.
+    for (const char* two : {"take a video ten twenty seconds", "take a video 10 20 seconds",
+                            "take a video 1.5 seconds", "take a 2.5 second video", "take a video five 5 seconds"})
+        CHECK_MESSAGE(heard(two).empty(), std::string(two));
+    CHECK(heard("take a video twenty five seconds") == "video:25");
+    // A number is no part of a phrase without a slot.
+    CHECK(heard("take a screenshot") == "screenshot:-1");
+    CHECK(cmd::number("take a video ten seconds") == 10);
+    CHECK(cmd::number("take a video") == -1);
+    CHECK(cmd::number("ten or twenty") == -1);
+    CHECK(cmd::slots("take a {n} second video") == 1);
+    CHECK(cmd::filled("take a video {n} seconds", 10) == "take a video 10 seconds");
+    CHECK(cmd::filled("take a video {n} seconds", -1) == "take a video N seconds");
+}
+
+TEST_CASE("commands: a phrase with a number needs a command that takes one") {
+    const auto say = [](int) { return std::string("ok"); };
+    CHECK(ge::commentary::addCommand({"lap_test", {"skip {n} laps"}, nullptr, false, say}));
+    CHECK_FALSE(ge::commentary::addCommand({"lap_test2", {"skip {n} laps"}, [] { return std::string(); }}));
+    CHECK_FALSE(ge::commentary::addCommand({"lap_test3", {"skip {n} of {n} laps"}, nullptr, false, say}));
+    CHECK_FALSE(ge::commentary::addCommand({"lap_test4", {"skip a lap"}}));
+    {
+        Rig rig;
+        rig.command("skip three laps");
+        CHECK(toast() == "ok");
+    }
+    ge::commentary::removeCommand("lap_test");
+}
+
+namespace {
+
+// An encoder that writes what a test can recognise, and counts.
+struct Tape {
+    std::atomic<int> frames{0};
+    std::atomic<bool> stuck{false};  // the end of a clip waits while this is set
+    std::string path;
+};
+class TapeEncoder final : public ge::commentary::clip::Encoder {
+public:
+    explicit TapeEncoder(Tape& t) : t_(t) {}
+    bool begin(const std::string& path, ge::commentary::clip::Size, int, int, std::string&) override {
+        t_.path = path;
+        return true;
+    }
+    bool frame(const std::uint8_t*, std::size_t, std::int64_t, std::string&) override { return ++t_.frames > 0; }
+    bool end(std::string&) override {
+        while (t_.stuck) SDL_Delay(1);
+        std::ofstream(t_.path, std::ios::binary) << "not really an mp4";
+        return true;
+    }
+    void abandon() override {}
+
+private:
+    Tape& t_;
+};
+
+// "Take a video" with that encoder, in a directory of this test's own.
+struct Films {
+    Tape tape;
+    std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / ("ge-clip-test-" + std::to_string(SDL_GetTicksNS()));
+    Films() {
+        REQUIRE(std::filesystem::create_directory(dir));
+        ge::commentary::testing::useClips([this](std::string&) { return std::make_unique<TapeEncoder>(tape); },
+                                          dir.string());
+    }
+    ~Films() {
+        tape.stuck = false;
+        ge::commentary::testing::useClips(nullptr, "");
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    static nlohmann::json status() {
+        return ge::appchannel::detail::invokeMethodForTest("commentary_status", nlohmann::json::object())["clip"];
+    }
+    static nlohmann::json clip(nlohmann::json params = nlohmann::json::object()) {
+        return ge::appchannel::detail::invokeMethodForTest("commentary_clip", std::move(params));
+    }
+    // The run loop and the render host, for `ms`.
+    static void play(Rig& rig, std::uint64_t ms) {
+        const std::uint8_t px[16] = {};
+        for (const std::uint64_t t0 = SDL_GetTicks(); SDL_GetTicks() - t0 < ms; SDL_Delay(2)) {
+            int w = 0, h = 0;
+            if (ge::appchannel::detail::commentaryClipWants(2, 2, w, h))
+                ge::appchannel::detail::commentaryClipFrame(px, 2, 2);
+            rig.frame();
+        }
+    }
+    // The video, whose filming has ended, is on disk or has failed.
+    static bool saved() {
+        for (int i = 0; i < 5000; ++i, SDL_Delay(2))
+            if (const auto s = status(); s["recording"] == false && s["saving"] == false) return true;
+        return false;
+    }
+};
+
+} // namespace
+
+TEST_CASE("commentary: take a video films the game for the seconds said, and the clip goes to the listener") {
+    Films films;
+    Tape& tape = films.tape;
+    const auto status = &Films::status;
+    const std::uint8_t px[16] = {};
+    // Flashes keep their distance from each other, and an earlier case made one.
+    SDL_Delay(ge::detail::ScreenshotFlash::kLeastGapMs);
+    {
+        Rig rig;
+        CHECK_THROWS(ge::appchannel::detail::invokeMethodForTest("commentary_clip", nlohmann::json::object()));
+        rig.command("take a video one second");
+        CHECK(toast() == "Recording 1 s");
+        CHECK(ge::detail::screenshotFlashing());  // heard: the same flash as a screenshot
+        CHECK(rig.order() == "");                 // and it is no note
+        CHECK(status()["recording"] == true);
+        CHECK(ge::appchannel::detail::commentaryClipLeft() == 1);
+        // A second one while it runs is refused, and says how long is left.
+        rig.command("take a video");
+        CHECK(toast() == "Already recording: 1 s left");
+        const std::uint64_t t0 = SDL_GetTicks();
+        // The render host's part: each frame the recorder wants, small.
+        while (status()["last"] == "" && SDL_GetTicks() - t0 < 10000) {
+            int w = 0, h = 0;
+            if (ge::appchannel::detail::commentaryClipWants(2, 2, w, h))
+                ge::appchannel::detail::commentaryClipFrame(px, 2, 2);
+            rig.frame();
+            SDL_Delay(2);
+        }
+        const nlohmann::json made = status();
+        const std::string name = made["last"];
+        REQUIRE(name.starts_with("playtest-clip-"));
+        CHECK(made["ms"].get<int>() >= 900);
+        CHECK(made["ms"].get<int>() <= 1100);
+        CHECK(made["waiting"] == true);
+        CHECK(tape.frames > 5);
+        CHECK(toast() == "Video 1 s: goes with your next note");
+        CHECK(made["recording"] == false);
+        CHECK(ge::appchannel::detail::commentaryClipLeft() == -1);
+        CHECK(rig.order() == "");  // nothing was sent: it waits, as a screenshot does
+        // The next note says a video is waiting, and the listener asks for it.
+        const auto note = [&](const char* words) {
+            rig.sent.clear();
+            rig.hear(1500, true);
+            rig.frame();
+            rig.words(words);
+            rig.hear(900, false);
+            rig.words("", true);
+            REQUIRE(rig.order() == "(ca)");
+            return rig.sent[1].p["state"];
+        };
+        const nlohmann::json state = note("watch the jump in that one");
+        REQUIRE(state.contains("Video clip"));
+        CHECK(state["Video clip"].get<std::string>().starts_with(name + ", 1 s, asked for at "));
+        // In parts, for a carrier that caps one answer: it waits until the last.
+        const auto part = ge::appchannel::detail::invokeMethodForTest(
+            "commentary_clip", {{"name", name}, {"offset", 4}, {"limit", 6}});
+        CHECK(part["bytes"] == 17);
+        CHECK(part["offset"] == 4);
+        const auto& some = part["data"].get_binary();
+        CHECK(std::string(some.begin(), some.end()) == "really");
+        CHECK(status()["waiting"] == true);
+        CHECK_THROWS(ge::appchannel::detail::invokeMethodForTest("commentary_clip", {{"name", name}, {"offset", 17}}));
+        CHECK_THROWS(ge::appchannel::detail::invokeMethodForTest("commentary_clip", {{"limit", 0}}));
+        // Through spyder every number is a double: 4.0 is whole, 4.5 is not.
+        const auto dbl = ge::appchannel::detail::invokeMethodForTest(
+            "commentary_clip", {{"name", name}, {"offset", 4.0}, {"limit", 6.0}});
+        CHECK(dbl["offset"] == 4);
+        CHECK(dbl["data"].get_binary().size() == 6);
+        CHECK_THROWS(ge::appchannel::detail::invokeMethodForTest("commentary_clip", {{"name", name}, {"offset", 4.5}}));
+        CHECK_THROWS(ge::appchannel::detail::invokeMethodForTest("commentary_clip", {{"limit", -1.0}}));
+        CHECK_THROWS(ge::appchannel::detail::invokeMethodForTest("commentary_clip", {{"name", "playtest-clip-9.mp4"}}));
+        // A later part of a video that is not named could be of any.
+        CHECK_THROWS(ge::appchannel::detail::invokeMethodForTest("commentary_clip", {{"offset", 4}}));
+        CHECK(status()["waiting"] == true);
+        const auto got = ge::appchannel::detail::invokeMethodForTest("commentary_clip", nlohmann::json::object());
+        CHECK(got["format"] == "mp4");
+        CHECK(got["seconds"] == 1);
+        CHECK(got["name"] == name);
+        const auto& data = got["data"].get_binary();
+        CHECK(std::string(data.begin(), data.end()) == "not really an mp4");
+        // Once asked for it has gone with that note, and is not told again.
+        CHECK(status()["waiting"] == false);
+        CHECK_FALSE(note("and the next thing").contains("Video clip"));
+        // More than the most: the most, and it says so.
+        rig.command("take a 45 second video");
+        CHECK(toast() == "Recording 30 s, the most (45 asked)");
+        rig.command("stop recording");
+        CHECK(toast() == "Stopping the video");
+        rig.command("stop recording");
+        CHECK(toast() == "No video is being recorded");
+    }
+}
+
+TEST_CASE("commentary: a video asked for while the last is being saved is refused, and the last keeps its own facts") {
+    Films films;
+    Rig rig;
+    rig.command("take a video twenty seconds");
+    REQUIRE(toast() == "Recording 20 s");
+    Films::play(rig, 100);
+    films.tape.stuck = true;
+    rig.command("stop recording");
+    CHECK(Films::status()["recording"] == false);
+    CHECK(Films::status()["saving"] == true);
+    rig.command("take a video five seconds");
+    CHECK(toast() == "Still saving the last video: say it again");
+    films.tape.stuck = false;
+    REQUIRE(Films::saved());
+    const std::string first = Films::status()["last"];
+    CHECK(Films::clip()["seconds"] == 20);
+    // The next is another video, under a name of its own, and until it is
+    // made the last one is still the last.
+    rig.command("take a video five seconds");
+    CHECK(toast() == "Recording 5 s");
+    CHECK(Films::status()["last"] == first);
+    Films::play(rig, 100);
+    rig.command("stop recording");
+    REQUIRE(Films::saved());
+    const std::string second = Films::status()["last"];
+    CHECK(second != first);
+    CHECK(Films::clip()["seconds"] == 5);
+    CHECK(std::filesystem::exists(films.dir / first));
+    // The first was fetched whole above; neither is lost to the other.
+    CHECK(Films::status()["earlier_waiting"] == 0);
+}
+
+TEST_CASE("commentary: two videos made before a note both go with it, and either is given by its name") {
+    Films films;
+    Rig rig;
+    std::vector<std::string> names;
+    for (const char* ask : {"take a video twenty seconds", "take a video five seconds"}) {
+        rig.command(ask);
+        Films::play(rig, 100);
+        rig.command("stop recording");
+        REQUIRE(Films::saved());
+        names.push_back(Films::status()["last"]);
+    }
+    REQUIRE(names[0] != names[1]);
+    CHECK(Films::status()["earlier_waiting"] == 1);
+    // The note tells of both, the older first.
+    rig.sent.clear();
+    rig.hear(1500, true);
+    rig.frame();
+    rig.words("two clips there");
+    rig.hear(900, false);
+    rig.words("", true);
+    REQUIRE(rig.order() == "(ca)");
+    const std::string told = rig.sent[1].p["state"]["Video clip"];
+    INFO(told);
+    const auto first = told.find(names[0] + ", "), second = told.find("; " + names[1] + ", ");
+    CHECK(first == 0);
+    CHECK(second != std::string::npos);
+    // The older is given by its name, part by part, as it was made.
+    const auto part = Films::clip({{"name", names[0]}, {"offset", 4}, {"limit", 6}});
+    CHECK(part["name"] == names[0]);
+    CHECK(part["seconds"] == 20);
+    CHECK(Films::clip({{"name", names[0]}})["seconds"] == 20);
+    CHECK(Films::status()["earlier_waiting"] == 0);
+    CHECK(Films::status()["waiting"] == true);  // the newer is still to go
+    CHECK(Films::clip({{"name", names[1]}})["seconds"] == 5);
+    CHECK(Films::status()["waiting"] == false);
+    // A name never made, or no longer kept, is refused.
+    CHECK_THROWS(Films::clip({{"name", "playtest-clip-20000101-000000-00000000.mp4"}}));
+}
+
+TEST_CASE("commentary: a part is given only of the file that was made") {
+    Films films;
+    Rig rig;
+    rig.command("take a video");
+    Films::play(rig, 60);
+    rig.command("stop recording");
+    REQUIRE(Films::saved());
+    const std::string name = Films::status()["last"];
+    REQUIRE(Films::clip({{"name", name}, {"offset", 0}, {"limit", 3}})["data"].get_binary().size() == 3);
+    std::ofstream(films.dir / name, std::ios::binary) << "some other video, longer";
+    CHECK_THROWS(Films::clip({{"name", name}, {"offset", 3}}));
+    CHECK(Films::status()["waiting"] == true);
+}
+
+TEST_CASE("commentary: a game that leaves the screen while filming ends the video, keeps it, and says so on return") {
+    namespace d = ge::appchannel::detail;
+    Films films;
+    Rig rig;
+    rig.command("take a video twenty seconds");
+    Films::play(rig, 300);
+    d::commentaryBackground(true);
+    REQUIRE(Films::saved());  // with no frame and no tick: the game thread is stopped
+    const auto made = Films::status();
+    CHECK(made["last"] != "");
+    CHECK(made["ended_early"] == "the game left the screen");
+    CHECK(made["ms"].get<int>() < 2000);
+    CHECK(made["waiting"] == true);
+    CHECK_FALSE(toast().starts_with("Video"));  // nobody can see it yet
+    d::commentaryBackground(false);
+    CHECK(toast().starts_with("Video "));
+    CHECK(toast().find("ended early: the game left the screen") != std::string::npos);
+    const int frames = films.tape.frames;
+    Films::play(rig, 50);
+    CHECK(films.tape.frames == frames);
 }
 
 TEST_CASE("commentary: time a command changed is given back when nobody is listening") {

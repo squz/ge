@@ -21,8 +21,9 @@
 // The mark (a small dot, red while the owner is heard) is the engine's own: it
 // is drawn over the game's finished frame, and a game can neither show, hide
 // nor ask about it, or about the microphone. A game may only say where it goes:
-// SessionHostConfig::micDot. "Take a screenshot" flashes the screen white the
-// moment it is heard, the same way; no other picture flashes.
+// SessionHostConfig::micDot. "Take a screenshot" and "take a video ten seconds"
+// flash the screen white the moment they are heard, the same way, and a video
+// again when it ends; no other picture flashes.
 //
 // The lease is taken only from the owner's spyder: the one this build dials
 // by itself, once it has proved it holds the key the build was made with
@@ -71,14 +72,22 @@ struct Command {
     std::function<std::string()> run;
     // It ends or moves the run, so a false alarm costs the player: it acts
     // once the speaker has plainly finished, 0.7 s after the last word, where
-    // the others take 0.3.
+    // the others take 0.3. (A phrase that begins another, or ends in a
+    // number, waits the same 0.7 s: there may be more to come.)
     bool disruptive = false;
+    // For a phrase that takes a number: "{n}" in a phrase stands for a whole
+    // number said in its place, in digits or in words ("jump to level {n}" is
+    // heard for "jump to level twelve"), one to a phrase. Such a phrase runs
+    // this, with the number; a phrase without one runs `run`, or this with -1
+    // when there is no `run`.
+    std::function<std::string(int number)> runWith;
 };
 
 // Register a command, or replace the one with the same id. Any thread; before
 // ge::run is usual. False, with the reason in the log and on screen, and
 // nothing changed: no id, no handler, no phrases, a phrase too short to be
-// told from chatter, or a phrase another command already has. Always false in
+// told from chatter, a phrase another command already has, a phrase with two
+// numbers, or one with a number and no runWith. Always false in
 // a release build.
 //
 // A handler is kept until its command is removed or replaced, or ge::run ends:

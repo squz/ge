@@ -211,6 +211,7 @@ bool SokolContext::endFrame() {
 void SokolContext::captureNextFrame(FrameCaptureSink sink) {
     m->captureSink = std::move(sink);
 }
+void SokolContext::captureNextFrameScaled(FrameCaptureSink sink, int, int) { captureNextFrame(std::move(sink)); }
 
 void SokolContext::onBackground() {}
 void SokolContext::onForeground() {}

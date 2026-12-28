@@ -11,10 +11,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
+
+#include "commentary_clip.h"
 
 namespace ge::commentary::testing {
 
@@ -37,6 +40,9 @@ void hear(const std::int16_t* pcm, std::size_t samples);
 void stop();
 // What has been heard and not yet run was heard this much longer ago.
 void ageHeard(std::uint64_t ms);
+// "Take a video" films with this encoder and keeps its clips in `dir` (a
+// directory the test made); {} and "": the device's own again.
+void useClips(clip::Recorder::Make encoder, std::string dir);
 bool settled();  // wait for the workers
 bool captureReleased(std::uint64_t mostMs);  // wait for SDL stream destruction alone
 

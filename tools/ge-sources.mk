@@ -29,6 +29,7 @@ GE_SRC_COMMON := \
 	src/Context.cpp \
 	src/appchannel.cpp \
 	src/commentary.cpp \
+	src/commentary_clip.cpp \
 	src/commentary_commands.cpp \
 	src/commentary_detect.cpp \
 	src/commentary_mark.cpp \
@@ -101,7 +102,8 @@ GE_SRC_APPLE := \
 	src/render/SokolBackendMetal_apple.mm \
 	src/render/RefreshRateBoost_apple.mm \
 	src/devupdate_stub.cpp \
-	src/commentary_ears_stub.cpp
+	src/commentary_ears_stub.cpp \
+	src/commentary_clip_stub.cpp
 
 GE_SRC_ANDROID := \
 	src/FontLoader_android.cpp \
@@ -117,6 +119,7 @@ GE_SRC_ANDROID := \
 	src/tts_android.cpp \
 	src/devupdate_android.cpp \
 	src/commentary_ears_android.cpp \
+	src/commentary_clip_android.cpp \
 	src/SokolContext_android.cpp \
 	src/render/RefreshRateBoost_android.cpp \
 	tools/vkprobe/ge_vkprobe.c
@@ -133,7 +136,8 @@ GE_SRC_WEB := \
 	src/render/SokolBackendWeb.c \
 	src/render/RefreshRateBoost_web.cpp \
 	src/devupdate_stub.cpp \
-	src/commentary_ears_stub.cpp
+	src/commentary_ears_stub.cpp \
+	src/commentary_clip_stub.cpp
 # 🎯T107: the sokol IMPL is NOT in libge on Android — it lives in
 # libgesokol-{gles,vk}.so. libge instead links the generated dispatch shim
 # shared with Metal, WebGL and the recording server.

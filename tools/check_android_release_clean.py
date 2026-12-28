@@ -72,6 +72,9 @@ DEX_MARKERS = [
     # Review mode's speech (ge.GeTts): the class, and its log tag.
     ('review speech class ge.GeTts', 'Lge/GeTts;'),
     ('review speech log tag', 'ge.review.tts'),
+    # Spoken video (ge.GeClipRecorder): the class, and its log tag.
+    ('spoken video class ge.GeClipRecorder', 'Lge/GeClipRecorder;'),
+    ('spoken video log tag', 'ge.commentary.clip'),
 ]
 NATIVE_MARKERS = [
     ('app channel dial log', 'appchannel: dialing spyder'),
@@ -94,6 +97,9 @@ NATIVE_MARKERS = [
     # Review mode (src/review.cpp) and its speech (src/tts*.cpp).
     ('review mode method', 'review_step'),
     ('review speech class', 'ge.GeTts'),
+    # Spoken video (src/commentary_clip*.cpp).
+    ('spoken video class', 'ge.GeClipRecorder'),
+    ('spoken video note', 'Video clip'),
 ]
 
 
