@@ -6,6 +6,10 @@
 import Foundation
 import StoreKit
 
+enum AppStore {
+    static func sync() async throws { throw StoreKitError.userCancelled }
+}
+
 struct Product {
     @MainActor static var requests: [[String]] = []
     let id: String
@@ -26,20 +30,23 @@ struct Product {
     }
 
     func purchase() async throws -> StoreKit.Product.PurchaseResult {
-        fatalError("Loading a missing price must never resume checkout")
+        guard id == "pack" else { fatalError("Loading a missing price must never resume checkout") }
+        throw StoreKitError.systemError(NSError(domain: NSURLErrorDomain,
+            code: NSURLErrorNotConnectedToInternet, userInfo: [NSLocalizedDescriptionKey: "Sin conexión"]))
     }
 }
 
 @main final class MetadataTest: NSObject, GEStoreKit2Listener {
     var prices: [String: String] = [:]
     var failures: [String] = []
+    var syncFailure: String?
 
     func onProductFetched(_ sku: String, title: String, description: String, price: String, currency: String) {
         prices[sku] = price
     }
 
     func onPurchaseResult(_ op: UInt64, sku: String, outcome: GEPurchaseOutcome, error: String) {
-        precondition(op == 1 && outcome == .failed && sku == "another")
+        precondition(outcome == .failed && ((op == 1 && sku == "another") || (op == 2 && sku == "pack")))
         failures.append(error)
     }
 
@@ -47,7 +54,10 @@ struct Product {
     func onQueryUnverified(_ qid: UInt64) {}
     func onQueryEntitlement(_ qid: UInt64, sku: String, revoked: Bool) {}
     func onQueryFinished(_ qid: UInt64) {}
-    func onSyncFinished(_ id: UInt64, ok: Bool, error: String) {}
+    func onSyncFinished(_ id: UInt64, ok: Bool, error: String) {
+        precondition(id == 3 && !ok)
+        syncFailure = error
+    }
 
     @MainActor static func main() async throws {
         let listener = MetadataTest()
@@ -71,7 +81,17 @@ struct Product {
         while listener.prices["another"] == nil && Date() < deadline {
             try await Task.sleep(nanoseconds: 10 * NSEC_PER_MSEC)
         }
-        precondition(listener.failures == ["product not yet fetched from store"])
+        bridge.purchase("pack", op: 2)
+        bridge.sync(3)
+        while (listener.failures.count < 2 || listener.syncFailure == nil) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 10 * NSEC_PER_MSEC)
+        }
+        guard listener.failures == ["productNotFetched", "serviceUnavailable"],
+              listener.syncFailure == "userCancelled" else {
+            print("FAIL: StoreKit purchase and restore must return stable codes")
+            exit(1)
+        }
+        print("PASS: StoreKit offline purchase and cancelled restore")
         precondition(listener.prices["another"] == "$1.99")
         // Retry bound: wait past the last backoff (7 s) plus margin; a fifth
         // attempt would be due 8 s after the fourth if the loop were unbounded.

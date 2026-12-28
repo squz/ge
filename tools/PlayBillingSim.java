@@ -904,6 +904,9 @@ final class PlayBillingSim {
         }
 
         @Override public void queryFinished(long qid, boolean ok, String error, long sentEpoch, long catalogueEpoch) {
+            if (!ok && !List.of("timeout", "serviceUnavailable", "billingUnavailable", "userCancelled",
+                                "itemUnavailable", "developerError", "billingError").contains(error))
+                fail("unstable query failure: " + error);
             if (!finished.add(qid)) fail("query " + qid + " answered twice");
             if (qid != outstanding) return;
             outstanding = 0;

@@ -53,17 +53,15 @@ enum PurchaseState : int {
 //     reinstall).
 //   * Every other response code is a terminal failure, never a silent drop.
 //   * OK with a non-purchased state is pending or unspecified, never a grant.
-inline PurchaseReport classify(int responseCode, int purchaseState,
-                               const std::string& debugMessage = {}) {
-    auto failure = [&](std::string what) {
-        if (!debugMessage.empty()) what += ": " + debugMessage;
+inline PurchaseReport classify(int responseCode, int purchaseState) {
+    auto failure = [](std::string what) {
         return PurchaseReport{PurchaseOutcome::Failed, std::move(what)};
     };
     switch (responseCode) {
     case kOk:
         if (purchaseState == kPurchased) return {PurchaseOutcome::Purchased, {}};
         if (purchaseState == kPending)   return {PurchaseOutcome::Pending, "pending"};
-        return failure("unspecified purchase state");
+        return failure("ownershipUnconfirmed");
     case kUserCanceled:        return {PurchaseOutcome::Cancelled, "userCancelled"};
     case kItemAlreadyOwned:    return {PurchaseOutcome::AlreadyOwned, "alreadyOwned"};
     case kItemUnavailable:     return failure("itemUnavailable");
@@ -74,7 +72,7 @@ inline PurchaseReport classify(int responseCode, int purchaseState,
     case kNetworkError:        return failure("serviceUnavailable");
     case kFeatureNotSupported: return failure("featureNotSupported");
     case kDeveloperError:      return failure("developerError");
-    default:                   return failure("billingError " + std::to_string(responseCode));
+    default:                   return failure("billingError");
     }
 }
 

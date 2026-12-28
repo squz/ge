@@ -65,6 +65,8 @@ struct Store {
     // `op` is the id the dispatcher allocated; results must carry it.
     virtual void buy(Operation op, const std::string& id, BuyCallback) = 0;
     virtual void restore(Operation op, RestoreCallback)          = 0;
+    virtual bool isStub() const { return false; }
+    virtual void deferNextPurchase() {}
     virtual void testingSetOwned(const std::string& id, bool)    = 0;
     virtual void testingClearAll()                               = 0;
 };

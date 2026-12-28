@@ -29,11 +29,27 @@ final class PlayPort {
     static final int USER_CANCELED        = 1;
     static final int SERVICE_UNAVAILABLE  = 2;
     static final int BILLING_UNAVAILABLE  = 3;
+    static final int ITEM_UNAVAILABLE    = 4;
     static final int DEVELOPER_ERROR      = 5;
     static final int ERROR                = 6;
     static final int ITEM_ALREADY_OWNED   = 7;
     static final int ITEM_NOT_OWNED       = 8;
     static final int NETWORK_ERROR        = 12;
+
+    // Query failures use the same public codes as native checkout.
+    static String errorCode(int code) {
+        switch (code) {
+            case USER_CANCELED: return "userCancelled";
+            case SERVICE_TIMEOUT:
+            case SERVICE_DISCONNECTED:
+            case SERVICE_UNAVAILABLE:
+            case NETWORK_ERROR: return "serviceUnavailable";
+            case BILLING_UNAVAILABLE: return "billingUnavailable";
+            case ITEM_UNAVAILABLE: return "itemUnavailable";
+            case DEVELOPER_ERROR: return "developerError";
+            default: return "billingError";
+        }
+    }
 
     static String codeName(int code) {
         switch (code) {
@@ -44,7 +60,7 @@ final class PlayPort {
             case USER_CANCELED:        return "USER_CANCELED";
             case SERVICE_UNAVAILABLE:  return "SERVICE_UNAVAILABLE";
             case BILLING_UNAVAILABLE:  return "BILLING_UNAVAILABLE";
-            case 4:                    return "ITEM_UNAVAILABLE";
+            case ITEM_UNAVAILABLE:                    return "ITEM_UNAVAILABLE";
             case DEVELOPER_ERROR:      return "DEVELOPER_ERROR";
             case ERROR:                return "ERROR";
             case ITEM_ALREADY_OWNED:   return "ITEM_ALREADY_OWNED";

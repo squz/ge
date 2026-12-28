@@ -45,6 +45,13 @@ struct StubStore : Store {
     std::unordered_map<std::string, Product>        catalogue;
     std::unordered_set<std::string>                 entitled;
 
+    bool deferNext = false;
+    bool isStub() const override { return true; }
+    void deferNextPurchase() override {
+        std::lock_guard lock(mu);
+        deferNext = true;
+    }
+
     void setCatalogue(std::vector<Product> next) override {
         bool added = false;
         {
@@ -91,7 +98,7 @@ struct StubStore : Store {
         {
             std::lock_guard lock(mu);
             if (catalogue.find(id) == catalogue.end()) {
-                r = {.ok = false, .id = id, .error = "unknown product"};
+                r = {.ok = false, .id = id, .error = "unknownProduct"};
             } else {
                 const Product& p = catalogue.at(id);
                 const auto status = simulatedOwnership(catalogue, entitled, id);
@@ -99,6 +106,9 @@ struct StubStore : Store {
                     r.error = "ownershipUnconfirmed";
                 } else if (p.type == Type::NonConsumable && status == Ownership::Owned) {
                     r.alreadyOwned = true;
+                } else if (deferNext) {
+                    deferNext = false;
+                    r.error = "pending";
                 } else if (p.type != Type::Consumable) {
                     changed = entitled.insert(id).second;
                 }
@@ -129,6 +139,7 @@ struct StubStore : Store {
             std::lock_guard lock(mu);
             changed = !entitled.empty();
             entitled.clear();
+            deferNext = false;
         }
         if (changed) notifyEntitlementsChanged();
     }
@@ -356,6 +367,9 @@ void onStoreChanged(std::function<void()> cb) {
 }
 
 namespace testing {
+
+bool isStub() { return store().isStub(); }
+void deferNextPurchase() { store().deferNextPurchase(); }
 
 void setOwned(const std::string& id, bool yes) { store().testingSetOwned(id, yes); }
 void clearAll()                                { store().testingClearAll(); }

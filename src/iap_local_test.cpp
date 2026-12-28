@@ -164,7 +164,7 @@ TEST_CASE("iap local: SkuMapping does not affect local-id flow under stub") {
 // And delegates to the production StoreKit bridge, which will find no
 // products (since the .storekit file carries the fake product definitions)
 // and return an empty products() list. The app continues to function;
-// buy() returns ok=false with error "product not yet fetched from store".
+// buy() returns ok=false with error "productNotFetched".
 //
 // To verify locally on device:
 //   1. Build with GE_IAP_MODE=local in the scheme environment.

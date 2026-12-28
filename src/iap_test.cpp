@@ -5,6 +5,7 @@
 #include <ge/button.h>
 #include <ge/hint_input.h>
 #include <ge/iap.h>
+#include <ge/iap_feedback.h>
 #include <ge/sdl_input.h>
 
 #include "GestureDispatch.h"
@@ -471,4 +472,33 @@ TEST_CASE("store listener reads late prices and grants independently of receipt 
     CHECK(receipts == 3);
     CHECK(seen == std::vector<iap::Ownership>{iap::Ownership::Unowned,
                                               iap::Ownership::Owned, iap::Ownership::Unowned});
+}
+
+TEST_CASE("iap: pending stub payment confirms only on late credit") {
+    Reset r;
+    REQUIRE(iap::testing::isStub());
+    iap::setCatalogue({{.id = "deferred", .type = iap::Type::NonConsumable}});
+    iap::testing::deferNextPurchase();
+    iap::Result result;
+    auto id = iap::buy("deferred", [&](auto reply) { result = reply; });
+    REQUIRE(result.op == id);
+    using namespace ge::iap::feedback;
+    const auto outcome = buyOutcome(result.ok, result.error);
+    CHECK(outcome == StoreOutcome::PurchasePending);
+    CHECK_FALSE(iap::owned("deferred"));
+    iap::testing::setOwned("deferred", true);
+    CHECK(currentOutcome(outcome, iap::owned("deferred")) == StoreOutcome::Confirmed);
+}
+
+TEST_CASE("iap: the UI backstop outlasts sync and both walks, then rejects stale answers") {
+    using namespace ge::iap::feedback;
+    Tracker tracker;
+    REQUIRE(tracker.begin(Kind::Restore, 1));
+    CHECK_FALSE(tracker.tick(1000, false));
+    CHECK_FALSE(tracker.tick(300 + 30 + 30, true));
+    CHECK(tracker.tick(30, true) == Kind::Restore);
+    CHECK_FALSE(tracker.busy());
+    REQUIRE(tracker.begin(Kind::Buy, 2));
+    CHECK(tracker.finish(2) == Answer::Current);
+    CHECK(tracker.finish(1) == Answer::Stale);
 }

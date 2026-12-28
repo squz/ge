@@ -8,7 +8,7 @@
 // A query native asks for is parked until it can be sent:
 //
 //   * Not connected: it waits for the connection, up to the query timeout,
-//     and then fails ("timed out waiting for the billing connection").
+//     and then fails ("serviceUnavailable").
 //   * Connected, and Play has returned details for the app's products: it is
 //     sent at once and its answer is authoritative.
 //   * Connected, but Play has not loaded the app's products yet (right after
@@ -156,20 +156,20 @@ final class PlayQueryGate {
             Query q = en.getValue();
             if (now >= q.lifetimeEnd(timeoutMs)) {
                 it.remove();
-                out.add(Action.fail(qid, "timed out waiting for Play"));
+                out.add(Action.fail(qid, "timeout"));
                 continue;
             }
             if (q.sentAt >= 0) {
                 if (now - q.sentAt >= timeoutMs) {
                     it.remove();
-                    out.add(Action.fail(qid, "timed out waiting for Play"));
+                    out.add(Action.fail(qid, "timeout"));
                 }
                 continue;
             }
             if (epoch == 0) {
                 if (now - q.parkedAt >= timeoutMs) {
                     it.remove();
-                    out.add(Action.fail(qid, "timed out waiting for the billing connection"));
+                    out.add(Action.fail(qid, "serviceUnavailable"));
                 }
                 continue;
             }

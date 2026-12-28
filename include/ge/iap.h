@@ -99,7 +99,7 @@ using Operation = std::uint64_t;
 struct Result {
     bool        ok       = false;
     std::string id;
-    std::string error;        // Populated when !ok
+    std::string error;        // Stable platform-store code when !ok. Never display verbatim.
     Operation   op       = 0; // The buy()/restore() this answers
     // A non-consumable was already held or the store reported it owned.
     // This distinguishes recovery from a new payment. It is never proof
@@ -149,8 +149,11 @@ std::vector<LocalisedProduct> products();
 // "interrupted" (the purchase sheet closed without an answer — owned() and
 // onEntitlementsChanged still report it if it went through).
 // Play and StoreKit check non-consumables before checkout. "ownershipUnconfirmed"
-// means the check could not establish absence and no sheet was opened.
-// "product not yet fetched from store" means the store has not listed the
+// means ownership could not be verified, including after checkout.
+// "billingUnavailable", "serviceUnavailable", "timeout", "storeNotReady"
+// and "itemUnavailable" report device, connection, deadline, catalogue
+// and listing failures. See <ge/iap_feedback.h> for presentation.
+// "productNotFetched" means the store has not listed the
 // product (yet); no sheet was opened and ge fetches the listing again.
 // Result::alreadyOwned distinguishes recovery from a new purchase.
 // May fire synchronously (StubStore) or asynchronously (platform stores).
@@ -188,6 +191,10 @@ void onStoreChanged(std::function<void()> cb);
 // the real store.
 namespace testing {
 
+// Check the active backend before driving a non-charging test checkout.
+bool isStub();
+// On the stub only, report a pending payment until setOwned simulates approval.
+void deferNextPurchase();
 void setOwned(const std::string& id, bool owned);
 void clearAll();
 

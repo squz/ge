@@ -332,7 +332,7 @@ void AndroidStore::startQuery(QueryId id) {
     {
         std::lock_guard lock(mu);
         if (ledger.outstandingQuery() != id) return;
-        e = ledger.queryFinished(id, false, "the store bridge is unavailable");
+        e = ledger.queryFinished(id, false, "serviceUnavailable");
     }
     run(std::move(e));
 }
@@ -423,7 +423,7 @@ void AndroidStore::launchPurchase(Operation op, const std::string& id) {
     ScopedEnv env;
     if (!env.env) {
         run([&] { std::lock_guard lock(mu);
-                  return ledger.purchaseResult(op, id, {PurchaseOutcome::Failed, "JVM not available"}); }());
+                  return ledger.purchaseResult(op, id, {PurchaseOutcome::Failed, "serviceUnavailable"}); }());
         return;
     }
     jstring sku = env.env->NewStringUTF(platformId.c_str());
@@ -440,7 +440,7 @@ void AndroidStore::launchPurchase(Operation op, const std::string& id) {
     Effects e;
     {
         std::lock_guard lock(mu);
-        e = ledger.purchaseResult(op, id, {PurchaseOutcome::Failed, "the store bridge is unavailable"});
+        e = ledger.purchaseResult(op, id, {PurchaseOutcome::Failed, "serviceUnavailable"});
     }
     run(std::move(e));
 }
@@ -604,8 +604,9 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnPurchaseResult(
         SPDLOG_WARN("Play Billing purchase result for unmapped product identifier: {}", skuStr);
         return;
     }
-    auto report = ge::iap::detail::playbilling::classify(responseCode, purchaseState,
-                                                         jstr(env, debugMessage));
+    auto report = ge::iap::detail::playbilling::classify(responseCode, purchaseState);
+    if (debugMessage && !report.error.empty())
+        SPDLOG_WARN("Play Billing response {}: {}", (int)responseCode, jstr(env, debugMessage));
     SPDLOG_INFO("ge::iap: purchase result op {} '{}' code {} state {} -> {}", (long long)op,
                 localId, (int)responseCode, (int)purchaseState,
                 report.error.empty() ? "purchased" : report.error);

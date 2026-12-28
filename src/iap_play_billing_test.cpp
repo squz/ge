@@ -17,7 +17,7 @@ bool grants(const ge::iap::detail::PurchaseReport& r) { return r.outcome == Purc
 } // namespace
 
 TEST_CASE("T65.8: USER_CANCELED fails the buy as userCancelled") {
-    auto o = pb::classify(pb::kUserCanceled, pb::kUnspecifiedState, "User pressed back");
+    auto o = pb::classify(pb::kUserCanceled, pb::kUnspecifiedState);
     CHECK_FALSE(grants(o));
     CHECK(o.error == "userCancelled");
 }
@@ -51,16 +51,16 @@ TEST_CASE("T65.8: every terminal non-success response code fails with a reason")
     }
 }
 
-TEST_CASE("failure reasons carry the debug message when there is one") {
-    CHECK(pb::classify(pb::kItemUnavailable, 0, "not in Play Console").error
-          == "itemUnavailable: not in Play Console");
+TEST_CASE("Play returns stable codes independent of provider diagnostics") {
+    CHECK(pb::classify(pb::kItemUnavailable, 0).error
+          == "itemUnavailable");
     CHECK(pb::classify(pb::kItemAlreadyOwned, 0).error == "alreadyOwned");
     CHECK(pb::classify(pb::kNetworkError, 0).error == "serviceUnavailable");
-    CHECK(pb::classify(42, 0).error == "billingError 42");
+    CHECK(pb::classify(42, 0).error == "billingError");
 }
 
 TEST_CASE("T241: ITEM_ALREADY_OWNED is reported for reconciling, not as a terminal failure") {
-    auto o = pb::classify(pb::kItemAlreadyOwned, pb::kUnspecifiedState, "Item already owned");
+    auto o = pb::classify(pb::kItemAlreadyOwned, pb::kUnspecifiedState);
     CHECK(o.outcome == PurchaseOutcome::AlreadyOwned);
 }
 

@@ -26,7 +26,7 @@ import StoreKit
 import UIKit
 #endif
 
-@available(iOS 15.0, iPadOS 15.0, tvOS 15.0, watchOS 8.0, *)
+@available(iOS 15.0, macOS 12.0, tvOS 15.0, watchOS 8.0, *)
 @objc(GEStoreKit2BridgeImpl)
 public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     @objc public weak var listener: GEStoreKit2Listener?
@@ -35,6 +35,39 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     private var fetching = Set<String>()
     private var updatesTask: Task<Void, Never>?
     private let log = OSLog(subsystem: "ge.iap", category: "storekit2")
+
+    // Never use a translated description as a wire value. StoreKit can
+    // wrap an NSError from the underlying network or payment service.
+    private func failureCode(_ error: Error) -> String {
+        os_log("StoreKit: %{private}@", log: log, type: .error, error.localizedDescription)
+        var cause = error
+        // Bound the walk even if an NSError has a cyclic underlying error.
+        for _ in 0..<8 {
+            switch cause {
+            case StoreKitError.userCancelled, is CancellationError: return "userCancelled"
+            case StoreKitError.networkError: return "serviceUnavailable"
+            case StoreKitError.notAvailableInStorefront: return "itemUnavailable"
+            case StoreKitError.systemError(let nested):
+                cause = nested
+                continue
+            default: break
+            }
+            let ns = cause as NSError
+            if ns.domain == NSURLErrorDomain { return "serviceUnavailable" }
+            if ns.domain == SKErrorDomain {
+                switch SKError.Code(rawValue: ns.code) {
+                case .paymentCancelled: return "userCancelled"
+                case .paymentNotAllowed: return "billingUnavailable"
+                case .storeProductNotAvailable: return "itemUnavailable"
+                case .cloudServiceNetworkConnectionFailed: return "serviceUnavailable"
+                default: break
+                }
+            }
+            guard let nested = ns.userInfo[NSUnderlyingErrorKey] as? Error else { break }
+            cause = nested
+        }
+        return "failed"
+    }
 
     // MARK: - Lifecycle
 
@@ -110,7 +143,7 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
             #endif
             guard let product = self.products[sku] else {
                 self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
-                                               error: "product not yet fetched from store")
+                                               error: "productNotFetched")
                 self.fetchProducts([sku])  // prices only, never reopen the player's tap
                 return
             }
@@ -134,7 +167,7 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
                            type: .error, transaction.productID, error.localizedDescription)
                     await MainActor.run {
                         self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
-                                                        error: "unverified: \(error.localizedDescription)")
+                                                        error: "ownershipUnconfirmed")
                     }
                     // Not finished: StoreKit offers it again.
                 case .pending:
@@ -153,7 +186,7 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
             } catch {
                 await MainActor.run {
                     self.listener?.onPurchaseResult(op, sku: sku, outcome: .failed,
-                                                    error: error.localizedDescription)
+                                                    error: self.failureCode(error))
                 }
             }
         }
@@ -192,7 +225,7 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
                 await MainActor.run { self.listener?.onSyncFinished(syncId, ok: true, error: "") }
             } catch {
                 await MainActor.run {
-                    self.listener?.onSyncFinished(syncId, ok: false, error: error.localizedDescription)
+                    self.listener?.onSyncFinished(syncId, ok: false, error: self.failureCode(error))
                 }
             }
         }

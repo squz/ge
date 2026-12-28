@@ -78,7 +78,7 @@ public final class PlayQueryGateTest {
             check(g.poll(30_000).isEmpty(), "not timed out at 30 s (it was sent at 29 s)");
             check(g.poll(58_999).isEmpty(), "not timed out at 58.999 s");
             check(g.nextWake() == 59_000, "next wake is 29 s + 30 s");
-            check(fails(g.poll(59_000), 1, "timed out waiting for Play"), "times out 30 s after it was sent");
+            check(fails(g.poll(59_000), 1, "timeout"), "times out 30 s after it was sent");
             check(!g.isOpen(1), "a timed-out query is closed");
         }
         // The same when the products are what arrives late.
@@ -90,7 +90,7 @@ public final class PlayQueryGateTest {
             check(g.poll(9_000).isEmpty(), "held for the products before the hold ends");
             check(sends(r.loaded(9_500), 2, true), "products at 9.5 s: sent, authoritative");
             check(g.poll(39_499).isEmpty(), "full timeout from 9.5 s");
-            check(fails(g.poll(39_500), 2, "timed out"), "times out at 39.5 s");
+            check(fails(g.poll(39_500), 2, "timeout"), "times out at 39.5 s");
         }
         // The fallback is still in flight at 29 s. Details must start a new
         // query immediately. Neither the old answer nor its timer can win.
@@ -145,7 +145,7 @@ public final class PlayQueryGateTest {
         {
             Rig r = new Rig();
             r.g.request(4, 0);
-            check(fails(r.g.poll(30_000), 4, "billing connection"), "fails after 30 s without a connection");
+            check(fails(r.g.poll(30_000), 4, "serviceUnavailable"), "fails after 30 s without a connection");
         }
         // A disconnect during the product hold restarts the hold on reconnect.
         {
@@ -191,7 +191,7 @@ public final class PlayQueryGateTest {
             check(r.down(5_000).isEmpty(), "disconnect: nothing to do while down");
             check(!g.isSent(8) && g.isOpen(8), "disconnect: the sent query is parked again, not lost");
             check(g.poll(34_999).isEmpty(), "it gets a full timeout to reconnect, from the disconnect");
-            check(fails(g.poll(35_000), 8, "billing connection"), "and fails naming the connection if none comes");
+            check(fails(g.poll(35_000), 8, "serviceUnavailable"), "and fails naming the connection if none comes");
         }
         {
             Rig r = new Rig();
@@ -274,7 +274,7 @@ public final class PlayQueryGateTest {
             g.request(18, 0);                 // held for products, not sent
             r.down(5_000);
             check(g.poll(29_999).isEmpty(), "still waiting at 29.999 s");
-            check(fails(g.poll(30_000), 18, "billing connection"), "fails 30 s after it was asked for, not after the disconnect");
+            check(fails(g.poll(30_000), 18, "serviceUnavailable"), "fails 30 s after it was asked for, not after the disconnect");
         }
         // The lifetime bound closes a query with a failure, exactly at the
         // bound, and the wake time never runs past it.
@@ -287,7 +287,7 @@ public final class PlayQueryGateTest {
             r.upLoaded(100_000);              // sent again at 100 s: its own timeout would be 130 s
             check(g.nextWake() == 120_000, "the wake time is the lifetime bound, not the later send timeout");
             check(g.poll(119_999).isEmpty(), "open at 119.999 s");
-            check(fails(g.poll(120_000), 19, "timed out waiting for Play"), "closed with a failure at exactly the bound");
+            check(fails(g.poll(120_000), 19, "timeout"), "closed with a failure at exactly the bound");
             check(!g.isOpen(19), "and gone");
         }
         // failUnsent (billing setup failed) fails what is not sent and leaves
@@ -326,10 +326,10 @@ public final class PlayQueryGateTest {
             boolean failed = false;
             for (int i = 0; i < 20 && g.isOpen(16); i++) {
                 t += 20_000;
-                failed |= fails(r.down(t), 16, "timed out waiting for Play");
+                failed |= fails(r.down(t), 16, "timeout");
                 t += 5_000;
-                failed |= fails(r.up(t), 16, "timed out waiting for Play");
-                failed |= fails(r.loaded(t), 16, "timed out waiting for Play");   // each reconnect gets its details and sends again
+                failed |= fails(r.up(t), 16, "timeout");
+                failed |= fails(r.loaded(t), 16, "timeout");   // each reconnect gets its details and sends again
             }
             check(!g.isOpen(16) && failed && t <= PlayQueryGate.MAX_LIFETIME_TIMEOUTS * T + 25_000,
                   "a flapping connection cannot keep a query open past " + PlayQueryGate.MAX_LIFETIME_TIMEOUTS + " timeouts, and the waiter is told");

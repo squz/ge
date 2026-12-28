@@ -97,7 +97,7 @@ enum class QueryTrust {
 // What a restore answered by an AddOnly query that found nothing says, instead
 // of a false "nothing to restore".
 inline constexpr const char* kStoreNotReadyError =
-    "the store has not loaded this app's products yet; try again in a minute";
+    "storeNotReady";
 
 struct LedgerOptions {
     // Apple: restore is AppStore.sync, then a fresh query. Android: a query.
@@ -242,7 +242,7 @@ public:
                      std::function<void()> checkout, Clock::time_point now = Clock::now()) {
         Effects e;
         if (!known(id) || !catalogueKnown_) {
-            e.calls.push_back({std::move(cb), failure(op, id, "unknown product")});
+            e.calls.push_back({std::move(cb), failure(op, id, "unknownProduct")});
             return e;
         }
         // Ownership may have arrived between the offer and this call.
@@ -334,7 +334,7 @@ public:
     Effects beginRestore(Operation op, RestoreCallback cb) {
         Effects e;
         if (!catalogueKnown_) {
-            e.calls.push_back({std::move(cb), failure(op, {}, "no catalogue: call setCatalogue first")});
+            e.calls.push_back({std::move(cb), failure(op, {}, "noCatalogue")});
             return e;
         }
         if (opts_.restoreNeedsSync) {
@@ -430,7 +430,7 @@ public:
         revoked_.clear();
         during_.clear();
 
-        const std::string why = error.empty() ? "query failed" : error;
+        const std::string why = error.empty() ? "queryFailed" : error;
         std::vector<Waiter> still;
         for (auto& w : restoresAwaitingQuery_) {
             if (w.minQuery > id) { still.push_back(std::move(w)); continue; }

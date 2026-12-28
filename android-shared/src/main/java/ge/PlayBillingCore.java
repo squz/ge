@@ -240,7 +240,7 @@ final class PlayBillingCore {
             return;
         }
         log.e("billing setup failed: " + PlayPort.codeName(code) + (debug == null || debug.isEmpty() ? "" : " (" + debug + ")"));
-        if (gate != null) applyGate(gate.failUnsent("billing unavailable: " + PlayPort.codeName(code), sched.now()));
+        if (gate != null) applyGate(gate.failUnsent(PlayPort.errorCode(code), sched.now()));
         scheduleReconnect();
     }
 
@@ -496,7 +496,8 @@ final class PlayBillingCore {
             if (!gate.accepts(qid, attempt)) return;
         }
         if (code != PlayPort.OK) {
-            finishQuery(qid, false, "queryPurchases failed: " + PlayPort.codeName(code), 0, 0);
+            log.w("queryPurchases failed: " + PlayPort.codeName(code));
+            finishQuery(qid, false, PlayPort.errorCode(code), 0, 0);
             return;
         }
         List<PlayPort.Purchase> purchases = reported;
@@ -533,7 +534,7 @@ final class PlayBillingCore {
         PlayPort.Product pd = productsBySku.get(sku);
         if (pd == null) {
             boolean up = conn.isUp();
-            nat.purchaseFailed(op, sku, up ? "product not yet fetched from store" : "store not connected");
+            nat.purchaseFailed(op, sku, up ? "productNotFetched" : "serviceUnavailable");
             if (up) refetchProducts(false); else connect();
             return;
         }

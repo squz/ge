@@ -503,8 +503,8 @@ TEST_CASE("finding 4: a billing flow that fails to launch answers its buy and fr
     r.catalogue();
     r.finishQuery({});
     REQUIRE(r.buy(60, "pro"));
-    r.apply(r.L.purchaseResult(60, "pro", {PurchaseOutcome::Failed, "product not yet fetched from store"}));
-    CHECK(r.only(60).error == "product not yet fetched from store");
+    r.apply(r.L.purchaseResult(60, "pro", {PurchaseOutcome::Failed, "productNotFetched"}));
+    CHECK(r.only(60).error == "productNotFetched");
     CHECK(r.buy(61, "pro"));
 }
 
@@ -567,8 +567,8 @@ TEST_CASE("T245: a buy whose launch never reached Java is answered and frees the
     r.catalogue();
     r.finishQuery({});
     REQUIRE(r.buy(130, "pro"));
-    r.apply(r.L.purchaseResult(130, "pro", {PurchaseOutcome::Failed, "the store bridge is unavailable"}));
-    CHECK(r.only(130).error == "the store bridge is unavailable");
+    r.apply(r.L.purchaseResult(130, "pro", {PurchaseOutcome::Failed, "serviceUnavailable"}));
+    CHECK(r.only(130).error == "serviceUnavailable");
     CHECK(r.L.openBuys() == 0);
     CHECK(r.buy(131, "pro"));
 }
@@ -580,8 +580,8 @@ TEST_CASE("T245: a query Java never received is closed as failed, keeps the set 
     r.restore(140);
     CHECK(r.queriesStarted.size() == 2);
     const QueryId lost = r.query;
-    r.finishQuery({}, false, "the store bridge is unavailable");
-    CHECK(r.only(140).error == "the store bridge is unavailable");
+    r.finishQuery({}, false, "serviceUnavailable");
+    CHECK(r.only(140).error == "serviceUnavailable");
     CHECK(r.L.owned("pro"));                      // a failed query never prunes
     CHECK(r.L.outstandingQuery() == 0);           // not "checking" until restart
     r.apply(r.L.foreground());                    // the next reconcile starts a fresh one
@@ -751,7 +751,7 @@ TEST_CASE("Play opens once after a fresh miss, cancellation and genuine failures
     }
     SUBCASE("error") {
         r.apply(r.L.purchaseResult(1, "pro", playbilling::classify(playbilling::kError, 0)));
-        CHECK(r.only(1).error == "billingError 6");
+        CHECK(r.only(1).error == "billingError");
     }
     CHECK_FALSE(r.only(1).alreadyOwned);
     CHECK_FALSE(r.L.owned("pro"));
@@ -903,7 +903,7 @@ TEST_CASE("unknown products are refused at once") {
     Rig r(kAndroid);
     r.catalogue();
     r.requestBuy(130, "nope"); CHECK(r.checkouts == 0);
-    CHECK(r.only(130).error == "unknown product");
+    CHECK(r.only(130).error == "unknownProduct");
 }
 
 // ── Randomized orderings against a model of the store ───────────────────────
