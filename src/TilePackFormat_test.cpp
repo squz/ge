@@ -16,6 +16,7 @@
 
 #include <ge/TilePackFormat.h>
 
+#include "TestTempDir.h"
 #include <doctest.h>
 
 #include <algorithm>
@@ -103,9 +104,7 @@ nlohmann::json buildConfig(const fs::path& dir, const std::string& outputName) {
 } // namespace
 
 TEST_CASE("cookTilePack round-trip: layout, r8 exact values, truncation prefix") {
-    fs::path dir = fs::temp_directory_path() /
-        ("getp_test_" + std::to_string(uint64_t(std::hash<std::thread::id>{}(std::this_thread::get_id()))));
-    fs::create_directories(dir);
+    const fs::path dir = ge::test::makeTempDir();
 
     writeRawPlane(dir / "rgb.bin", 8, 4, 3, 140);
     writeRawPlane(dir / "id.bin", 8, 4, 1, 200);

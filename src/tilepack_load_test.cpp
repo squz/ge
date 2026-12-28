@@ -12,6 +12,7 @@
 #include <ge/CubeSphere.h>
 #include <ge/TilePackFormat.h>
 
+#include "TestTempDir.h"
 #include <doctest.h>
 
 #include <cstdio>
@@ -89,8 +90,8 @@ TEST_CASE("tileAncestorRemap: child rect nests inside every ancestor level") {
 namespace {
 
 std::filesystem::path tmpPath(const char* name) {
-    return std::filesystem::temp_directory_path() /
-           (std::string("ge_tilepack_test_") + name);
+    static const std::filesystem::path dir = ge::test::makeTempDir();
+    return dir / name;
 }
 
 void writeFile(const std::filesystem::path& p, const std::vector<uint8_t>& bytes) {

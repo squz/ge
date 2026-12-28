@@ -493,7 +493,8 @@ unit-test: dropship-test
 bullseye: run-end-test
 RUN_END_SRC ?= src/RunEnd_ios.mm
 run_end_sdl := vendor/github.com/libsdl-org/SDL/src/video/uikit/SDL_uikitappdelegate.m
-run_end_dir := build/run-end-test
+# Its own directory per run: two runs in one checkout must not share a marker.
+run_end_dir := build/run-end-test/$(shell echo $$$$)
 run-end-test:
 	@set -eu; mkdir -p $(run_end_dir); \
 	  for cls in SDLUIKitSceneDelegate SDLUIKitDelegate; do \

@@ -1,6 +1,7 @@
 // Copyright 2026 Marcelo Cantos
 // SPDX-License-Identifier: Apache-2.0
 
+#include "TestTempDir.h"
 #include <doctest.h>
 #include <ge/png.h>
 
@@ -177,7 +178,8 @@ TEST_CASE("loadImage pixel layer: 2x2 half-alpha red PNG premultiplies correctly
 // ─────────────────────────────────────────────────────────────────────
 
 TEST_CASE("loadImage: non-existent file returns null Sprite") {
-    auto s = ge::loadImage("/tmp/ge-test-does-not-exist-xyzzy.png");
+    const auto missing = ge::test::makeTempDir() / "missing.png";
+    auto s = ge::loadImage(missing.string().c_str());
     CHECK(s.isNull());
 }
 

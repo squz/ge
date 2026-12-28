@@ -8,6 +8,8 @@
 
 #include <doctest.h>
 
+#include "TestTempDir.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -16,7 +18,8 @@
 namespace {
 
 std::string tempPath(const char* name) {
-    return (std::filesystem::temp_directory_path() / name).string();
+    static const std::filesystem::path dir = ge::test::makeTempDir();
+    return (dir / name).string();
 }
 
 } // namespace

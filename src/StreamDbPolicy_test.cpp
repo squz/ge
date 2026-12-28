@@ -3,6 +3,7 @@
 //
 // 🎯T154: drive the shipped durableDbPath + SP2T dump/load policy.
 
+#include "TestTempDir.h"
 #include <doctest.h>
 #include <ge/StreamHostPolicy.h>
 #include <sqlpipe.h>
@@ -63,7 +64,7 @@ TEST_CASE("sanitizeGameId strips path separators and dots-only") {
 
 TEST_CASE("SP2T dump/load round-trips rows through shipped helpers") {
     // Write on the "player" side durable file (per-game path).
-    const auto dir = std::filesystem::temp_directory_path() / "ge-t154-sp2t";
+    const auto dir = ge::test::makeTempDir();
     std::filesystem::create_directories(dir / "games");
     const std::string playerPath =
         ge::durableDbPathForPlayer("tiltbuggy", (dir.string() + "/").c_str());
