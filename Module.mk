@@ -1023,7 +1023,6 @@ ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_
 	    echo "android/ not found — run 'make ge/android-init APP_ID=... APP_NAME=...' first"; \
 	    exit 1; \
 	fi
-	$(call ge/ensure-prebuilt,--debug android-arm64)
 	$(eval export ge_dev_spyder_dial := $$(ge/SPYDER_DIAL))
 	$(eval export ge_dev_spyder_key := $$(ge/SPYDER_KEY))
 	@if [ -z "$$ge_dev_spyder_dial" ] && [ -z "$(ge/SPYDER_DIAL_GIVEN)" ]; then \
@@ -1034,6 +1033,7 @@ ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_
 	    echo "  To build without one on purpose: GE_SPYDER_DIAL= make ..." >&2; \
 	    exit 1; \
 	fi
+	$(call ge/ensure-prebuilt,--debug android-arm64)
 	cd android && GE_SPYDER_DIAL="$$ge_dev_spyder_dial" GE_SPYDER_KEY="$$ge_dev_spyder_key" GE_DEV_VERSION_CODE="$(ge/DEV_VERSION_CODE)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
 	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/debug/app-debug.apk
 	@echo "APK: android/app/build/outputs/apk/debug/app-debug.apk ($(APP_ID).dev, installs beside the store app)"
