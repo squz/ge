@@ -122,7 +122,7 @@ cmd_mint() {
 
   local tmp password dname payload
   # macOS mktemp creates an empty file; keytool -genkeypair refuses that.
-  tmp="$(mktemp -t play-upload.XXXXXX)"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/play-upload.XXXXXX")"
   rm -f "$tmp"
   # Trap must not close over a `local` (unbound after the function returns
   # under `set -u` when keytool fails).
@@ -164,9 +164,6 @@ sys.stdout.write(json.dumps({
 PY
 )"
 
-  if item_exists; then
-    security delete-generic-password -s "$SERVICE" -a "$ACCOUNT" >/dev/null
-  fi
   # `security -i` reads the command from stdin, so the envelope (password
   # and private key) is never an argument. Its parser has shell-like
   # quoting; refuse the characters that would break out of it.
@@ -179,9 +176,16 @@ PY
     echo "error: keychain service and account must not hold quotes, backslashes or newlines" >&2
     exit 1
   fi
-  printf 'add-generic-password -s "%s" -a "%s" -l "Play upload (%s)" -T /usr/bin/security -U -w %s%s%s\n' \
-    "$SERVICE" "$ACCOUNT" "$ACCOUNT" "$q" "$payload" "$q" \
-    | security -i
+  # Count bytes, including the newline and the space for the terminating
+  # NUL in security's 4096-byte input buffer. -U replaces in place.
+  local LC_ALL=C line
+  printf -v line 'add-generic-password -s "%s" -a "%s" -l "Play upload (%s)" -T /usr/bin/security -U -w %s%s%s\n' \
+    "$SERVICE" "$ACCOUNT" "$ACCOUNT" "$q" "$payload" "$q"
+  if (( ${#line} >= 4096 )); then
+    echo "error: upload-key command too long for security -i (maximum 4095 bytes); shorten the distinguished name" >&2
+    exit 1
+  fi
+  printf '%s' "$line" | security -i
 
   echo
   echo "Stored Play upload key in keychain:"
@@ -212,10 +216,10 @@ cmd_export() {
     exit 1
   fi
   local dest parsed password alias payload
-  dest="$(mktemp -t play-upload.XXXXXX)"
+  dest="$(mktemp "${TMPDIR:-/tmp}/play-upload.XXXXXX")"
   payload="$(read_payload)"
   parsed="$(
-    SERVICE="$SERVICE" ACCOUNT="$ACCOUNT" python3 -c '
+    printf '%s' "$payload" | SERVICE="$SERVICE" ACCOUNT="$ACCOUNT" python3 -c '
 import base64, json, os, sys
 dest, raw = sys.argv[1], sys.stdin.read()
 service, account = os.environ["SERVICE"], os.environ["ACCOUNT"]
@@ -236,7 +240,7 @@ with open(dest, "wb") as fh:
 os.chmod(dest, 0o600)
 sys.stdout.write(data["password"] + "\n")
 sys.stdout.write(data.get("alias", "upload") + "\n")
-' "$dest" <<<"$payload"
+' "$dest"
   )"
   password="$(printf '%s\n' "$parsed" | sed -n '1p')"
   alias="$(printf '%s\n' "$parsed" | sed -n '2p')"

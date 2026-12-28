@@ -64,17 +64,17 @@ allprojects {
             return
         }
         if (!(geSpyderDial ==~ /[A-Za-z0-9.\-]+:[0-9]{1,5}/)) {
-            throw new GradleException("GE_SPYDER_DIAL must be host:port, got '${geSpyderDial}'")
+            throw new GradleException("GE_SPYDER_DIAL must be host:port")
         }
         // An app that dials a spyder it cannot check would serve it nothing:
         // no commentary, no logs, no control. Say so here, not on the phone.
         if (!(geSpyderKey ==~ /[0-9a-f]{64}/)) {
-            throw new GradleException("this build dials spyder at ${geSpyderDial} but has no key to check it by. " +
+            throw new GradleException("this build dials spyder but has no key to check it by. " +
                 "`spyder app-channel-key` prints it (an older spyder has no such command: update spyder), or set " +
                 "GE_SPYDER_KEY to its 64 hex digits; an empty GE_SPYDER_DIAL= builds without dial-in.")
         }
         android.buildTypes.debug.resValue('string', 'ge_spyder_dial', geSpyderDial)
         android.buildTypes.debug.resValue('string', 'ge_spyder_key', geSpyderKey)
-        logger.lifecycle("ge: debug build dials spyder at ${geSpyderDial}")
+        logger.lifecycle("ge: debug build dials spyder")
     }
 }

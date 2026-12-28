@@ -62,7 +62,10 @@ import shlex
 store = os.environ["STUB_KEYCHAIN"]
 args = sys.argv[1:]
 if args == ["-i"]:
-    args = shlex.split(sys.stdin.read())
+    line = sys.stdin.buffer.readline(4095)
+    if not line.endswith(b"\n"):
+        sys.exit("security stub: truncated command")
+    args = shlex.split(line.decode())
 cmd = args[0]
 if cmd == "find-generic-password":
     if not os.path.exists(store):
@@ -72,6 +75,8 @@ if cmd == "find-generic-password":
 elif cmd == "delete-generic-password":
     os.remove(store)
 elif cmd == "add-generic-password":
+    if os.path.exists(store) and "-U" not in args:
+        sys.exit("duplicate item")
     with open(store, "w") as fh:
         fh.write(args[args.index("-w") + 1])
 else:
@@ -79,6 +84,10 @@ else:
 '''
 
 PYTHON = RECORD + r'''
+if "-c" in sys.argv:
+    import stat
+    if not stat.S_ISFIFO(os.fstat(0).st_mode):
+        sys.exit("expected a pipe")
 os.execv(os.environ["STUB_REAL_PYTHON"], [os.environ["STUB_REAL_PYTHON"]] + sys.argv[1:])
 '''
 
@@ -155,9 +164,7 @@ class NoSecretOnACommandLine(unittest.TestCase):
         self.assertEqual(export.returncode, 0, export.stderr)
         self.assertIn("export ANDROID_KEYSTORE_PASSWORD='%s'" % CANARY, export.stdout)
         path = re.search(r"export ANDROID_KEYSTORE_PATH='([^']+)'", export.stdout).group(1)
-        # macOS `mktemp -t` ignores TMPDIR, so this one file lands in the
-        # user's temporary directory. It is the file this run made: check
-        # that before removing it, as the script's caller would.
+        self.assertEqual(os.path.dirname(path), self.work)
         self.assertTrue(os.path.basename(path).startswith("play-upload."), path)
         with open(path, "rb") as fh:
             self.assertEqual(fh.read(), KEYSTORE, "export wrote a different keystore")
@@ -174,6 +181,29 @@ class NoSecretOnACommandLine(unittest.TestCase):
             last_keytool = [json.loads(l) for l in fh if l.startswith('["keytool"')][-1]
         exported = last_keytool[last_keytool.index("-keystore") + 1]
         self.assertFalse(os.path.exists(exported), "fingerprint left the exported key on disk")
+
+    def test_replace_refuses_long_line_before_touching_item(self):
+        with open(self.store, "w") as fh:
+            fh.write("old item")
+        self.env["ANDROID_KEYSTORE_KEYCHAIN_REPLACE"] = "1"
+        self.env["STUB_KEYSTORE"] = "k" * 3000
+        mint = self.run_script("mint")
+        self.assertNotEqual(mint.returncode, 0)
+        self.assertTrue(os.path.exists(self.store), "lost the existing item")
+        with open(self.store) as fh:
+            self.assertEqual(fh.read(), "old item")
+        self.assertIn("too long", mint.stderr)
+        with open(self.log) as fh:
+            self.assertNotIn(["security", "-i"], [json.loads(s) for s in fh])
+
+    def test_replace_updates_in_place_and_export_reads_a_pipe(self):
+        with open(self.store, "w") as fh:
+            fh.write("old item")
+        self.env["ANDROID_KEYSTORE_KEYCHAIN_REPLACE"] = "1"
+        self.assertEqual(self.run_script("mint").returncode, 0)
+        with open(self.log) as fh:
+            self.assertNotIn("delete-generic-password", fh.read())
+        self.assertEqual(self.run_script("export").returncode, 0)
 
     def test_mint_refuses_an_alias_that_would_break_the_keychain_command(self):
         self.env["ANDROID_KEY_ALIAS"] = "up'load"

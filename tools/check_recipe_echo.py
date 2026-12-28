@@ -17,14 +17,32 @@ import sys
 # A name that holds a credential (spyder's key is held to the same rule).
 # _ID, _PATH and similar name where a credential is, not the credential, and
 # APPSTORE_API_KEY is App Store Connect's key ID (the secret is the .p8 file).
-SECRET = (r"(?:PASSWORD|PASSWD|SECRET|TOKEN|PRIVATE_KEY|(?<!APPSTORE_)API_KEY|APIKEY|SPYDER_KEY)"
-          r"(?!S?_(?:ID|PATH|FILE|DIR|NAME|ACCOUNT|SERVICE)\b)")
-# $(NAME) / ${NAME} expanded by make or cv: not $$(...), which the shell sees.
-EXPANSION = re.compile(r"(?<!\$)(?:\$\$)*\$[({]([A-Za-z0-9_./-]*?%s[A-Za-z0-9_./-]*)[)}]" % SECRET, re.I)
+SECRET = re.compile(r"PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|CREDENTIAL|PRIVATE_KEY|API_?KEY|SPYDER_(?:KEY|DIAL)"
+                    r"|FASTLANE_SESSION|UNITY_SERIAL|WEBHOOK|(?:^|[_/.-])(?:PWD|PASS|DSN|P8|BEARER|AUTHORIZATION|COOKIE)(?:$|[_/.-])", re.I)
+REFERENCE = re.compile(r"(?<!\$)(?:\$\$)*\$[({]([\w./-]+)[)}]")
+CV_REFERENCE = re.compile(REFERENCE.pattern + r"|(?<!\$)\$([\w./]+)")
+ASSIGN = re.compile(r"^(?:(?:export|override|private|lazy)\s+)*([\w./-]+)\s*[:?+]?=\s*(.*)")
 # A make function that reads a secret store while expanding the line.
 READS = re.compile(r"(?<!\$)\$\(shell\s[^\n]*(?:find-(?:generic|internet)-password[^\n]*\s-w\b|secret\s+get\b)")
-XTRACE = re.compile(r"(?:^|[;&|]\s*)\s*(?:set\s+-[a-wyz]*x[a-z]*\b|set\s+-o\s+xtrace\b)|^#!.*\bsh\s+-[a-z]*x")
-MENTIONS = re.compile(SECRET)
+XTRACE = re.compile(r"(?:^|[\s;&|/!])(?:set|(?:ba|da|z|k)?sh)\s+(?:-\w+\s+)*(?:-[a-zA-Z]*x\w*\b|-o\s+xtrace\b)")
+
+
+def secret(name):
+    name = name.upper().rsplit("/", 1)[-1]
+    return (name not in {"APPSTORE_API_KEY", "PWD"}
+            and not name.endswith(("_ID", "_PATH", "_FILE", "_DIR", "_NAME", "_ACCOUNT", "_SERVICE"))
+            and SECRET.search(name))
+
+
+def references(body, cv):
+    for match in (CV_REFERENCE if cv else REFERENCE).finditer(body):
+        yield match[1] or match[2]
+
+
+def mentions(body):
+    return any(secret(word) for word in re.findall(r"[\w./-]+", body))
+
+
 SKIP = {".git", "vendor", "build", "node_modules", "third_party", ".cv", ".cxx", ".gradle"}
 
 
@@ -40,13 +58,19 @@ def recipe_lines(path):
             i += 1
             text = text[:-1] + " " + lines[i].strip()
         i += 1
-        if text.startswith("\t") or (cv and text.startswith(" ")):
+        assignment = ASSIGN.match(text)
+        if assignment:
+            yield start + 1, assignment[2], assignment[1]
+        elif text.startswith("\t") or (cv and text.startswith(" ")):
             body = text.strip()
             if not body.startswith("#"):
-                yield start + 1, body
+                yield start + 1, body, None
 
 
 def faults(root):
+    aliases = set()
+    dependents = {}
+    recipes = []
     for top, dirs, files in os.walk(root):
         # A directory with its own .git is another repo (a submodule): it
         # runs this check in its own gate.
@@ -56,24 +80,42 @@ def faults(root):
             path = os.path.join(top, name)
             rel = os.path.relpath(path, root)
             if name == "Makefile" or name.endswith(".mk") or name == "cvfile":
-                for num, body in recipe_lines(path):
-                    # "@" keeps a line out of the echo, but not out of xtrace.
-                    echoed = not body.lstrip("+-").startswith("@")
-                    m = EXPANSION.search(body)
-                    if echoed and m:
-                        yield "%s:%d: echoed recipe line expands %s; pass it through the environment" % (rel, num, m.group(1))
-                    elif echoed and READS.search(body):
-                        yield "%s:%d: echoed recipe line reads a secret while expanding" % (rel, num)
-                    if XTRACE.search(body.lstrip("@+- ")) and MENTIONS.search(body):
-                        yield "%s:%d: xtrace on a line that handles a secret" % (rel, num)
+                cv = name == "cvfile"
+                for num, body, var in recipe_lines(path):
+                    refs = list(references(body, cv))
+                    if var:
+                        if READS.search(body) or any(map(secret, refs)):
+                            aliases.add(var)
+                        for ref in refs:
+                            dependents.setdefault(ref, set()).add(var)
+                    else:
+                        recipes.append((rel, num, body, refs))
             elif name.endswith(".sh"):
                 with open(path, errors="replace") as fh:
                     text = fh.read()
-                if not MENTIONS.search(text):
+                if not mentions(text):
                     continue
                 for num, line in enumerate(text.split("\n"), 1):
                     if XTRACE.search(line):
                         yield "%s:%d: xtrace in a script that handles secrets" % (rel, num)
+
+    # Follow assignments across included files. Visit each name once,
+    # including when recursive make variables refer back to one another.
+    todo = list(aliases)
+    while todo:
+        for var in dependents.get(todo.pop(), ()):
+            if var not in aliases:
+                aliases.add(var)
+                todo.append(var)
+    for rel, num, body, refs in recipes:
+        ref = next((r for r in refs if secret(r) or r in aliases), None)
+        if not body.lstrip("+-").startswith("@"):
+            if ref:
+                yield "%s:%d: echoed recipe line expands %s; pass it through the environment" % (rel, num, ref)
+            elif READS.search(body):
+                yield "%s:%d: echoed recipe line reads a secret while expanding" % (rel, num)
+        if XTRACE.search(body.lstrip("@+- ")) and (ref or mentions(body)):
+            yield "%s:%d: xtrace on a line that handles a secret" % (rel, num)
 
 
 def main(argv):
