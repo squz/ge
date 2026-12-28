@@ -156,25 +156,47 @@ def release_recipes(tmp):
 
 # `make ... ge/android` itself, not ge/android-init or -release-dev.
 DEV_BUILD = re.compile(r"\bmake\b[^;&|()]*?\sge/android(?![\w/.-])")
+# A dial-in assignment as its own word: FOO_GE_SPYDER_DIAL= is another variable.
+DIAL_ASSIGNED = re.compile(r"(?<!\S)GE_SPYDER_DIAL=")
+COMMENT = re.compile(r"(?<![^\s;&|()])#.*")
 ON_MAKE_LINE = re.compile(r"\bmake\b[^;&|()]*?\bGE_SPYDER_(?:DIAL|KEY)=")
+
+
+def code_of(line):
+    """A shell line without its quoted text (messages and values, never the
+    command word) or its comment, and whether it had a comment."""
+    code = re.sub(r""""[^"]*"|'[^']*'""", '""', line.strip())
+    code, comments = COMMENT.subn("", code)
+    return code, bool(comments)
 
 
 def dial_fault(line):
     """What is wrong with how a shell line gives make the dial-in settings.
     They go in the environment: run() echoes its arguments under --verbose,
     and a blank value on make's command line is stripped to a deliberate empty."""
-    line = line.strip()
-    if line.startswith("#"):
-        return None
-    # Quoted text is messages and values, never the command word.
-    code = re.sub(r""""[^"]*"|'[^']*'""", '""', line)
+    code, _ = code_of(line)
     if ON_MAKE_LINE.search(code):
         return "dial-in setting on the make command line"
     for build in DEV_BUILD.finditer(code):
         prefix = re.split(r"[;&|(]", code[:build.start()])[-1]
-        if "GE_SPYDER_DIAL=" not in prefix:
+        if not DIAL_ASSIGNED.search(prefix):
             return "bare make ge/android"
     return None
+
+
+def script_faults(text):
+    """(line number, fault) for each command of a shell script, continuation
+    lines joined. A backslash at the end of a comment continues nothing."""
+    joined, first = "", 0
+    for number, line in enumerate(text.split("\n"), 1):
+        first = first if joined else number
+        if line.endswith("\\") and not code_of(joined + line)[1]:
+            joined += line[:-1] + " "
+            continue
+        fault = dial_fault(joined + line)
+        joined = ""
+        if fault:
+            yield first, fault
 
 
 def bare_dev_builds():
@@ -189,21 +211,22 @@ def bare_dev_builds():
                  "make -j8 ge/android || exit 1", 'make ge/android GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}"',
                  given + "make ge/android GE_SPYDER_KEY=$k"):
         assert dial_fault(line), "not caught: " + line
+    for script, numbers in (("# build \\\nmake ge/android", [2]),
+                            ("cd x  # there \\\nmake ge/android", [2]),
+                            ("cd x && \\\n  # build \\\nmake ge/android", [3]),
+                            (given + "\\\n  make ge/android", []),
+                            ('echo "#" && ' + given + "\\\n  make ge/android", [])):
+        found = [number for number, _ in script_faults(script)]
+        assert found == numbers, "%r: faults on lines %s" % (script, found)
+    line = "FOO_GE_SPYDER_DIAL=x make ge/android"
+    assert dial_fault(line), "not caught: " + line
     problems = []
     for name in sorted(os.listdir(HERE)):
         if not name.endswith(".sh"):
             continue
         with open(os.path.join(HERE, name)) as fh:
-            joined, first = "", 0
-            for number, line in enumerate(fh.read().split("\n"), 1):
-                first = first if joined else number
-                if line.endswith("\\"):
-                    joined += line[:-1] + " "
-                    continue
-                fault = dial_fault(joined + line)
-                joined = ""
-                if fault:
-                    problems.append("%s:%d: %s" % (name, first, fault))
+            problems += ["%s:%d: %s" % (name, number, fault)
+                         for number, fault in script_faults(fh.read())]
     return problems
 
 
