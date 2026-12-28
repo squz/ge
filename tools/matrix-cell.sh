@@ -839,6 +839,21 @@ ios_sim_is_running() {
     return 1
 }
 
+# One look at whether <bundle_id> is running in a simulator: prints "yes" or
+# "no". Returns 1 when launchctl cannot be asked, which says neither.
+# ios_sim_is_running is the liveness check and retries; this is for a check
+# that must see the app gone.
+ios_sim_app_running() {
+    local udid="$1"; local bundle_id="$2"
+    local listing re="${bundle_id//./\\.}"
+    listing=$(xcrun simctl spawn "$udid" launchctl list 2>/dev/null) || return 1
+    if printf '%s\n' "$listing" | grep -qE "(^|[^[:alnum:]_.-])${re}([^[:alnum:]_.-]|$)"; then
+        echo "yes"
+    else
+        echo "no"
+    fi
+}
+
 ios_sim_crash_count() {
     local bundle_id="$1"
     # A report of the id's `.dev` sibling is not this app's (🎯T252).
@@ -935,9 +950,12 @@ PY
 }
 
 # 🎯T252 The ONE place that names a running process on a physical iOS device.
-# Print the pid of the process of the installed app <bundle_id>, or nothing.
-# Returns 1 when devicectl cannot answer (a check whose source is unavailable
-# observed nothing), 0 otherwise, with or without a pid.
+# Print the pids of the processes of the installed app <bundle_id>, one per
+# line: nothing when it is not running. Returns 1 when that cannot be
+# established: devicectl failed, or its answer is not the JSON this reads (not
+# JSON, no result.apps or result.runningProcesses list, a process of the app
+# with no pid). The reason goes to stderr. "Unreadable" is not "not running":
+# a check whose source is unavailable observed nothing.
 #
 # The process is found by the installed app's own bundle path (`devicectl
 # device info apps --bundle-id`), never by a name guessed from the id. A guess
@@ -945,31 +963,88 @@ PY
 # the executable name cannot tell a dev build from the store app of the same
 # game, which share the executable name: the store app running would read as
 # the dev build running. The two ids have different bundle paths.
-ios_device_app_pid() {
+ios_device_app_pids() {
     local udid="$1"; local bundle_id="$2"
-    local apps_json procs_json pid
+    local apps_json procs_json rc=0
     apps_json=$(mktemp); procs_json=$(mktemp)
     if ! xcrun devicectl device info apps -d "$udid" --bundle-id "$bundle_id" \
-            -j "$apps_json" --quiet >/dev/null 2>&1 \
-        || ! xcrun devicectl device info processes -d "$udid" \
+            -j "$apps_json" --quiet >/dev/null 2>&1; then
+        echo "devicectl could not list the apps on $udid" >&2
+        rc=1
+    elif ! xcrun devicectl device info processes -d "$udid" \
             -j "$procs_json" --quiet >/dev/null 2>&1; then
-        rm -f "$apps_json" "$procs_json"
-        return 1
-    fi
-    pid=$(python3 -c "
+        echo "devicectl could not list the processes on $udid" >&2
+        rc=1
+    else
+        python3 -c '
 import json, sys
+
 apps_file, procs_file, bundle_id = sys.argv[1:4]
-apps = json.load(open(apps_file)).get('result', {}).get('apps', [])
-procs = json.load(open(procs_file)).get('result', {}).get('runningProcesses', [])
-roots = [a['url'] for a in apps
-         if a.get('bundleIdentifier') == bundle_id and a.get('url')]
-for p in procs:
-    if any(str(p.get('executable', '')).startswith(root) for root in roots):
-        print(p['processIdentifier'])
-        break
-" "$apps_json" "$procs_json" "$bundle_id" 2>/dev/null || true)
+
+
+def listing(path, key):
+    with open(path) as f:
+        items = json.load(f)["result"][key]
+    if not isinstance(items, list):
+        raise TypeError(f"result.{key} is not a list")
+    return items
+
+
+try:
+    apps = listing(apps_file, "apps")
+    procs = listing(procs_file, "runningProcesses")
+    roots = [a["url"] for a in apps if a.get("bundleIdentifier") == bundle_id]
+    if not all(isinstance(root, str) and root for root in roots):
+        raise TypeError("an installed app has no bundle url")
+    pids = []
+    for p in procs:
+        exe = p.get("executable")
+        if isinstance(exe, str) and any(exe.startswith(root) for root in roots):
+            pid = p["processIdentifier"]
+            if isinstance(pid, bool) or not isinstance(pid, int):
+                raise TypeError(f"processIdentifier is {pid!r}")
+            pids.append(pid)
+except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+    sys.exit(f"the device process list is unreadable: {e!r}")
+for pid in pids:
+    print(pid)
+' "$apps_json" "$procs_json" "$bundle_id" || rc=1
+    fi
     rm -f "$apps_json" "$procs_json"
-    echo "$pid"
+    return "$rc"
+}
+
+# The pid of <bundle_id>'s process (the first, if it has several), or nothing.
+# Returns as ios_device_app_pids does.
+ios_device_app_pid() {
+    local pids p
+    pids=$(ios_device_app_pids "$1" "$2") || return 1
+    for p in $pids; do
+        echo "$p"
+        return 0
+    done
+}
+
+# What became of process <pid> of <bundle_id>. Prints "alive", "gone", or
+# "replaced:<pid>": the process is gone and the app is running again as
+# another process, one this run did not start and must not signal. Returns 1
+# when the process list is unreadable.
+ios_device_pid_state() {
+    local udid="$1"; local bundle_id="$2"; local pid="$3"
+    local pids p other=""
+    pids=$(ios_device_app_pids "$udid" "$bundle_id") || return 1
+    for p in $pids; do
+        if [[ "$p" == "$pid" ]]; then
+            echo "alive"
+            return 0
+        fi
+        other="${other:-$p}"
+    done
+    if [[ -n "$other" ]]; then
+        echo "replaced:$other"
+    else
+        echo "gone"
+    fi
 }
 
 # Check if a bundle is running on a physical iOS device via devicectl.
@@ -1153,6 +1228,22 @@ android_crash_count() {
     printf '%s\n' "$log" | grep -cE "Process: ${pkg//./\\.}(,|\$)" || true
 }
 
+# One look at whether <pkg> is running on an Android device: prints "yes" or
+# "no". Returns 1 when adb cannot say. pidof's own status is echoed back in the
+# output, because "no such process" and "adb could not reach the device" both
+# come back as a failed adb with nothing printed. android_is_running is the
+# liveness check and retries; this is for a check that must see the app gone.
+android_app_running() {
+    local serial="$1"; local pkg="$2"
+    local out
+    out=$(adb -s "$serial" shell "pidof $pkg; echo pidof-status=\$?" 2>/dev/null) || return 1
+    case "$out" in
+        *pidof-status=0*) echo "yes" ;;
+        *pidof-status=1*) echo "no" ;;
+        *) return 1 ;;
+    esac
+}
+
 android_is_running() {
     local serial="$1"; local pkg="$2"
     local attempt
@@ -1165,43 +1256,97 @@ android_is_running() {
     return 1
 }
 
-# Signal <bundle_id>'s process on a physical device and wait for it to exit.
-# $3 is "term" (SIGTERM, a request to quit) or "kill" (SIGKILL, how iOS ends
-# an app the user swipes away). Returns non-zero when devicectl cannot list
-# processes or finds no process for the bundle: nothing was signalled.
-# devicectl reports a process that outlives the wait as a failure, so its own
-# status is not the verdict; callers read the process list afterwards.
-ios_device_signal_app() {
-    local udid="$1"; local bundle_id="$2"; local signal="$3"
+# Signal process <pid> of <bundle_id> on a physical device and watch what
+# becomes of it. $4 is "term" (SIGTERM, a request to quit) or "kill" (SIGKILL,
+# how iOS ends an app the user swipes away). The pid is the caller's: it is
+# never looked up again here, so a copy of the app that something else starts
+# in the meantime is not signalled in its place.
+#
+# Sending and waiting are separate, so the two failures cannot be confused:
+# devicectl's status says only whether the signal was delivered, and the
+# process list says whether the process went. Sets
+#   IOS_DEVICE_SIGNAL_ERROR  devicectl's own words when delivery failed, else ""
+#   IOS_DEVICE_SIGNAL_STATE  alive | gone | replaced:<pid> | unreadable
+#   IOS_DEVICE_SIGNAL_WHAT   a sentence for a failure message
+# and returns 0 only when the signal was delivered and the process then seen
+# gone, with no other copy of the app in its place.
+ios_device_signal_pid() {
+    local udid="$1"; local bundle_id="$2"; local pid="$3"; local signal="$4"
     local exit_wait_s=5
-    local pid
-    pid=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
-    [[ -n "$pid" ]] || return 1
-    local kill_flag=""
-    [[ "$signal" == "kill" ]] && kill_flag="--kill"
-    xcrun devicectl device process terminate -d "$udid" --pid "$pid" \
-        ${kill_flag:+"$kill_flag"} --wait --wait-timeout "$exit_wait_s" \
-        --quiet 2>/dev/null || :
-    sleep 1
+    local name="SIGTERM" kill_flag=""
+    if [[ "$signal" == "kill" ]]; then
+        name="SIGKILL"; kill_flag="--kill"
+    fi
+    IOS_DEVICE_SIGNAL_ERROR=""
+    local out
+    if ! out=$(xcrun devicectl device process terminate -d "$udid" --pid "$pid" \
+            ${kill_flag:+"$kill_flag"} 2>&1); then
+        IOS_DEVICE_SIGNAL_ERROR=$(printf '%s' "$out" | tr -s '[:space:]' ' ')
+        IOS_DEVICE_SIGNAL_ERROR="${IOS_DEVICE_SIGNAL_ERROR:-devicectl failed and said nothing}"
+    fi
+    # A delivered signal gets the full wait; an undelivered one is looked at once.
+    local waited=0
+    while :; do
+        IOS_DEVICE_SIGNAL_STATE=$(ios_device_pid_state "$udid" "$bundle_id" "$pid") \
+            || IOS_DEVICE_SIGNAL_STATE="unreadable"
+        [[ "$IOS_DEVICE_SIGNAL_STATE" == "alive" && -z "$IOS_DEVICE_SIGNAL_ERROR" \
+            && "$waited" -lt "$exit_wait_s" ]] || break
+        sleep 1
+        waited=$((waited + 1))
+    done
+    local devicectl_said="${IOS_DEVICE_SIGNAL_ERROR:+ (devicectl: $IOS_DEVICE_SIGNAL_ERROR)}"
+    case "$IOS_DEVICE_SIGNAL_STATE" in
+        gone)
+            if [[ -z "$IOS_DEVICE_SIGNAL_ERROR" ]]; then
+                IOS_DEVICE_SIGNAL_WHAT="pid $pid exited on $name"
+                return 0
+            fi
+            IOS_DEVICE_SIGNAL_WHAT="$name was not delivered to pid $pid, which is gone: it did not exit on the signal$devicectl_said" ;;
+        alive)
+            if [[ -z "$IOS_DEVICE_SIGNAL_ERROR" ]]; then
+                IOS_DEVICE_SIGNAL_WHAT="pid $pid survived $name for more than ${exit_wait_s}s"
+            else
+                IOS_DEVICE_SIGNAL_WHAT="$name could not be delivered to pid $pid, which is still running$devicectl_said"
+            fi ;;
+        replaced:*)
+            IOS_DEVICE_SIGNAL_WHAT="pid $pid is gone, but the app is running again as pid ${IOS_DEVICE_SIGNAL_STATE#replaced:}, which this run did not start and has not signalled$devicectl_said" ;;
+        *)
+            IOS_DEVICE_SIGNAL_STATE="unreadable"
+            IOS_DEVICE_SIGNAL_WHAT="the process list is unreadable after $name to pid $pid$devicectl_said" ;;
+    esac
+    return 1
+}
+
+# End process <pid> of <bundle_id>: SIGTERM, then SIGKILL for the same pid if
+# it is still running. Returns and reports as ios_device_signal_pid does, for
+# whichever signal was sent last.
+ios_device_end_pid() {
+    local udid="$1"; local bundle_id="$2"; local pid="$3"
+    ios_device_signal_pid "$udid" "$bundle_id" "$pid" term && return 0
+    [[ "$IOS_DEVICE_SIGNAL_STATE" == "alive" ]] || return 1
+    ios_device_signal_pid "$udid" "$bundle_id" "$pid" kill
 }
 
 # 🎯T212: terminate <bundle_id> on a physical device and OBSERVE it gone.
-# Returns non-zero when devicectl cannot list processes, finds no process for
-# the bundle (nothing to terminate), or the process is still there afterwards.
-# Callers fail the sub-check — a terminate that did not happen must not read
-# as a clean exit. SIGTERM first; a process that outlives it is SIGKILLed.
-# check_clean_exit_ios_device does not use this: there, outliving SIGTERM is
-# the failure.
+# Returns non-zero, with the reason in IOS_DEVICE_SIGNAL_WHAT, when the process
+# list is unreadable, there is no process for the bundle (nothing to
+# terminate), a signal could not be delivered, or the process is still there
+# afterwards. Callers fail the sub-check: a terminate that did not happen must
+# not read as a clean exit. SIGTERM first; a process that outlives it is
+# SIGKILLed. check_clean_exit_ios_device does not use this: there, outliving
+# SIGTERM is the failure.
 ios_device_terminate_app() {
     local udid="$1"; local bundle_id="$2"
-    ios_device_signal_app "$udid" "$bundle_id" term || return 1
-    # Observed gone: devicectl must answer, and answer with no process.
-    local after
-    after=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
-    [[ -n "$after" ]] || return 0
-    ios_device_signal_app "$udid" "$bundle_id" kill || return 1
-    after=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
-    [[ -z "$after" ]]
+    local pid
+    if ! pid=$(ios_device_app_pid "$udid" "$bundle_id"); then
+        IOS_DEVICE_SIGNAL_WHAT="the process list is unreadable"
+        return 1
+    fi
+    if [[ -z "$pid" ]]; then
+        IOS_DEVICE_SIGNAL_WHAT="the app is not running: no process to signal"
+        return 1
+    fi
+    ios_device_end_pid "$udid" "$bundle_id" "$pid"
 }
 
 # 🎯T212: screen orientation of a booted simulator, read back from its own
@@ -1591,11 +1736,18 @@ cold_launch_ios_device() {
 
     # A copy of the app from an earlier run still alive would pass the liveness
     # check below without this launch having started anything.
+    # It must be seen gone, or known never to have been there: an unreadable
+    # process list settles neither.
     local old_pid
-    old_pid=$(ios_device_app_pid "$IOS_DEVICE_UDID" "$bundle_id" || true)
-    if [[ -n "$old_pid" ]]; then
-        xcrun devicectl device process terminate -d "$IOS_DEVICE_UDID" --pid "$old_pid" --quiet 2>/dev/null || true
-        sleep 0.5
+    if ! old_pid=$(ios_device_app_pid "$IOS_DEVICE_UDID" "$bundle_id"); then
+        fail_check "$subcheck" "the process list is unreadable: cannot tell whether an earlier copy of the app is running"
+        return 1
+    fi
+    # Gone is enough here, however it went.
+    if [[ -n "$old_pid" ]] && ! ios_device_end_pid "$IOS_DEVICE_UDID" "$bundle_id" "$old_pid" \
+            && [[ "$IOS_DEVICE_SIGNAL_STATE" != "gone" ]]; then
+        fail_check "$subcheck" "an earlier copy of the app could not be ended: $IOS_DEVICE_SIGNAL_WHAT"
+        return 1
     fi
 
     run xcrun devicectl device install app -d "$IOS_DEVICE_UDID" "$app_path" --quiet \
@@ -2057,7 +2209,7 @@ check_bgfg_ios_device() {
     # "process exists" a terminate→relaunch. Terminate it, observe it gone,
     # relaunch it, observe it running.
     if ! ios_device_terminate_app "$udid" "$bundle_id"; then
-        fail_check "$subcheck" "could not terminate app (or it survived); no terminate observed"
+        fail_check "$subcheck" "no terminate observed: $IOS_DEVICE_SIGNAL_WHAT"
         return 1
     fi
 
@@ -2114,11 +2266,31 @@ check_clean_exit_desktop() {
     crash_before=$(ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null \
         | grep -c "$APP_NAME" || true)
 
-    kill "$pid" 2>/dev/null || true
-    sleep 1
+    # $pid is this shell's own child. A SIGTERM that cannot be sent means the
+    # app had already exited: no exit was observed.
+    if ! kill "$pid" 2>/dev/null; then
+        wait "$pid" 2>/dev/null || true
+        fail_check "$subcheck" "the app had already exited before SIGTERM (pid $pid): no exit observed"
+        return 1
+    fi
+    # The app must end on the request. One that has to be killed did not exit
+    # cleanly, whatever the crash folder says.
+    local exit_wait_s=5 waited=0
+    while kill -0 "$pid" 2>/dev/null && [[ "$waited" -lt $((exit_wait_s * 2)) ]]; do
+        sleep 0.5
+        waited=$((waited + 1))
+    done
     if kill -0 "$pid" 2>/dev/null; then
+        local cleanup="cleanup: SIGKILL ended pid $pid"
         kill -9 "$pid" 2>/dev/null || true
         sleep 0.5
+        if kill -0 "$pid" 2>/dev/null; then
+            cleanup="cleanup FAILED: pid $pid is still running after SIGKILL"
+        else
+            wait "$pid" 2>/dev/null || true
+        fi
+        fail_check "$subcheck" "the app survived SIGTERM for ${exit_wait_s}s (pid $pid); $cleanup"
+        return 1
     fi
     wait "$pid" 2>/dev/null || true
 
@@ -2145,6 +2317,16 @@ check_clean_exit_ios_sim() {
         return 1
     fi
     sleep 1
+    # simctl saying it terminated the app is not the app seen gone.
+    local running
+    if ! running=$(ios_sim_app_running "$udid" "$bundle_id"); then
+        fail_check "$subcheck" "the simulator's process list is unreadable after terminate: no exit observed"
+        return 1
+    fi
+    if [[ "$running" == "yes" ]]; then
+        fail_check "$subcheck" "$bundle_id is still running after simctl terminate"
+        return 1
+    fi
 
     local crash_after
     crash_after=$(ios_sim_crash_count "$bundle_id")
@@ -2167,17 +2349,29 @@ check_clean_exit_ios_device() {
     # and the process must end with it. On iOS SDL keeps the process alive
     # after the app's main returns; an app left like that has no window and
     # shows a black screen until it is swiped away.
-    if ! ios_device_signal_app "$udid" "$bundle_id" term; then
-        fail_check "$subcheck" "devicectl terminate failed: no process to signal, or the process list is unreadable"
+    local pid
+    if ! pid=$(ios_device_app_pid "$udid" "$bundle_id"); then
+        fail_check "$subcheck" "devicectl terminate failed: the process list is unreadable before SIGTERM"
         return 1
     fi
-    local survivor
-    survivor=$(ios_device_app_pid "$udid" "$bundle_id") \
-        || { fail_check "$subcheck" "devicectl terminate failed: the process list is unreadable after SIGTERM"; return 1; }
-    if [[ -n "$survivor" ]]; then
-        # Leave no windowless process on the device.
-        ios_device_signal_app "$udid" "$bundle_id" kill || :
-        fail_check "$subcheck" "the process survived SIGTERM (a black screen until the app is swiped away); sent SIGKILL"
+    if [[ -z "$pid" ]]; then
+        fail_check "$subcheck" "devicectl terminate failed: the app is not running, so there is no process to signal"
+        return 1
+    fi
+    if ! ios_device_signal_pid "$udid" "$bundle_id" "$pid" term; then
+        local what="$IOS_DEVICE_SIGNAL_WHAT" cleanup=""
+        if [[ "$IOS_DEVICE_SIGNAL_STATE" == "alive" ]]; then
+            [[ -n "$IOS_DEVICE_SIGNAL_ERROR" ]] \
+                || what="the process survived SIGTERM (a black screen until the app is swiped away): $what"
+            # Leave no windowless process on the device. The same process, by
+            # its pid: never whatever is running under the bundle id by now.
+            if ios_device_signal_pid "$udid" "$bundle_id" "$pid" kill; then
+                cleanup="; cleanup: SIGKILL ended pid $pid"
+            else
+                cleanup="; cleanup FAILED, the app may still be on the device: $IOS_DEVICE_SIGNAL_WHAT"
+            fi
+        fi
+        fail_check "$subcheck" "$what$cleanup"
         return 1
     fi
     sleep 1
@@ -2202,6 +2396,16 @@ check_clean_exit_android() {
         return 1
     fi
     sleep 1
+    # adb saying it stopped the app is not the app seen gone.
+    local running
+    if ! running=$(android_app_running "$serial" "$pkg"); then
+        fail_check "$subcheck" "adb cannot say whether $pkg is running after force-stop: no exit observed"
+        return 1
+    fi
+    if [[ "$running" == "yes" ]]; then
+        fail_check "$subcheck" "$pkg is still running after am force-stop"
+        return 1
+    fi
 
     local fatals
     fatals=$(android_crash_count "$serial" 0 "$pkg") \

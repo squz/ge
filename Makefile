@@ -484,6 +484,41 @@ clean-depgraph:
 include test/dropship/tests.mk
 unit-test: dropship-test
 
+# src/RunEnd_ios.mm ends the iOS process when the app's main returns to SDL's
+# launcher. Built for the host against stand-ins for SDL's launch delegates
+# (test/run_end_ios.mm); the greps hold the vendored SDL to the names and the
+# shape the wrap relies on. The marker text is new on every run, so a marker
+# left by an earlier run cannot pass.
+.PHONY: run-end-test
+bullseye: run-end-test
+RUN_END_SRC ?= src/RunEnd_ios.mm
+run_end_sdl := vendor/github.com/libsdl-org/SDL/src/video/uikit/SDL_uikitappdelegate.m
+run_end_dir := build/run-end-test
+run-end-test:
+	@set -eu; mkdir -p $(run_end_dir); \
+	  for cls in SDLUIKitSceneDelegate SDLUIKitDelegate; do \
+	    [ "$$(grep -c "^@implementation $$cls\$$" $(run_end_sdl))" = 1 ] \
+	      || { echo "SDL no longer has one @implementation $$cls"; exit 1; }; \
+	  done; \
+	  [ "$$(grep -c '^- (void)postFinishLaunch$$' $(run_end_sdl))" = 2 ] \
+	    || { echo "SDL no longer has two -postFinishLaunch methods"; exit 1; }; \
+	  [ "$$(grep -c 'exit_status = SDL_CallMainFunction(forward_argc, forward_argv, forward_main);' $(run_end_sdl))" = 2 ] \
+	    || { echo "SDL no longer calls main from two places"; exit 1; }; \
+	  $(CXX) -std=c++20 -fobjc-arc -Isrc -Ivendor/include -Ivendor/github.com/gabime/spdlog/include \
+	      $(RUN_END_SRC) test/run_end_ios.mm -framework Foundation -o $(run_end_dir)/run_end; \
+	  text="cleanup done $$$$ $$(date +%s)"; rc=0; \
+	  $(run_end_dir)/run_end nested $(run_end_dir)/marker "$$text" >$(run_end_dir)/nested.log 2>&1 || rc=$$?; \
+	  [ -f $(run_end_dir)/marker ] && [ "$$(cat $(run_end_dir)/marker)" = "$$text" ] \
+	    || { echo "✗ run-end, nested run loop: the process ended before main finished (exit $$rc)"; cat $(run_end_dir)/nested.log; exit 1; }; \
+	  [ "$$rc" = 0 ] || { echo "✗ run-end, nested run loop: exit $$rc, expected 0"; cat $(run_end_dir)/nested.log; exit 1; }; \
+	  echo "✓ run-end: main's cleanup through a nested run loop finishes, then the process ends"; \
+	  rc=0; $(run_end_dir)/run_end nologger >$(run_end_dir)/nologger.log 2>&1 || rc=$$?; \
+	  [ "$$rc" = 0 ] || { echo "✗ run-end, no default logger: exit $$rc, expected 0"; cat $(run_end_dir)/nologger.log; exit 1; }; \
+	  echo "✓ run-end: the process ends cleanly with spdlog shut down"; \
+	  rc=0; $(run_end_dir)/run_end norun >$(run_end_dir)/norun.log 2>&1 || rc=$$?; \
+	  [ "$$rc" = 7 ] || { echo "✗ run-end, no finished ge::run: exit $$rc, expected 7 (left alone)"; cat $(run_end_dir)/norun.log; exit 1; }; \
+	  echo "✓ run-end: a main that never finished ge::run is left alone"
+
 .PHONY: present-mouse-test
 bullseye: present-mouse-test
 present-mouse-test:

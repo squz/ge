@@ -582,17 +582,37 @@ class LifecycleTests(Case):
     DEV_URL = "file:///private/var/containers/Bundle/Application/AAAA/Game.app/"
     STORE_URL = "file:///private/var/containers/Bundle/Application/BBBB/Game.app/"
 
+    # What the devicectl stand-in does on `process terminate`, after recording
+    # the call. devicectl without --wait reports delivery only, so a signal the
+    # app outlives still exits 0.
+    TERM_ENDS = 'cp "$STATE/empty.json" "$STATE/procs.json"'
+    TERM_IGNORED = ':'
+    TERM_NEEDS_KILL = 'case "$*" in *--kill*) cp "$STATE/empty.json" "$STATE/procs.json";; esac'
+    TERM_UNKILLABLE = ('case "$*" in *--kill*) echo "ERROR: Failed to send signal 9 to process 100." >&2; '
+                       'exit 1;; esac')
+    TERM_UNDELIVERED = 'echo "ERROR: Failed to send signal 15 to process 100. Operation not permitted" >&2; exit 1'
+    TERM_ALREADY_GONE = ('cp "$STATE/empty.json" "$STATE/procs.json"; '
+                         'echo "ERROR: Failed to send signal 15 to process 100. No such process" >&2; exit 1')
+    TERM_RELAUNCHED = 'cp "$STATE/launched.json" "$STATE/procs.json"'
+    TERM_BREAKS_LIST = 'echo "not json" > "$STATE/procs.json"'
+
     def device(self, installed: dict, running: list, *, survives: bool = False,
-               info_rc: int = 0, launch_runs: str = "", needs_kill: bool = False) -> None:
+               info_rc: int = 0, launch_runs: str = "", needs_kill: bool = False,
+               terminate: str = "", procs_raw: str | None = None) -> None:
         """installed: bundle id -> bundle url. running: executable urls.
         launch_runs: the executable a `process launch` starts.
-        needs_kill: the app catches SIGTERM; only `--kill` ends it."""
+        needs_kill: the app catches SIGTERM; only `--kill` ends it.
+        terminate: one of the TERM_* behaviours, overriding the two above.
+        procs_raw: what `info processes` writes, in place of a valid list."""
+        if not terminate:
+            terminate = (self.TERM_NEEDS_KILL if needs_kill
+                         else self.TERM_IGNORED if survives else self.TERM_ENDS)
         apps = {"result": {"apps": [{"bundleIdentifier": b, "url": u}
                                     for b, u in installed.items()]}}
         procs = {"result": {"runningProcesses": [
             {"executable": e, "processIdentifier": 100 + i} for i, e in enumerate(running)]}}
         (self.state / "apps.json").write_text(json.dumps(apps))
-        (self.state / "procs.json").write_text(json.dumps(procs))
+        (self.state / "procs.json").write_text(json.dumps(procs) if procs_raw is None else procs_raw)
         (self.state / "empty.json").write_text(json.dumps({"result": {"runningProcesses": []}}))
         (self.state / "launched.json").write_text(json.dumps({"result": {"runningProcesses": [
             {"executable": launch_runs, "processIdentifier": 7}]}}))
@@ -602,7 +622,7 @@ class LifecycleTests(Case):
               *"info apps"*) [ {info_rc} = 0 ] || exit 1; cp "$STATE/apps.json" "$out"; exit 0 ;;
               *"info processes"*) [ {info_rc} = 0 ] || exit 1; cp "$STATE/procs.json" "$out"; exit 0 ;;
               *"process terminate"*) echo "$*" >> "$STATE/terminated"
-                  {'case "$*" in *--kill*) cp "$STATE/empty.json" "$STATE/procs.json";; *) exit 1;; esac' if needs_kill else (":" if survives else 'cp "$STATE/empty.json" "$STATE/procs.json"')}; exit 0 ;;
+                  {terminate}; exit 0 ;;
               *"process launch"*) {'cp "$STATE/launched.json" "$STATE/procs.json"' if launch_runs else ':'}; exit 0 ;;
             esac
             exit 0
@@ -623,21 +643,18 @@ class LifecycleTests(Case):
 
     def test_ios_sim_clean_exit_terminate_failure_fails(self) -> None:
         self.stub("xcrun", 'case "$*" in *terminate*) exit 1;; esac; exit 0\n')
-        res = self.run_fn(["ios_sim_crash_count", "check_clean_exit_ios_sim"],
+        res = self.run_fn(self.SIM_FNS,
                           "check_clean_exit_ios_sim udid com.example.app")
         self.assert_red(res, "clean-exit", "terminate failed")
 
     def test_android_clean_exit_force_stop_failure_fails(self) -> None:
         self.stub("adb", 'case "$*" in *force-stop*) exit 1;; esac; exit 0\n')
-        res = self.run_fn(["android_crash_count", "check_clean_exit_android"],
+        res = self.run_fn(["android_crash_count", "android_app_running", "check_clean_exit_android"],
                           "check_clean_exit_android serial pkg")
         self.assert_red(res, "clean-exit", "force-stop failed")
 
     def test_android_clean_exit_control_passes(self) -> None:
-        self.stub("adb", "exit 0\n")
-        res = self.run_fn(["android_crash_count", "check_clean_exit_android"],
-                          "check_clean_exit_android serial pkg")
-        self.assert_green(res, "clean-exit")
+        self.assert_green(self.android_clean_exit("echo pidof-status=1; exit 0"), "clean-exit")
 
     def test_ios_device_crash_source_is_spyder_not_the_mac_folder(self) -> None:
         # A DiagnosticReports file that names the bundle sits in HOME. The old
@@ -647,7 +664,7 @@ class LifecycleTests(Case):
         reports.mkdir(parents=True)
         (reports / "com.example.app-2026.ips").write_text("x")
         self.stub("spyder", "exit 1\n")
-        res = self.run_fn(["ios_device_crash_count", "ios_device_app_pid", "ios_device_is_running", "check_soak_ios_device"],
+        res = self.run_fn(self.device_fns("check_soak_ios_device"),
                           "check_soak_ios_device udid com.example.app",
                           prelude="SOAK_TIME=0")
         self.assert_red(res, "soak", "crash source unavailable")
@@ -675,8 +692,9 @@ class LifecycleTests(Case):
     # found by its installed bundle path, so a name guessed from the id cannot
     # break the liveness check, soak, bg/fg or clean exit.
     def device_fns(self, *extra: str) -> list:
-        return ["ios_device_crash_count", "ios_device_app_pid", "ios_device_is_running",
-                "ios_device_signal_app", "ios_device_terminate_app", *extra]
+        return ["ios_device_crash_count", "ios_device_app_pids", "ios_device_app_pid",
+                "ios_device_pid_state", "ios_device_is_running", "ios_device_signal_pid",
+                "ios_device_end_pid", "ios_device_terminate_app", *extra]
 
     def test_ios_device_dev_id_is_running_by_its_bundle_path(self) -> None:
         self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"])
@@ -799,11 +817,207 @@ class LifecycleTests(Case):
         self.stub("spyder", "exit 1\n")
         # `python3 -m pymobiledevice3` must never reach a real device from a test.
         self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
-        res = self.run_fn(["run", "ios_device_app_pid", "ios_device_is_running", "cold_launch_ios_device"],
-                          "cold_launch_ios_device com.example.app /tmp/x.app tablet",
-                          prelude=(f'ARTIFACTS="{self.artifacts}"; COLD_LAUNCH_TIMEOUT=0; CELL=c; '
-                                   'ios_device_get_udid() { echo UDID; }; CAPTURE_REFS=0'))
+        res = self.cold_launch()
         self.assert_red(res, "cold-launch", "screenshot unavailable")
+
+    def cold_launch(self):
+        return self.run_fn(["run", *self.device_fns("cold_launch_ios_device")],
+                           "cold_launch_ios_device com.example.app /tmp/x.app tablet",
+                           prelude=(f'ARTIFACTS="{self.artifacts}"; COLD_LAUNCH_TIMEOUT=0; CELL=c; '
+                                    'ios_device_get_udid() { echo UDID; }; CAPTURE_REFS=0'))
+
+    # ── an observation that may be stale or unreadable is not a pass ──
+
+    def clean_exit_dev(self):
+        self.stub("spyder", "echo '[]'\n")
+        return self.run_fn(self.device_fns("check_clean_exit_ios_device"),
+                           "check_clean_exit_ios_device udid com.example.app.dev")
+
+    def terminated(self) -> list:
+        f = self.state / "terminated"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def test_ios_device_unreadable_process_list_is_not_an_empty_one(self) -> None:
+        # Each of these used to read as "no such process", which the checks
+        # took for "the app is gone".
+        game = self.DEV_URL + "Game"
+        for name, raw in (
+            ("not json", "not json"),
+            ("no result", "{}"),
+            ("no process list", json.dumps({"result": {}})),
+            ("process list is not a list", json.dumps({"result": {"runningProcesses": "none"}})),
+            ("matched process has no pid", json.dumps({"result": {"runningProcesses": [{"executable": game}]}})),
+            ("pid is not a number", json.dumps({"result": {"runningProcesses": [
+                {"executable": game, "processIdentifier": "100"}]}})),
+        ):
+            with self.subTest(name):
+                self.device({"com.example.app.dev": self.DEV_URL}, [], procs_raw=raw)
+                r = self.bash(functions(self.device_fns()) +
+                              "\nios_device_app_pids udid com.example.app.dev; echo rc=$?\n"
+                              "ios_device_pid_state udid com.example.app.dev 100; echo state_rc=$?\n")
+                self.assertIn("rc=1", r.stdout.split(), r.stdout + r.stderr)
+                self.assertIn("state_rc=1", r.stdout.split(), r.stdout + r.stderr)
+                self.assert_red(self.clean_exit_dev(), "clean-exit", "process list is unreadable")
+                self.assertEqual(self.terminated(), [])
+
+    def test_ios_device_valid_empty_process_list_reads_as_no_process(self) -> None:
+        self.device({"com.example.app.dev": self.DEV_URL}, [])
+        r = self.bash(functions(self.device_fns()) +
+                      "\nout=$(ios_device_app_pids udid com.example.app.dev); echo \"rc=$? out=[$out]\"\n"
+                      "ios_device_pid_state udid com.example.app.dev 100\n")
+        self.assertIn("rc=0 out=[]", r.stdout, r.stderr)
+        self.assertIn("gone", r.stdout.split())
+
+    def test_ios_device_python_failure_is_unreadable(self) -> None:
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"])
+        self.stub("python3", "exit 1\n")
+        r = self.bash(functions(self.device_fns()) +
+                      "\nios_device_app_pids udid com.example.app.dev; echo rc=$?\n")
+        self.assertIn("rc=1", r.stdout.split(), r.stdout + r.stderr)
+        # bg/fg reads no crash source first, so the reader's failure is what it meets.
+        res = self.run_fn(self.device_fns("check_bgfg_ios_device"),
+                          "check_bgfg_ios_device udid com.example.app.dev")
+        self.assert_red(res, "bg/fg", "process list is unreadable")
+        self.assertEqual(self.terminated(), [])
+
+    def test_ios_device_clean_exit_keeps_a_signal_delivery_failure(self) -> None:
+        # devicectl refused to send the signal and the process is still there.
+        # The old check threw the error away and reported a survivor.
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"],
+                    terminate=self.TERM_UNDELIVERED)
+        res = self.clean_exit_dev()
+        self.assert_red(res, "clean-exit", "SIGTERM could not be delivered to pid 100")
+        self.assertIn("Operation not permitted", res[0].stdout + res[0].stderr)
+        self.assertNotIn("survived SIGTERM", res[0].stdout + res[0].stderr)
+
+    def test_ios_device_clean_exit_does_not_credit_an_undelivered_signal(self) -> None:
+        # The process went away, but not on this SIGTERM: no clean exit seen.
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"],
+                    terminate=self.TERM_ALREADY_GONE)
+        res = self.clean_exit_dev()
+        self.assert_red(res, "clean-exit", "SIGTERM was not delivered to pid 100")
+        self.assertEqual(len(self.terminated()), 1, self.terminated())
+
+    def test_ios_device_clean_exit_never_signals_a_replacement_process(self) -> None:
+        # pid 100 exits and the app comes back as pid 7 (relaunched by someone
+        # else). The old cleanup looked the pid up again and SIGKILLed pid 7.
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"],
+                    terminate=self.TERM_RELAUNCHED, launch_runs=self.DEV_URL + "Game")
+        res = self.clean_exit_dev()
+        self.assert_red(res, "clean-exit", "running again as pid 7")
+        terminated = self.terminated()
+        self.assertEqual(len(terminated), 1, terminated)
+        self.assertIn("--pid 100", terminated[0])
+        self.assertNotIn("--kill", terminated[0])
+
+    def test_ios_device_clean_exit_reports_a_failed_cleanup(self) -> None:
+        # The survivor could not be killed either. The old check ignored the
+        # kill's outcome, so the report read as if the device were clear.
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"],
+                    terminate=self.TERM_UNKILLABLE)
+        res = self.clean_exit_dev()
+        self.assert_red(res, "clean-exit", "cleanup FAILED")
+        self.assertIn("survived SIGTERM", res[0].stdout + res[0].stderr)
+        terminated = self.terminated()
+        self.assertEqual(len(terminated), 2, terminated)
+        self.assertTrue(all("--pid 100" in t for t in terminated), terminated)
+
+    def test_ios_device_clean_exit_reports_a_successful_cleanup(self) -> None:
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"], needs_kill=True)
+        self.assert_red(self.clean_exit_dev(), "clean-exit", "cleanup: SIGKILL ended pid 100")
+
+    def test_ios_device_clean_exit_fails_when_the_list_breaks_after_the_signal(self) -> None:
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"],
+                    terminate=self.TERM_BREAKS_LIST)
+        self.assert_red(self.clean_exit_dev(), "clean-exit", "process list is unreadable after SIGTERM")
+
+    def test_ios_device_bgfg_fails_on_an_unreadable_process_list(self) -> None:
+        self.device({"com.example.app.dev": self.DEV_URL}, [], procs_raw="not json")
+        res = self.run_fn(self.device_fns("check_bgfg_ios_device"),
+                          "check_bgfg_ios_device udid com.example.app.dev")
+        self.assert_red(res, "bg/fg", "no terminate observed")
+        self.assertIn("unreadable", res[0].stdout + res[0].stderr)
+
+    def test_ios_device_cold_launch_fails_on_an_unreadable_process_list(self) -> None:
+        # Unreadable used to mean "no earlier copy": the launch went ahead and
+        # could attach to a stale process.
+        self.device({"com.example.app": self.STORE_URL}, [], info_rc=1,
+                    launch_runs=self.STORE_URL + "Game")
+        self.stub("spyder", "exit 1\n")
+        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
+        self.assert_red(self.cold_launch(), "cold-launch", "process list is unreadable")
+
+    def test_ios_device_cold_launch_ends_the_earlier_copy_by_its_pid(self) -> None:
+        self.device({"com.example.app": self.STORE_URL}, [self.STORE_URL + "Game"],
+                    launch_runs=self.STORE_URL + "Game")
+        self.stub("spyder", "exit 1\n")
+        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
+        self.assert_red(self.cold_launch(), "cold-launch", "screenshot unavailable")
+        self.assertEqual(len(self.terminated()), 1, self.terminated())
+        self.assertIn("--pid 100", self.terminated()[0])
+
+    def test_ios_device_cold_launch_fails_when_the_earlier_copy_cannot_be_ended(self) -> None:
+        self.device({"com.example.app": self.STORE_URL}, [self.STORE_URL + "Game"],
+                    terminate=self.TERM_UNKILLABLE, launch_runs=self.STORE_URL + "Game")
+        self.stub("spyder", "exit 1\n")
+        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
+        self.assert_red(self.cold_launch(), "cold-launch", "earlier copy of the app could not be ended")
+
+    # Simulator: `simctl terminate` exiting 0 is not the app seen gone.
+    SIM_FNS = ["ios_sim_crash_count", "ios_sim_app_running", "check_clean_exit_ios_sim"]
+
+    def sim_clean_exit(self, launchctl: str):
+        self.stub("xcrun", f'case "$*" in *launchctl*) {launchctl} ;; esac; exit 0\n')
+        return self.run_fn(self.SIM_FNS, "check_clean_exit_ios_sim udid com.example.app")
+
+    def test_ios_sim_clean_exit_control_passes(self) -> None:
+        # The dev sibling still running must not read as this app running.
+        self.assert_green(self.sim_clean_exit(
+            "echo '4242 0 UIKitApplication:com.example.app.dev[abcd][rb-legacy]'; exit 0"), "clean-exit")
+
+    def test_ios_sim_clean_exit_fails_when_the_app_is_still_running(self) -> None:
+        self.assert_red(self.sim_clean_exit(
+            "echo '4242 0 UIKitApplication:com.example.app[abcd][rb-legacy]'; exit 0"),
+            "clean-exit", "still running after simctl terminate")
+
+    def test_ios_sim_clean_exit_fails_when_the_process_list_is_unreadable(self) -> None:
+        self.assert_red(self.sim_clean_exit("exit 1"), "clean-exit", "process list is unreadable")
+
+    # Android: `am force-stop` exiting 0 is not the app seen gone.
+    def android_clean_exit(self, pidof: str):
+        self.stub("adb", f'case "$*" in *pidof*) {pidof} ;; esac; exit 0\n')
+        return self.run_fn(["android_crash_count", "android_app_running", "check_clean_exit_android"],
+                           "check_clean_exit_android serial pkg")
+
+    def test_android_clean_exit_fails_when_the_app_is_still_running(self) -> None:
+        self.assert_red(self.android_clean_exit("echo 4321; echo pidof-status=0; exit 0"),
+                        "clean-exit", "still running after am force-stop")
+
+    def test_android_clean_exit_fails_when_adb_cannot_say(self) -> None:
+        # adb answered nothing: the old check took that for a clean stop.
+        self.assert_red(self.android_clean_exit("exit 0"), "clean-exit", "cannot say whether")
+        self.assert_red(self.android_clean_exit("exit 1"), "clean-exit", "cannot say whether")
+
+    # Desktop: the app is this shell's own child, so every signal below goes to
+    # a process the test started.
+    def desktop_clean_exit(self, app: str):
+        return self.run_fn(["check_clean_exit_desktop"],
+                           f"{app}\ncheck_clean_exit_desktop $pid",
+                           prelude="APP_NAME=ge-matrix-test-no-such-app")
+
+    def test_desktop_clean_exit_control_passes(self) -> None:
+        self.assert_green(self.desktop_clean_exit("/bin/sleep 30 & pid=$!"), "clean-exit")
+
+    def test_desktop_clean_exit_fails_when_the_app_survives_sigterm(self) -> None:
+        # The old check SIGKILLed a survivor and passed.
+        res = self.desktop_clean_exit(
+            "( trap '' TERM; while :; do /bin/sleep 0.2; done ) & pid=$!; /bin/sleep 0.3")
+        self.assert_red(res, "clean-exit", "survived SIGTERM")
+        self.assertIn("cleanup: SIGKILL ended pid", res[0].stdout + res[0].stderr)
+
+    def test_desktop_clean_exit_fails_when_the_app_had_already_exited(self) -> None:
+        res = self.desktop_clean_exit("/usr/bin/true & pid=$!; wait $pid")
+        self.assert_red(res, "clean-exit", "no exit observed")
 
 
 # ── smoke-test.sh ────────────────────────────────────────────────────

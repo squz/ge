@@ -1032,10 +1032,25 @@ using Factory = std::function<RunConfig(Context)>;
 
 // Blocks until SIGINT or all sessions end.
 //
-// When it returns, the game is shut down and its window is gone. On iOS the
-// process then ends once the app's main has returned: SDL would otherwise keep
-// it alive with no window, a black screen until the player swipes the app
-// away. Code after run() in main still executes.
+// When it returns, the game is shut down and its window is gone. Code after
+// run() in main still executes.
+//
+// On iOS the process ends at the moment main returns to SDL's launcher: SDL
+// would otherwise keep it alive with no window, a black screen until the
+// player swipes the app away. What that promises about saving:
+//
+//   - Everything main does on its own thread before it returns is complete
+//     first: the factory's shutdown callbacks, the code after run(), and any
+//     run loop that code pumps.
+//   - A durable save must therefore be finished, written and synced, before
+//     main returns. Work only handed off by then is not waited for: a block
+//     queued to the main queue, a write on another thread, a StoreKit
+//     transaction finish in flight. Block on it in main, or save earlier.
+//   - On iOS, atexit handlers and static destructors do not run, and the
+//     process exit status is always 0 (SDL keeps main's return value).
+//   - Do not make this the only save point. iOS usually ends an app by
+//     suspending and then killing it, and run() never returns on that path:
+//     save when the app goes to the background as well.
 //
 // noexcept (🎯T157): an exception escaping the run loop already means process
 // death on every platform (🎯T136 logs + rethrows into nothing), so the
