@@ -199,6 +199,8 @@ python-test:
 	@python3 tools/test_check_android_release_clean.py
 	@python3 tools/test_check_release_libge.py
 	@python3 tools/test_check_cook_identity_drift.py
+	@python3 tools/test_check_recipe_echo.py
+	@python3 tools/check_recipe_echo.py .
 
 # 🎯T183/🎯T202: ship lanes reach fastlane only through `spyder fastlane`,
 # check secrets before mutating anything, and build versioned lanes from the
