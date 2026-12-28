@@ -146,8 +146,9 @@ microphone without one, so the app looks for the key first and shows
   An Android dev build with no spyder address (so no app channel) shows amber
   "NOT HEARD: build has no spyder address" from its first frame and keeps the
   dot; one whose spyder has not answered in 10 s shows "NOT HEARD: spyder not
-  connected". `make ge/android` refuses to make a build with no address
-  unless `GE_SPYDER_DIAL=` asks for one. A word shows for a few
+  connected". A build with no address cannot be unmuted, so a mute kept from
+  an earlier build does not hide the reason. `make ge/android` refuses to make
+  a build with no address unless `GE_SPYDER_DIAL=` asks for one. A word shows for a few
   seconds after a change; then only the dot. A game cannot show, hide or query
   it. It may say where it goes, once, at startup:
 

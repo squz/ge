@@ -48,6 +48,11 @@ if [[ -z "${ANDROID_KEYSTORE_PATH:-}" ]]; then
   fi
 fi
 
+if [[ "$REQUIRE" -eq 1 && ! -s "${ANDROID_KEYSTORE_PATH:-}" ]]; then
+  echo "error: no upload key at ANDROID_KEYSTORE_PATH (missing or empty file)" >&2
+  exit 1
+fi
+
 if [[ ! -d android ]]; then
   echo "error: android/ not found — run 'make ge/android-init APP_ID=... APP_NAME=...' first" >&2
   exit 1

@@ -1025,14 +1025,7 @@ ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_
 	fi
 	$(eval export ge_dev_spyder_dial := $$(ge/SPYDER_DIAL))
 	$(eval export ge_dev_spyder_key := $$(ge/SPYDER_KEY))
-	@if [ -z "$$ge_dev_spyder_dial" ] && [ -z "$(ge/SPYDER_DIAL_GIVEN)" ]; then \
-	    echo "ge/android: no spyder address for this dev build ('spyder dial-in-address' gave none)." >&2; \
-	    echo "  Without one the game has no app channel: no microphone, no spoken commands, no self-update." >&2; \
-	    echo "  spyder asks the tailscale command, which cannot run inside an agent's write guard." >&2; \
-	    echo "  Pass it: GE_SPYDER_DIAL=<this Mac's tailnet name>:3033 make ...  (never commit the name)." >&2; \
-	    echo "  To build without one on purpose: GE_SPYDER_DIAL= make ..." >&2; \
-	    exit 1; \
-	fi
+	@$(ge)/tools/check-spyder-inputs.sh "$(ge/SPYDER_DIAL_GIVEN)"
 	$(call ge/ensure-prebuilt,--debug android-arm64)
 	cd android && GE_SPYDER_DIAL="$$ge_dev_spyder_dial" GE_SPYDER_KEY="$$ge_dev_spyder_key" GE_DEV_VERSION_CODE="$(ge/DEV_VERSION_CODE)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
 	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/debug/app-debug.apk
@@ -1388,6 +1381,11 @@ ge/ios-register-devices:
 # assembleRelease.  The regular `make ge/android` builds assembleDebug.
 # Release cells use ge/android-release; debug cells use ge/android.
 
+# Gradle runs without what only a dev build takes: ge-dev.init.gradle is
+# applied to release builds too, and a developer's exported GE_SPYDER_DIAL with
+# no key, or a bad versionCode, would fail them.
+ge/RELEASE_ENV = env -u GE_PREBUILD_DEBUG -u GE_SKIP_ENSURE_PREBUILT -u GE_SPYDER_DIAL -u GE_SPYDER_KEY -u GE_DEV_VERSION_CODE
+
 .PHONY: ge/android-release
 ge/android-release: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES)
 	@if [ ! -d android ]; then \
@@ -1396,7 +1394,7 @@ ge/android-release: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_
 	fi
 	$(call ge/ensure-prebuilt-release,android-arm64)
 	@rm -f android/app/build/outputs/apk/release/app-release.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
-	cd android && env -u GE_PREBUILD_DEBUG -u GE_SKIP_ENSURE_PREBUILT ./gradlew $(ge/GRADLE_INIT) assembleRelease
+	cd android && $(ge/RELEASE_ENV) ./gradlew $(ge/GRADLE_INIT) assembleRelease
 	@apk=android/app/build/outputs/apk/release/app-release.apk; \
 	[ -f "$$apk" ] || apk=android/app/build/outputs/apk/release/app-release-unsigned.apk; \
 	$(ge/check-identity) --lane store android-apk "$$apk"
@@ -1413,7 +1411,7 @@ ge/android-release-dev: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/
 	    exit 1; \
 	fi
 	$(call ge/ensure-prebuilt-release,android-arm64)
-	cd android && env -u GE_PREBUILD_DEBUG -u GE_SKIP_ENSURE_PREBUILT ./gradlew $(ge/GRADLE_INIT) assembleReleaseDev
+	cd android && $(ge/RELEASE_ENV) ./gradlew $(ge/GRADLE_INIT) assembleReleaseDev
 	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/releaseDev/app-releaseDev.apk
 	@echo "APK: android/app/build/outputs/apk/releaseDev/app-releaseDev.apk ($(APP_ID).dev)"
 
@@ -1423,8 +1421,10 @@ ge/android-release-dev: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/
 # See docs/android-release.md.
 .PHONY: ge/android-bundle
 ge/android-bundle: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES)
+	@# android/ and the upload key, proved usable before the cook.
+	@$(ge)/tools/android-with-upload-key.sh --require true
 	$(call ge/ensure-prebuilt-release,android-arm64)
-	@env -u GE_PREBUILD_DEBUG -u GE_SKIP_ENSURE_PREBUILT $(ge)/tools/android-with-upload-key.sh --require ./gradlew $(ge/GRADLE_INIT) :app:bundleRelease
+	@$(ge/RELEASE_ENV) $(ge)/tools/android-with-upload-key.sh --require ./gradlew $(ge/GRADLE_INIT) :app:bundleRelease
 	@python3 $(ge)/tools/check_android_config.py android/app/build/outputs/bundle/release/app-release.aab
 	@$(ge/check-identity) --lane store android-aab android/app/build/outputs/bundle/release/app-release.aab
 	@echo "AAB: android/app/build/outputs/bundle/release/app-release.aab"

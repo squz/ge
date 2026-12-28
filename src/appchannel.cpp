@@ -1480,7 +1480,11 @@ void installFromEnv(const std::string& appName, const std::string& appVersion) {
     if (launch.second <= 0 && dial.second <= 0) {
         // Said, not skipped: with no address there is no microphone and no
         // spoken command, and the mark on screen says the same.
-        SPDLOG_WARN("appchannel: off, this build has no spyder address (SPYDER_DIAL) and spyder did not launch it");
+        if (envOr("SPYDER_DIAL").empty() && envOr("SPYDER_APP_CHANNEL").empty())
+            SPDLOG_WARN("appchannel: off, this build has no spyder address (SPYDER_DIAL) and spyder did not launch it");
+        else
+            SPDLOG_WARN("appchannel: off, {} is not host:port with a port of 1-65535",
+                        envOr("SPYDER_DIAL").empty() ? "SPYDER_APP_CHANNEL" : "SPYDER_DIAL");
         return;
     }
     // 🎯T109 Advertise hit_targets in hello even before any Button publishes.

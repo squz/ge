@@ -280,7 +280,7 @@ struct M {
     std::string leaseReason;   // why the last refusal said nobody is
     bool everLeased = false;   // this run of the app
     std::uint64_t waitingSince = 0;
-    std::uint64_t startedAt = 0;  // the first pass of this run
+    std::optional<std::uint64_t> startedAt;  // this run's first pass; unset before it
     std::uint64_t lastAnnounce = 0;
     ge::appchannel::detail::VoicePeer peer = ge::appchannel::detail::VoicePeer::None;  // at the last tick
     bool channel = false;      // it was the owner's spyder (VoicePeer::Owner)
@@ -959,21 +959,30 @@ void openLocked(M& s) {
     std::thread(openMic, s.session).detach();
 }
 
+// Caller holds mu. Stamp the run's first pass.
+void startRun(M& s, std::uint64_t now) {
+    if (!s.startedAt) s.startedAt = now;
+}
+
 // Caller holds mu. The mark the game shows, from where things stand.
 std::pair<Mark, std::string> markOf(const M& s, std::uint64_t now) {
     using Peer = ge::appchannel::detail::VoicePeer;
+    // A build meant to dial that came out with no address can never be
+    // listened through, so it has no three-finger unmute either (canListen):
+    // a kept mute must not stand as "MIC OFF" over the reason.
+    if (const Build b = build(); b.meantToDial && !b.dials) {
+        if (s.peer == Peer::None) return {Mark::NotHeard, kNoAddressReason};
+        if (s.peer == Peer::Launch) return {Mark::None, ""};
+    }
     if (s.muted) return {Mark::Muted, ""};
     switch (s.peer) {
     case Peer::Owner: break;
     case Peer::None:
         if (s.everLeased) return {Mark::NotHeard, "spyder not connected"};
-        // Never silently deaf: a build with no address says so at once, and
-        // one whose spyder never answered says so after a moment.
-        if (const Build b = build(); b.dials) {
-            if (now - s.startedAt >= b.connectGraceMs) return {Mark::NotHeard, "spyder not connected"};
-        } else if (b.meantToDial) {
-            return {Mark::NotHeard, kNoAddressReason};
-        }
+        // Never silently deaf: a build whose spyder never answered says so
+        // after a moment.
+        if (const Build b = build(); b.dials && s.startedAt && now - *s.startedAt >= b.connectGraceMs)
+            return {Mark::NotHeard, "spyder not connected"};
         return {Mark::None, ""};
     // Something answered this build's dial, and is not the owner's spyder.
     case Peer::Unproven: return {Mark::NotHeard, "Mac not recognised"};
@@ -1791,7 +1800,7 @@ bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
         const std::uint64_t now = SDL_GetTicks();
         const float dt = s.lastTick ? float(now - s.lastTick) / 1000.f : 0.f;
         s.lastTick = now;
-        if (!s.startedAt) s.startedAt = now ? now : 1;
+        c::startRun(s, now);
         s.ownVoice.tick(voice.utterance,
                         voice.phase == ge::tts::Phase::Pending || voice.phase == ge::tts::Phase::Speaking, now);
         if (const auto act = c::muteControl().tick(s.muted, now); act != c::det::MuteControl::Action::None)
@@ -2102,6 +2111,14 @@ void commentarySetBuildForTest(bool meantToDial, bool dials, std::uint64_t conne
     ge::commentary::g_buildForTest = ge::commentary::Build{meantToDial, dials, connectGraceMs};
 }
 
+std::string commentaryReasonAtForTest(std::uint64_t now, bool frame) {
+    namespace c = ge::commentary;
+    auto& s = c::m();
+    std::lock_guard lk(s.mu);
+    if (frame) c::startRun(s, now);
+    return c::markOf(s, now).second;
+}
+
 void commentaryResetForTest() {
     namespace c = ge::commentary;
     auto& s = c::m();
@@ -2111,7 +2128,8 @@ void commentaryResetForTest() {
     s.mutedPath.clear();
     s.source = "mic";
     s.contextSlice.clear();
-    s.leaseUntil = s.waitingSince = s.lastAnnounce = s.shownSince = s.startedAt = 0;
+    s.leaseUntil = s.waitingSince = s.lastAnnounce = s.shownSince = 0;
+    s.startedAt.reset();
     s.leaseReason.clear();
     s.error.clear();
     s.peer = VoicePeer::None;

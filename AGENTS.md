@@ -83,7 +83,11 @@ app or open its microphone (`src/peer_proof.h`; which peer gets what:
 `docs/commentary.md`, "Who may open it"). A build with an address and no key
 fails: the installed spyder must know `app-channel-key`, and the running one
 must be new enough to sign, or the app says "Mac not recognised" and answers
--32005. The app then opens the
+-32005. `make ge/android` fails, before the cook, when it finds no address
+(`spyder` cannot find it inside an agent's write guard: pass
+`GE_SPYDER_DIAL=`), when the address is not `host:port`, or when there is no
+key; only an explicit, empty `GE_SPYDER_DIAL=` builds without. Release targets
+drop an exported `GE_SPYDER_DIAL`. The app then opens the
 ordinary app channel to spyder on every start and redials when it drops, so
 agents find and drive it through spyder's MCP exactly as a launched app. A
 launch's `SPYDER_APP_CHANNEL` is served first, for about a second when the
