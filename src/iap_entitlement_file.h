@@ -8,12 +8,13 @@
 // The file holds the set of owned non-consumables: a header line, then one
 // local id per line. A save writes a sibling temp file, flushes it to disk and
 // renames it over the old one, so a crash mid-save leaves the previous set,
-// never a truncated one. A missing file is "nothing owned"; an unreadable or
-// foreign file is reported and treated as nothing owned (the next successful
-// store query rebuilds it).
+// never a truncated one. A missing file is "nothing owned". A file that cannot
+// be read, or holds something else (a newer format, say), is *unreadable*: its
+// contents are unknown, so it is never saved over (persistGuarded).
 
 #pragma once
 
+#include <cerrno>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -33,12 +34,17 @@ inline constexpr const char* kEntitlementFileHeader = "ge.iap.entitlements v1";
 struct EntitlementFileRead {
     std::unordered_set<std::string> ids;
     std::string                     error;   // empty: read fine (or no file yet)
+    bool unreadable() const { return !error.empty(); }
 };
 
 inline EntitlementFileRead loadEntitlementFile(const std::string& path) {
     EntitlementFileRead out;
+    errno = 0;
     std::ifstream in(path, std::ios::binary);
-    if (!in) return out;   // never saved: nothing owned
+    if (!in) {
+        if (errno != ENOENT) out.error = "cannot open " + path;
+        return out;        // ENOENT: never saved, nothing owned
+    }
     std::string line;
     if (!std::getline(in, line) || line != kEntitlementFileHeader) {
         out.error = "not a ge entitlement file: " + path;
@@ -47,6 +53,10 @@ inline EntitlementFileRead loadEntitlementFile(const std::string& path) {
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (!line.empty()) out.ids.insert(line);
+    }
+    if (in.bad()) {
+        out.ids.clear();
+        out.error = "cannot read " + path;
     }
     return out;
 }

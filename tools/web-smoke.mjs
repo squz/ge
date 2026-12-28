@@ -34,11 +34,15 @@ let result;
 // A renderer can abort before DevTools reports anything useful (🎯T289).
 // Keep the diagnostic specific without dumping the browser's stderr.
 let sandboxFailure = false;
+// The message can straddle two chunks, so match against a short tail.
+let stderrTail = '';
 proc.stderr.on('data', data => {
-  if (/sandbox initialization failed|failed to initialize sandbox/i.test(String(data))) sandboxFailure = true;
+  stderrTail = (stderrTail + data).slice(-512);
+  if (/sandbox initialization failed|failed to initialize sandbox/i.test(stderrTail)) sandboxFailure = true;
 });
 function failureReason(why) {
-  return sandboxFailure ? 'Chrome failed to initialize its sandbox' : why || 'DevTools connection failed';
+  const reason = why || 'DevTools connection failed';
+  return sandboxFailure ? `${reason} (Chrome failed to initialize its sandbox)` : reason;
 }
 const timeout = setTimeout(() => finish(1, 'no two "tick:" lines in 30 s'), 30000);
 function finish(code, why) {

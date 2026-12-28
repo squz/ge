@@ -102,27 +102,39 @@ NSMutableDictionary* keychainBaseQuery() {
     return q;
 }
 
-std::unordered_set<std::string> loadKeychainEntitlements() {
+// Only errSecItemNotFound means "nothing saved". Any other failure (the device
+// not yet unlocked since boot, say) leaves the contents unknown.
+struct KeychainRead {
+    std::unordered_set<std::string> ids;
+    OSStatus                        status = errSecSuccess;
+    bool unreadable() const { return status != errSecSuccess && status != errSecItemNotFound; }
+};
+
+KeychainRead loadKeychainEntitlements() {
     NSMutableDictionary* q = keychainBaseQuery();
     q[(__bridge id)kSecReturnData] = @YES;
     q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
 
     CFTypeRef result = nullptr;
-    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)q, &result);
-    if (status == errSecItemNotFound) return {};
-    if (status != errSecSuccess) {
-        SPDLOG_WARN("AppleStore Keychain read failed: OSStatus {}", (int)status);
-        return {};
+    KeychainRead out;
+    out.status = SecItemCopyMatching((__bridge CFDictionaryRef)q, &result);
+    if (out.status == errSecItemNotFound) return out;
+    if (out.status != errSecSuccess) {
+        SPDLOG_WARN("AppleStore Keychain read failed: OSStatus {}", (int)out.status);
+        return out;
     }
     NSData* data = (__bridge_transfer NSData*)result;
     NSString* blob = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (!blob) return {};
+    if (!blob) {
+        SPDLOG_ERROR("AppleStore Keychain item is not UTF-8; leaving it alone");
+        out.status = errSecDecode;
+        return out;
+    }
 
-    std::unordered_set<std::string> out;
     NSArray<NSString*>* lines = [blob componentsSeparatedByString:@"\n"];
     for (NSString* line in lines) {
         if (line.length == 0) continue;
-        out.insert(std::string([line UTF8String]));
+        out.ids.insert(std::string([line UTF8String]));
     }
     return out;
 }
@@ -204,7 +216,10 @@ struct AppleStore : Store {
     // Platform side of runEffects (iap_ledger.h). Everything here runs on the
     // main thread, which on iOS is the game thread, so callbacks run inline.
     void run(Effects&& e) { runEffects(std::move(e), *this); }
-    void persist(const EntitlementSet& set) { saveKeychainEntitlements(set); }
+    void persist(const EntitlementSet& set) {
+        persistGuarded(ledger, mu, set, loadKeychainEntitlements, saveKeychainEntitlements,
+                       [this](Effects&& e) { run(std::move(e)); });
+    }
     void startQuery(QueryId id);
     void startSync(SyncId id);
     void deliver(Effects::Call c) { if (c.cb) c.cb(std::move(c.result)); }
@@ -286,7 +301,8 @@ AppleStore::AppleStore() {
     // offline. 🎯T206: no query starts here — the reverse SKU map is empty
     // until setCatalogue, and a query now would credit nothing and wipe the
     // primed set. The ledger starts the launch reconcile from setCatalogue.
-    ledger.prime(loadKeychainEntitlements());
+    if (auto read = loadKeychainEntitlements(); read.unreadable()) ledger.primeUnreadable();
+    else ledger.prime(std::move(read.ids));
     if (!ledger.set().empty()) {
         SPDLOG_INFO("AppleStore: primed {} entitlements from Keychain cache", ledger.set().size());
     }
@@ -522,13 +538,16 @@ void AppleStore::onQueryFinished(QueryId qid, bool online, const std::string& er
     const char* policy;
     {
         std::lock_guard lock(mu);
-        if (qid != ledger.outstandingQuery()) return;   // answered already (or a stale timeout)
-        policy = !online ? "offline or interrupted, verified changes only" :
-                 ledger.queryIncomplete() ? "incomplete, verified changes only" :
-                 ledger.queryFollowsSync() ? "reconciled after sync" : "unsynced, verified changes only";
+        // A stale id still goes to the ledger: a walk that finishes after its
+        // timeout starts another.
+        const bool current = qid == ledger.outstandingQuery();
+        policy = !current ? "late" :
+                 !online ? "offline or interrupted" :
+                 ledger.queryIncomplete() ? "incomplete" : "complete";
         e = ledger.queryFinished(qid, error.empty(), error,
                                  online ? QueryTrust::StoreKitWalk : QueryTrust::AddOnly);
         n = ledger.set().size();
+        if (!current && !e.startQuery) return;   // a timer for an answered query
     }
     if (error.empty()) SPDLOG_INFO("AppleStore: entitlement query {} {} ({} entitled)", qid, policy, n);
     else SPDLOG_WARN("AppleStore: entitlement query {} failed ({}); keeping {} entitled", qid, error, n);
@@ -539,8 +558,10 @@ void AppleStore::onSyncFinished(SyncId id, bool ok, const std::string& error) {
     Effects e;
     {
         std::lock_guard lock(mu);
-        if (id != ledger.outstandingSync()) return;   // answered already (or a stale timeout)
-        if (!ok) SPDLOG_WARN("AppleStore: AppStore.sync {} failed: {}", id, error);
+        // A stale id still goes to the ledger: a sync that succeeds after its
+        // timeout starts a walk.
+        if (!ok && id == ledger.outstandingSync())
+            SPDLOG_WARN("AppleStore: AppStore.sync {} failed: {}", id, error);
         e = ledger.syncFinished(id, ok, error);
     }
     run(std::move(e));
@@ -552,6 +573,11 @@ void AppleStore::refresh(bool foreground) {
     {
         std::lock_guard lock(mu);
         e = foreground ? ledger.foreground() : ledger.reconnected();
+        // Retry a Keychain that could not be read at launch.
+        if (ledger.storeUnread()) {
+            e.persist    = true;
+            e.persistSet = ledger.set();
+        }
         for (const auto& [id, sku] : platformSkuByLocal)
             if (!localised.contains(id)) [missing addObject:[NSString stringWithUTF8String:sku.c_str()]];
     }

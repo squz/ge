@@ -10,6 +10,29 @@ enum AppStore {
     static func sync() async throws { throw StoreKitError.userCancelled }
 }
 
+// Module-local Transaction stands in for StoreKit.Transaction.
+struct Transaction {
+    let productID: String
+    var revocationDate: Date? = nil
+    var expirationDate: Date? = nil
+    var isUpgraded = false
+    func finish() async {}
+
+    @MainActor static var latestBySku: [String: Transaction] = [:]
+    @MainActor static var duringLatest: (() -> Void)?
+
+    static var currentEntitlements: AsyncStream<VerificationResult<Transaction>> {
+        AsyncStream { $0.finish() }
+    }
+    static var updates: AsyncStream<VerificationResult<Transaction>> {
+        AsyncStream { $0.finish() }
+    }
+    @MainActor static func latest(for sku: String) async -> VerificationResult<Transaction>? {
+        duringLatest?()
+        return latestBySku[sku].map { .verified($0) }
+    }
+}
+
 struct Product {
     @MainActor static var requests: [[String]] = []
     let id: String
@@ -53,8 +76,21 @@ struct Product {
 
     func onLiveTransaction(_ sku: String, revoked: Bool) {}
     func onQueryUnverified(_ qid: UInt64) {}
-    func onQueryEntitlement(_ qid: UInt64, sku: String, revoked: Bool) {}
-    func onQueryFinished(_ qid: UInt64, online: Bool) {}
+    var revoked: [String] = []
+    var walked: UInt64 = 0
+
+    func onQueryEntitlement(_ qid: UInt64, sku: String, revoked: Bool) {
+        if revoked { self.revoked.append(sku) }
+    }
+    func onQueryFinished(_ qid: UInt64, online: Bool) { walked = qid }
+
+    // One walk with nothing current, so every cached sku takes the fallback.
+    @MainActor func walk(_ bridge: GEStoreKit2BridgeImpl, _ qid: UInt64) async throws -> [String] {
+        revoked = []
+        bridge.queryEntitlements(qid, cached: Transaction.latestBySku.keys.sorted() + ["silent"])
+        while walked != qid { try await Task.sleep(nanoseconds: 10 * NSEC_PER_MSEC) }
+        return revoked.sorted()
+    }
     func onStoreReconnect() { reconnects += 1 }
     func onSyncFinished(_ id: UInt64, ok: Bool, error: String) {
         precondition(id == 3 && !ok)
@@ -71,6 +107,32 @@ struct Product {
         bridge.pathChanged(true)
         bridge.pathChanged(true)
         precondition(listener.reconnects == 1, "one refresh when connectivity returns")
+
+        // Only positive evidence ends a cached purchase.
+        let past = Date().addingTimeInterval(-60), future = Date().addingTimeInterval(60)
+        Transaction.latestBySku = [
+            "refunded": Transaction(productID: "refunded", revocationDate: past),
+            "lapsed": Transaction(productID: "lapsed", expirationDate: past),
+            "upgraded": Transaction(productID: "upgraded", isUpgraded: true),
+            "renewed": Transaction(productID: "renewed", expirationDate: future),
+            "owned": Transaction(productID: "owned"),
+        ]
+        let online = try await listener.walk(bridge, 101)
+        guard online == ["lapsed", "refunded", "upgraded"] else {
+            print("FAIL: online walk revoked \(online)")
+            exit(1)
+        }
+        // A walk that lost the network cannot tell an expiry from a missed renewal.
+        Transaction.duringLatest = { bridge.pathChanged(false) }
+        let interrupted = try await listener.walk(bridge, 102)
+        Transaction.duringLatest = nil
+        bridge.pathChanged(true)
+        guard !interrupted.contains("lapsed"), interrupted.contains("refunded") else {
+            print("FAIL: interrupted walk revoked \(interrupted)")
+            exit(1)
+        }
+        listener.reconnects = 1
+        print("PASS StoreKit missing-item walk removes only on positive evidence")
         let start = Date()
         // A listing that keeps failing: four attempts (1 s, 2 s, 4 s backoff), then stop.
         bridge.fetchProducts(["never"])

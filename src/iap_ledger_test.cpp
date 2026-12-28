@@ -16,6 +16,7 @@
 
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <random>
 #include <set>
 #include <string>
@@ -119,6 +120,45 @@ std::string tempPath(const char* name) {
 
 } // namespace
 
+// ── Only positive evidence removes (🎯T247) ────────────────────────────────
+
+TEST_CASE("T247: a verified revocation survives its walk timing out") {
+    Rig r(kApple, {"pro", "gold"});
+    r.catalogue();
+    r.L.queryRevoked(r.query, "gold");
+    r.finishQuery({}, false, "timeout");
+    CHECK_FALSE(r.L.owned("gold"));
+    CHECK(r.L.owned("pro"));
+    CHECK(r.disk == Set{"pro"});
+}
+
+TEST_CASE("T247: an Apple sync that succeeds after its timeout walks again") {
+    Rig r(kApple);
+    r.catalogue();
+    r.finishQuery({});
+    r.restore(1);
+    const SyncId slow = r.sync;
+    r.finishSync(false, "timeout");
+    CHECK(r.only(1).error == "timeout");
+    r.apply(r.L.syncFinished(slow, true, {}));
+    REQUIRE(r.query != 0);
+    r.finishQuery({"pro"});
+    CHECK(r.L.owned("pro"));
+}
+
+TEST_CASE("T247: an Apple walk that succeeds after its timeout walks again, once") {
+    Rig r(kApple);
+    r.catalogue();
+    const QueryId slow = r.query;
+    r.finishQuery({}, false, "timeout");
+    r.apply(r.L.queryFinished(slow, true, {}));
+    REQUIRE(r.query != 0);
+    const QueryId recovery = r.query;
+    r.finishQuery({}, false, "timeout");
+    r.apply(r.L.queryFinished(recovery, true, {}));
+    CHECK(r.query == 0);                         // an always-slow store does not loop
+}
+
 // ── Start-up and reconcile (🎯T126 / 🎯T206 / 🎯T211, carried over) ─────────
 
 TEST_CASE("T206: priming starts nothing and owned() is right before any store event") {
@@ -150,7 +190,7 @@ TEST_CASE("T247: an empty offline launch after reinstall preserves the Keychain 
     CHECK(r.writes == 1);
 }
 
-TEST_CASE("T247: only the fresh walk after sync can prune by omission") {
+TEST_CASE("T247: no Apple walk prunes by omission, even the one after a restore") {
     Rig r(kApple, {"pro"});
     r.catalogue();
     r.restore(1);
@@ -158,9 +198,14 @@ TEST_CASE("T247: only the fresh walk after sync can prune by omission") {
     r.finishQuery({"gold"}); // pre-sync, even though it finished after sync
     CHECK(r.disk == Set{"pro", "gold"});
     REQUIRE(r.query != 0);
-    SUBCASE("confirmed empty") {
+    SUBCASE("confirmed empty: another account, or an empty answer") {
         r.finishQuery({});
-        CHECK(r.disk.empty());
+        CHECK(r.disk == Set{"pro", "gold"});
+        CHECK(r.only(1).ok);
+    }
+    SUBCASE("confirmed partial") {
+        r.finishQuery({"gold"});
+        CHECK(r.disk == Set{"pro", "gold"});
         CHECK(r.only(1).ok);
     }
     SUBCASE("offline again") {
@@ -513,7 +558,7 @@ TEST_CASE("Apple restore: a failed or timed-out sync answers every waiter and ke
     CHECK(r.only(41).error == "timeout");
     r.apply(r.L.syncFinished(s, true, {}));      // the real answer, too late
     CHECK(r.answers[40].size() == 1);
-    CHECK(r.query == 0);
+    CHECK(r.query != 0);                         // nobody is waiting, but walk
     CHECK(r.L.owned("pro"));
 }
 
@@ -945,8 +990,8 @@ TEST_CASE("unknown products are refused at once") {
 // A query answers with the truth as it was when the query started. Checked
 // after every event: one query at most, the disk equals the live set, every
 // operation answered at most once, a successful query leaves exactly the
-// truth-at-start plus the live events since, a failed or stale one changes
-// nothing. After draining, every operation has exactly one answer.
+// truth-at-start plus the live events since, a failed one applies only the
+// revocations it verified (Apple), a stale one changes nothing. After draining, every operation has exactly one answer.
 
 TEST_CASE("randomized event orderings keep the ledger consistent with the store") {
     const std::vector<std::string> products = {"pro", "gold", "coins"};
@@ -998,7 +1043,12 @@ TEST_CASE("randomized event orderings keep the ledger consistent with the store"
                     for (const auto& p : queryExpect) if (nonConsumable(p)) want.insert(p);
                     CHECK(r.L.set() == want);
                 } else {
-                    CHECK(r.L.set() == before);
+                    Set want;                  // verified revocations survive
+                    for (const auto& p : before) {
+                        // A live grant during the walk outranks its omission.
+                        if (!opts.restoreNeedsSync || queryExpect.contains(p)) want.insert(p);
+                    }
+                    CHECK(r.L.set() == want);
                 }
                 queryStartedIfAny();
             };
@@ -1069,6 +1119,7 @@ TEST_CASE("randomized event orderings keep the ledger consistent with the store"
                     r.L.queryCredit(stale, "gold");
                     r.apply(r.L.queryFinished(stale, pick(2) == 0, "late"));
                     CHECK(r.L.set() == before);
+                    queryStartedIfAny();              // a late success walks again
                 } else if (ev == 11 && r.sync) {                     // sync answers
                     r.finishSync(pick(3) != 0, "timeout");
                     queryStartedIfAny();
@@ -1233,4 +1284,50 @@ TEST_CASE("idle store UI is woken on checks without any change to receipts") {
     runEffects(ledger.revoked("pack"), view);
     CHECK(view.seen.back() == Ownership::Unowned);
     CHECK(view.receiptChanges == 2);
+}
+
+// ── An unreadable store is not an empty one ────────────────────────────────
+
+TEST_CASE("T247: an entitlement file that cannot be opened is unreadable, not empty") {
+    const std::string path = tempPath("ge-iap-unopenable-test");
+    std::filesystem::remove(path);
+    REQUIRE(saveEntitlementFile(path, {"pro"}).empty());
+    std::filesystem::permissions(path, std::filesystem::perms::none);
+    CHECK_FALSE(loadEntitlementFile(path).error.empty());
+    std::filesystem::permissions(path, std::filesystem::perms::owner_all);
+    std::filesystem::remove(path);
+}
+
+// NEW-API
+TEST_CASE("T247: an unreadable store is never saved over, and is merged once readable") {
+    EntitlementLedger L(kApple);
+    L.setProduct("pro", Type::NonConsumable);
+    L.setProduct("gold", Type::NonConsumable);
+    L.setProduct("old", Type::NonConsumable);
+    L.primeUnreadable();
+    std::mutex mu;
+    Set stored{"pro", "old"};
+    bool readable = false;
+    struct Read {
+        Set  ids;
+        bool failed;
+        bool unreadable() const { return failed; }
+    };
+    std::function<void(Effects&&)> run;
+    auto persist = [&](const Set& set) {
+        persistGuarded(L, mu, set,
+                       [&] { return Read{readable ? stored : Set{}, !readable}; },
+                       [&](const Set& ids) { stored = ids; },
+                       [&](Effects&& e) { run(std::move(e)); });
+    };
+    run = [&](Effects&& e) { if (e.persist) persist(e.persistSet); };
+
+    run(L.liveTransaction("gold"));
+    run(L.revoked("old"));
+    CHECK(stored == Set{"pro", "old"});          // nothing written over it
+    readable = true;
+    run(L.liveTransaction("gold"));              // no change, no save
+    run(L.revoked("gold"));
+    CHECK(stored == Set{"pro"});                 // kept "pro", honoured both revocations
+    CHECK(L.owned("pro"));
 }

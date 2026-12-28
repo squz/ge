@@ -21,9 +21,16 @@
 //                          whose callback was lost when the process died.
 //   revoked(id)            Removes at once and persists (refund, revocation).
 //   queryCredit/queryFinished
-//                          Omission only removes a credit after a successful
-//                          sync or a confirmed Play query. Explicit verified
-//                          revocations still count in a partial answer.
+//                          Ownership is removed only on positive evidence:
+//                          on Apple a verified revocation, never an omission;
+//                          on Play also a confirmed query that omits it, which
+//                          is Play's only revocation signal. A verified
+//                          revocation counts even when its walk fails.
+//   late success           Apple: a sync or walk that succeeds after its
+//                          timeout starts a new walk.
+//   primeUnreadable/storeRead
+//                          A store that could not be read is not an empty one:
+//                          it is never saved over (persistGuarded).
 //   foreground / storeReady
 //                          Launch, resume and reconnect reconcile.
 //
@@ -45,6 +52,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -141,6 +149,26 @@ public:
 
     // Seed the live set from persistent storage. Starts nothing.
     void prime(EntitlementSet initial) { live_ = std::move(initial); }
+
+    // The persisted set could not be read. What it holds is unknown, so
+    // nothing may be saved over it until storeRead() supplies it.
+    void primeUnreadable() { storeUnread_ = true; }
+    bool storeUnread() const { return storeUnread_; }
+
+    // The store became readable: keep what it holds, except what was revoked
+    // since launch, and save the merged set.
+    Effects storeRead(const EntitlementSet& stored) {
+        Effects e;
+        if (!storeUnread_) return e;
+        storeUnread_ = false;
+        bool gained = false;
+        for (const auto& id : stored)
+            if (!removed_.contains(id)) gained |= live_.insert(id).second;
+        e.persist    = true;
+        e.persistSet = live_;
+        e.changed    = gained;
+        return e;
+    }
 
     // The catalogue registered a product. Consumables never enter the set.
     void setProduct(const std::string& id, Type type, const std::vector<std::string>& coveredBy = {}) {
@@ -327,6 +355,7 @@ public:
     Effects revoked(const std::string& id) {
         Effects e;
         if (outstanding_) during_[id] = false;
+        removed_.insert(id);
         if (live_.erase(id)) markChanged(e);
         return e;
     }
@@ -364,10 +393,17 @@ public:
         return e;
     }
 
-    // Apple: AppStore.sync answered (or timed out). A stale id changes nothing.
+    // Apple: AppStore.sync answered (or timed out). A stale failure changes
+    // nothing. A stale success is a sync that outlived its timeout: the
+    // store may know more now, so walk again.
     Effects syncFinished(SyncId id, bool ok, const std::string& error) {
         Effects e;
-        if (id == 0 || id != syncOutstanding_) return e;
+        if (id == 0) return e;
+        if (id != syncOutstanding_) {
+            if (ok && catalogueKnown_ && failedSyncs_.erase(id)) ensureQuery(freshQuery(), e);
+            return e;
+        }
+        if (!ok) failedSyncs_.insert(id);
         e.checkFinished = true;
         syncOutstanding_ = 0;
         auto waiting = std::move(restoresAwaitingSync_);
@@ -392,14 +428,6 @@ public:
 
     bool queryIncomplete() const { return unverified_; }
 
-    // Only a successful sync puts an Apple waiter on this exact *next*
-    // query. Neither an older walk nor a later one inherits its proof.
-    bool queryFollowsSync() const {
-        return opts_.restoreNeedsSync && std::any_of(
-            restoresAwaitingQuery_.begin(), restoresAwaitingQuery_.end(),
-            [this](const Waiter& w) { return w.minQuery == outstanding_; });
-    }
-
     void queryRevoked(QueryId id, const std::string& product) {
         if (id && id == outstanding_ && known(product)) revoked_.insert(product);
     }
@@ -414,31 +442,43 @@ public:
         pending_.insert(product);
     }
 
-    // Query `id` ended (ok, failed, or timed out). A stale id changes nothing.
+    // Query `id` ended (ok, failed, or timed out). A stale id completes
+    // nothing. On Apple, a walk that succeeds after its timeout starts another
+    // unless one is already out; a late recovery walk does not start a third.
     Effects queryFinished(QueryId id, bool ok, const std::string& error,
                           QueryTrust trust = QueryTrust::AddOnly, Clock::time_point now = Clock::now()) {
         Effects e;
-        if (id == 0 || id != outstanding_) return e;
+        if (id == 0) return e;
+        if (id != outstanding_) {
+            if (ok && opts_.restoreNeedsSync && failedQueries_.erase(id) && !outstanding_ &&
+                id != recoveryQuery_) {
+                ensureQuery(freshQuery(), e);
+                recoveryQuery_ = e.startQuery;
+            }
+            return e;
+        }
+        if (!ok) failedQueries_.insert(id);
         e.checkFinished = true;
-        const bool synced = queryFollowsSync();
         outstanding_ = 0;
         const bool incomplete = std::exchange(unverified_, false);
         confirmed_ = ok && !incomplete &&
             (opts_.restoreNeedsSync ? trust == QueryTrust::StoreKitWalk : trust == QueryTrust::Full);
-        const bool replace = confirmed_ && (!opts_.restoreNeedsSync || synced);
+        // Play's only revocation signal is a confirmed answer that omits.
+        const bool replace = confirmed_ && !opts_.restoreNeedsSync;
         const bool foundNothing = pending_.empty();
-        if (ok) {
-            EntitlementSet next = std::move(pending_);
-            if (!replace) next.insert(live_.begin(), live_.end());
-            for (const auto& pid : revoked_) next.erase(pid);
-            // Live events during the query are newer than its snapshot.
-            for (const auto& [pid, has] : during_) {
-                if (has) next.insert(pid); else next.erase(pid);
-            }
-            if (next != live_) {
-                live_ = std::move(next);
-                markChanged(e);
-            }
+        EntitlementSet next = ok ? std::move(pending_) : live_;
+        if (ok && !replace) next.insert(live_.begin(), live_.end());
+        for (const auto& pid : revoked_) {
+            next.erase(pid);
+            removed_.insert(pid);
+        }
+        // Live events during the query are newer than its snapshot.
+        for (const auto& [pid, has] : during_) {
+            if (has) next.insert(pid); else next.erase(pid);
+        }
+        if (next != live_) {
+            live_ = std::move(next);
+            markChanged(e);
         }
         pending_.clear();
         revoked_.clear();
@@ -450,7 +490,7 @@ public:
             if (w.minQuery > id) { still.push_back(std::move(w)); continue; }
             // An unconfirmed answer that found nothing cannot say "nothing to
             // restore": the store may not have loaded the purchase yet.
-            const bool answered = ok && !incomplete && (replace || !foundNothing);
+            const bool answered = ok && !incomplete && (confirmed_ || !foundNothing);
             const char* unavailable = incomplete ? "ownershipUnconfirmed" : kStoreNotReadyError;
             e.calls.push_back({std::move(w.cb), answered ? Result{.ok = true, .id = {}, .error = {}, .op = w.op}
                                                          : failure(w.op, {}, ok ? unavailable : why)});
@@ -560,6 +600,7 @@ private:
 
     void credit(const std::string& id, Effects& e) {
         if (outstanding_) during_[id] = true;
+        removed_.erase(id);
         if (live_.insert(id).second) markChanged(e);
     }
 
@@ -591,6 +632,11 @@ private:
     bool                                   confirmed_ = false;
     bool                                   unverified_ = false;
     EntitlementSet                         revoked_;
+    bool                                   storeUnread_ = false;
+    EntitlementSet                         removed_;           // revoked since launch
+    std::unordered_set<QueryId>            failedQueries_;     // may still succeed late
+    std::unordered_set<SyncId>             failedSyncs_;
+    QueryId                                recoveryQuery_ = 0; // started by a late walk
 
     QueryId                                nextQuery_   = 1;
     QueryId                                outstanding_ = 0;
@@ -606,6 +652,32 @@ private:
     std::vector<Waiter>                    restoresAwaitingSync_;
     std::vector<Waiter>                    restoresAwaitingQuery_;
 };
+
+// The one way to disk. An unreadable store is read again first; while it
+// stays unreadable nothing is written over it. `load` returns a read with
+// `.unreadable()` and `.ids`; `save` writes a set; `run` carries out the
+// Effects that bring a recovered set into the ledger (and persist it).
+// Call with no lock held.
+template <class Load, class Save, class Run>
+void persistGuarded(EntitlementLedger& ledger, std::mutex& mu, const EntitlementSet& set,
+                    Load load, Save save, Run run) {
+    {
+        std::unique_lock lock(mu);
+        if (!ledger.storeUnread()) {
+            lock.unlock();
+            save(set);
+            return;
+        }
+    }
+    const auto read = load();
+    if (read.unreadable()) return;
+    Effects e;
+    {
+        std::lock_guard lock(mu);
+        e = ledger.storeRead(read.ids);
+    }
+    run(std::move(e));
+}
 
 // Carry out `e` in the documented order. `p` provides persist(set),
 // startSync(id), startQuery(id), deliver(Effects::Call), changed() (which

@@ -228,9 +228,13 @@ AndroidStore::AndroidStore() {
                 SPDLOG_WARN("ge::iap: could not discard legacy cache {}", oldPath);
         }
         auto read = loadEntitlementFile(cachePath);
-        if (!read.error.empty()) SPDLOG_ERROR("ge::iap: entitlement cache unreadable: {}", read.error);
-        SPDLOG_INFO("ge::iap: primed {} entitlement(s) from {}", read.ids.size(), cachePath);
-        ledger.prime(std::move(read.ids));
+        if (read.unreadable()) {
+            SPDLOG_ERROR("ge::iap: entitlement cache unreadable, leaving it alone: {}", read.error);
+            ledger.primeUnreadable();
+        } else {
+            SPDLOG_INFO("ge::iap: primed {} entitlement(s) from {}", read.ids.size(), cachePath);
+            ledger.prime(std::move(read.ids));
+        }
     }
 
     ScopedEnv env;
@@ -309,10 +313,15 @@ bool AndroidStore::callBridge(const char* name, const char* sig, ...) {
 
 void AndroidStore::persist(const EntitlementSet& set) {
     if (cachePath.empty()) return;
-    if (auto err = saveEntitlementFile(cachePath, set); !err.empty()) {
-        SPDLOG_ERROR("ge::iap: entitlement cache not saved ({}); a relaunch before the next "
-                     "store reconcile may show stale ownership", err);
-    }
+    persistGuarded(ledger, mu, set,
+        [this] { return loadEntitlementFile(cachePath); },
+        [this](const EntitlementSet& ids) {
+            if (auto err = saveEntitlementFile(cachePath, ids); !err.empty()) {
+                SPDLOG_ERROR("ge::iap: entitlement cache not saved ({}); a relaunch before the next "
+                             "store reconcile may show stale ownership", err);
+            }
+        },
+        [this](Effects&& e) { run(std::move(e)); });
 }
 
 void AndroidStore::startQuery(QueryId id) {

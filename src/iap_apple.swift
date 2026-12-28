@@ -240,18 +240,24 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
                 self.listener?.onQueryEntitlement(qid, sku: transaction.productID,
                                                   revoked: transaction.revocationDate != nil)
             }
-            // currentEntitlements omits refunds. Catch a revocation missed
-            // while the app was closed, without inferring one from silence.
+            // currentEntitlements omits refunds, lapsed subscriptions and
+            // upgraded ones. The latest transaction is the positive evidence
+            // that ends a cached purchase; silence never does.
             for sku in missing {
                 switch await Transaction.latest(for: sku) {
-                case .verified(let transaction) where transaction.productID == sku && transaction.revocationDate != nil:
-                    self.listener?.onQueryEntitlement(qid, sku: sku, revoked: true)
+                case .verified(let transaction) where transaction.productID == sku:
+                    // An expiry counts only if no renewal could have been missed.
+                    let lapsed = startedOnline && self.disconnects == disconnectsAtStart
+                        && (transaction.expirationDate.map { $0 < Date() } ?? false)
+                    if transaction.revocationDate != nil || transaction.isUpgraded || lapsed {
+                        self.listener?.onQueryEntitlement(qid, sku: sku, revoked: true)
+                    }
                 case .unverified:
                     self.listener?.onQueryUnverified(qid)
                 default: break
                 }
             }
-            // Even a brief interruption invalidates this walk for pruning.
+            // Even a brief interruption makes an empty answer inconclusive.
             self.listener?.onQueryFinished(qid, online: startedOnline && self.disconnects == disconnectsAtStart)
         }
     }
@@ -277,9 +283,14 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     private func handleLiveUpdate(_ result: VerificationResult<Transaction>) async {
         switch result {
         case .verified(let transaction):
-            let revoked = transaction.revocationDate != nil
-            await MainActor.run {
-                self.listener?.onLiveTransaction(transaction.productID, revoked: revoked)
+            let revoked = transaction.revocationDate != nil || transaction.isUpgraded
+            // An expired transaction neither grants nor, with a renewal maybe
+            // behind it, revokes. The next walk decides.
+            let expired = transaction.expirationDate.map { $0 < Date() } ?? false
+            if revoked || !expired {
+                await MainActor.run {
+                    self.listener?.onLiveTransaction(transaction.productID, revoked: revoked)
+                }
             }
             await transaction.finish()
         case .unverified(let transaction, let error):
