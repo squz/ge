@@ -102,7 +102,9 @@ public final class GEStoreKit2LocalBridgeImpl: NSObject, GEStoreKit2Bridge {
     @objc public func stop()                                { inner.stop() }
     @objc public func fetchProducts(_ skus: [String])      { inner.fetchProducts(skus) }
     @objc public func purchase(_ sku: String, op: UInt64)  { inner.purchase(sku, op: op) }
-    @objc public func queryEntitlements(_ qid: UInt64)     { inner.queryEntitlements(qid) }
+    @objc public func queryEntitlements(_ qid: UInt64, cached: [String]) {
+        inner.queryEntitlements(qid, cached: cached)
+    }
     @objc public func sync(_ syncId: UInt64)               { inner.sync(syncId) }
 }
 

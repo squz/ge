@@ -40,6 +40,7 @@ struct Product {
     var prices: [String: String] = [:]
     var failures: [String] = []
     var syncFailure: String?
+    var reconnects = 0
 
     func onProductFetched(_ sku: String, title: String, description: String, price: String, currency: String) {
         prices[sku] = price
@@ -53,7 +54,8 @@ struct Product {
     func onLiveTransaction(_ sku: String, revoked: Bool) {}
     func onQueryUnverified(_ qid: UInt64) {}
     func onQueryEntitlement(_ qid: UInt64, sku: String, revoked: Bool) {}
-    func onQueryFinished(_ qid: UInt64) {}
+    func onQueryFinished(_ qid: UInt64, online: Bool) {}
+    func onStoreReconnect() { reconnects += 1 }
     func onSyncFinished(_ id: UInt64, ok: Bool, error: String) {
         precondition(id == 3 && !ok)
         syncFailure = error
@@ -63,6 +65,12 @@ struct Product {
         let listener = MetadataTest()
         let bridge = GEStoreKit2BridgeImpl()
         bridge.listener = listener
+        bridge.pathChanged(true)
+        precondition(listener.reconnects == 0)
+        bridge.pathChanged(false)
+        bridge.pathChanged(true)
+        bridge.pathChanged(true)
+        precondition(listener.reconnects == 1, "one refresh when connectivity returns")
         let start = Date()
         // A listing that keeps failing: four attempts (1 s, 2 s, 4 s backoff), then stop.
         bridge.fetchProducts(["never"])

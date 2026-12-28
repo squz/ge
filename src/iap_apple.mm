@@ -192,9 +192,9 @@ struct AppleStore : Store {
     void onPurchaseResult(Operation op, const std::string& sku, PurchaseReport r);
     void onLiveTransaction(const std::string& sku, bool revoked);
     void onQueryEntitlement(QueryId qid, const std::string& sku, bool revoked);
-    void onQueryFinished(QueryId qid, bool ok, const std::string& error);
+    void onQueryFinished(QueryId qid, bool online, const std::string& error);
     void onSyncFinished(SyncId id, bool ok, const std::string& error);
-    void onForeground();
+    void refresh(bool foreground);
 
     std::string localIdFor(const std::string& sku) const {
         auto it = localBySkuPlatform.find(sku);
@@ -262,9 +262,13 @@ struct AppleStore : Store {
     self.owner->onQueryEntitlement(qid, ge::iap::detail::nsstr(sku), revoked);
 }
 
-- (void)onQueryFinished:(uint64_t)qid {
+- (void)onQueryFinished:(uint64_t)qid online:(BOOL)online {
     if (!self.owner) return;
-    self.owner->onQueryFinished(qid, true, {});
+    self.owner->onQueryFinished(qid, online == YES, {});
+}
+
+- (void)onStoreReconnect {
+    if (self.owner) self.owner->refresh(false);
 }
 
 - (void)onSyncFinished:(uint64_t)syncId ok:(BOOL)ok error:(NSString*)error {
@@ -325,7 +329,7 @@ AppleStore::AppleStore() {
         addObserverForName:@"UIApplicationWillEnterForegroundNotification"
                     object:nil
                      queue:[NSOperationQueue mainQueue]
-                usingBlock:^(NSNotification*) { this->onForeground(); }];
+                usingBlock:^(NSNotification*) { this->refresh(true); }];
     resignObserver = [[NSNotificationCenter defaultCenter]
         addObserverForName:@"UIApplicationWillResignActiveNotification"
                     object:nil
@@ -355,7 +359,16 @@ AppleStore::~AppleStore() {
 // a stale id and changes nothing.
 void AppleStore::startQuery(QueryId id) {
     SPDLOG_INFO("AppleStore: entitlement query {} starts", id);
-    [bridge queryEntitlements:id];
+    NSMutableArray<NSString*>* cached = [NSMutableArray array];
+    {
+        std::lock_guard lock(mu);
+        for (const auto& product : ledger.set()) {
+            auto it = platformSkuByLocal.find(product);
+            if (it != platformSkuByLocal.end())
+                [cached addObject:[NSString stringWithUTF8String:it->second.c_str()]];
+        }
+    }
+    [bridge queryEntitlements:id cached:cached];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)kQueryTimeoutMs * NSEC_PER_MSEC),
                    dispatch_get_main_queue(), ^{ this->onQueryFinished(id, false, "timeout"); });
 }
@@ -503,19 +516,22 @@ void AppleStore::onQueryEntitlement(QueryId qid, const std::string& sku, bool re
     else ledger.queryCredit(qid, localId);
 }
 
-void AppleStore::onQueryFinished(QueryId qid, bool ok, const std::string& error) {
-    // 🎯T126: a successful query replaces the set with exactly what StoreKit
-    // credits (pruning refunds) and the ledger persists it; a timeout keeps it.
+void AppleStore::onQueryFinished(QueryId qid, bool online, const std::string& error) {
     Effects e;
     std::size_t n = 0;
+    const char* policy;
     {
         std::lock_guard lock(mu);
         if (qid != ledger.outstandingQuery()) return;   // answered already (or a stale timeout)
-        e = ledger.queryFinished(qid, ok, error);
+        policy = !online ? "offline or interrupted, verified changes only" :
+                 ledger.queryIncomplete() ? "incomplete, verified changes only" :
+                 ledger.queryFollowsSync() ? "reconciled after sync" : "unsynced, verified changes only";
+        e = ledger.queryFinished(qid, error.empty(), error,
+                                 online ? QueryTrust::StoreKitWalk : QueryTrust::AddOnly);
         n = ledger.set().size();
     }
-    if (ok) SPDLOG_INFO("AppleStore: entitlement query {} done ({} entitled)", qid, n);
-    else    SPDLOG_WARN("AppleStore: entitlement query {} failed ({}); keeping {} entitled", qid, error, n);
+    if (error.empty()) SPDLOG_INFO("AppleStore: entitlement query {} {} ({} entitled)", qid, policy, n);
+    else SPDLOG_WARN("AppleStore: entitlement query {} failed ({}); keeping {} entitled", qid, error, n);
     run(std::move(e));
 }
 
@@ -530,12 +546,12 @@ void AppleStore::onSyncFinished(SyncId id, bool ok, const std::string& error) {
     run(std::move(e));
 }
 
-void AppleStore::onForeground() {
+void AppleStore::refresh(bool foreground) {
     Effects e;
     NSMutableArray<NSString*>* missing = [NSMutableArray array];
     {
         std::lock_guard lock(mu);
-        e = ledger.foreground();
+        e = foreground ? ledger.foreground() : ledger.reconnected();
         for (const auto& [id, sku] : platformSkuByLocal)
             if (!localised.contains(id)) [missing addObject:[NSString stringWithUTF8String:sku.c_str()]];
     }

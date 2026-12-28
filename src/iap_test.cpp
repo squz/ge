@@ -500,6 +500,12 @@ TEST_CASE("iap: credit watches survive another buy and ignore existing and unrel
     CHECK(watch.take(0b1111) == 0);
 }
 
+TEST_CASE("iap: Restore timeout reports no answer without diagnosing the connection") {
+    using namespace ge::iap::feedback;
+    CHECK(restoreOutcome(false, "timeout", false) == StoreOutcome::RestoreUnconfirmed);
+    CHECK(restoreOutcome(false, "serviceUnavailable", false) == StoreOutcome::StoreUnavailable);
+}
+
 TEST_CASE("iap: the UI backstop outlasts sync and both walks, then rejects stale answers") {
     using namespace ge::iap::feedback;
     Tracker tracker;

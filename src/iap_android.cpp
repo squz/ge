@@ -39,7 +39,6 @@
 
 #include <cerrno>
 #include <cstdio>
-#include <ctime>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -54,7 +53,6 @@ JavaVM* g_jvm = nullptr;
 jobject g_activity = nullptr;   // global ref, set by app at startup
 
 constexpr const char* kEntitlementFileName = "ge_iap_entitlements";
-constexpr const char* kUnverifiedFileName    = "ge_iap_unverified";
 
 // JNIEnv attach helper — callers may be on a thread the JVM does not know.
 struct ScopedEnv {
@@ -145,8 +143,6 @@ struct AndroidStore : Store {
     std::unordered_map<std::string, std::string>        localBySkuPlatform; // platform -> local
     jobject                                             bridge = nullptr;   // global ref
     std::string                                         cachePath;
-    std::string                                         unverifiedPath;
-    long long                                           unverifiedSince = 0;   // 🎯T243 trust bound
     long long                                           billingEpoch = 0;      // 🎯T245 newest connection Java reported
 
     AndroidStore();
@@ -224,7 +220,6 @@ AndroidStore::AndroidStore() {
         SPDLOG_ERROR("ge::iap: no no-backup files dir; entitlements will not persist");
     } else {
         cachePath    = dir + "/" + kEntitlementFileName;
-        unverifiedPath = dir + "/" + kUnverifiedFileName;
         // Pre-release builds used files/, so even a fresh install could
         // receive a legacy backup. It cannot prove ownership on this device.
         if (const char* old = SDL_GetAndroidInternalStoragePath()) {
@@ -236,7 +231,6 @@ AndroidStore::AndroidStore() {
         if (!read.error.empty()) SPDLOG_ERROR("ge::iap: entitlement cache unreadable: {}", read.error);
         SPDLOG_INFO("ge::iap: primed {} entitlement(s) from {}", read.ids.size(), cachePath);
         ledger.prime(std::move(read.ids));
-        unverifiedSince = loadUnverifiedSince(unverifiedPath).value_or(0);
     }
 
     ScopedEnv env;
@@ -661,35 +655,22 @@ JNIEXPORT void JNICALL Java_ge_IapBridge_nativeOnQueryFinished(JNIEnv* env, jcla
     using namespace ge::iap::detail;
     if (!g_instance) return;
     const std::string err = jstr(env, error);
-    const long long now = static_cast<long long>(std::time(nullptr));
     Effects e;
     std::size_t owned = 0;
-    auto trust = QueryTrust::Full;
-    long long since;
-    bool saveWindow;
+    auto trust = QueryTrust::AddOnly;
     {
         std::lock_guard lock(g_instance->mu);
         if (!qid || static_cast<QueryId>(qid) != g_instance->ledger.outstandingQuery()) return;
-        since = g_instance->unverifiedSince;
         if (ok == JNI_TRUE) {
             const playbilling::QueryBasis basis{.sentEpoch      = sentEpoch,
                                                 .catalogueEpoch = catalogueEpoch,
                                                 .currentEpoch   = g_instance->billingEpoch};
-            trust = playbilling::trustForAnswer(basis, g_instance->ledger.queryIncomplete(), now, since);
+            trust = playbilling::trustForAnswer(basis, g_instance->ledger.queryIncomplete());
         }
-        saveWindow = since != g_instance->unverifiedSince;
-        g_instance->unverifiedSince = since;
         e = g_instance->ledger.queryFinished(static_cast<QueryId>(qid), ok == JNI_TRUE, err, trust);
         owned = g_instance->ledger.set().size();
     }
-    if (saveWindow && !g_instance->unverifiedPath.empty()) {
-        if (auto werr = saveUnverifiedSince(g_instance->unverifiedPath, since); !werr.empty())
-            SPDLOG_ERROR("ge::iap: could not save verification window ({})", werr);
-    }
-    if (trust == QueryTrust::Expired) {
-        SPDLOG_WARN("ge::iap: query {} still unconfirmed after {} h; cached access expired ({} owned)",
-                    (long long)qid, playbilling::kUnverifiedGraceS / 3600, owned);
-    } else if (trust == QueryTrust::AddOnly) {
+    if (ok == JNI_TRUE && trust == QueryTrust::AddOnly) {
         SPDLOG_WARN("ge::iap: entitlement query {} incomplete (products not loaded or unknown purchase state): "
                     "added what it found, removed nothing ({} owned)", (long long)qid, owned);
     } else if (ok == JNI_TRUE) {

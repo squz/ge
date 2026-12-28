@@ -21,13 +21,9 @@
 //                          whose callback was lost when the process died.
 //   revoked(id)            Removes at once and persists (refund, revocation).
 //   queryCredit/queryFinished
-//                          A successful store query replaces the set with what
-//                          the store credits, so a refund that happened while
-//                          the app was closed is pruned. A failed or timed-out
-//                          query keeps the previous set. A query the store
-//                          answered before it could vouch for the answer
-//                          (QueryTrust::AddOnly, 🎯T243) adds what it credits
-//                          and removes nothing.
+//                          Omission only removes a credit after a successful
+//                          sync or a confirmed Play query. Explicit verified
+//                          revocations still count in a partial answer.
 //   foreground / storeReady
 //                          Launch, resume and reconnect reconcile.
 //
@@ -66,7 +62,7 @@ using SyncId         = std::uint64_t;   // 0 = none
 // so restores made while disconnected complete instead of queueing forever.
 // AppStore.sync can show a sign-in sheet, so it gets longer.
 inline constexpr int kQueryTimeoutMs = 30'000;
-inline constexpr int kSyncTimeoutMs  = 300'000;
+inline constexpr int kSyncTimeoutMs  = 2 * kQueryTimeoutMs;
 
 // What a purchase attempt came to, in the platform-neutral terms the buy
 // callback reports. Error strings match across platforms ("userCancelled",
@@ -89,9 +85,9 @@ struct PurchaseReport {
 // PRODUCT_NOT_FOUND, purchases OK and empty): a purchase it lists is real, but
 // one it leaves out may only be missing. Such an answer is AddOnly.
 enum class QueryTrust {
-    Full,      // replaces the set: adds and prunes
-    AddOnly,   // adds what it credits, removes nothing
-    Expired,   // stop relying on old credits, still cannot report a verified absence
+    AddOnly,       // grants and explicit revocations only
+    StoreKitWalk,  // also permits checkout for an uncached product
+    Full,          // Play confirmed this query on the current connection
 };
 
 // What a restore answered by an AddOnly query that found nothing says, instead
@@ -169,6 +165,15 @@ public:
     Effects storeReady() {
         Effects e;
         if (catalogueKnown_) ensureQuery(outstanding_ ? outstanding_ : nextQuery_, e);
+        return e;
+    }
+
+    // Unlike a Play query parked for its connection, an Apple walk may have
+    // taken an offline snapshot already. Recheck after it without treating
+    // a network change as a trip to the background (which cancels Buy).
+    Effects reconnected() {
+        Effects e;
+        if (catalogueKnown_) ensureQuery(freshQuery(), e);
         return e;
     }
 
@@ -387,6 +392,14 @@ public:
 
     bool queryIncomplete() const { return unverified_; }
 
+    // Only a successful sync puts an Apple waiter on this exact *next*
+    // query. Neither an older walk nor a later one inherits its proof.
+    bool queryFollowsSync() const {
+        return opts_.restoreNeedsSync && std::any_of(
+            restoresAwaitingQuery_.begin(), restoresAwaitingQuery_.end(),
+            [this](const Waiter& w) { return w.minQuery == outstanding_; });
+    }
+
     void queryRevoked(QueryId id, const std::string& product) {
         if (id && id == outstanding_ && known(product)) revoked_.insert(product);
     }
@@ -403,19 +416,20 @@ public:
 
     // Query `id` ended (ok, failed, or timed out). A stale id changes nothing.
     Effects queryFinished(QueryId id, bool ok, const std::string& error,
-                          QueryTrust trust = QueryTrust::Full, Clock::time_point now = Clock::now()) {
+                          QueryTrust trust = QueryTrust::AddOnly, Clock::time_point now = Clock::now()) {
         Effects e;
         if (id == 0 || id != outstanding_) return e;
         e.checkFinished = true;
+        const bool synced = queryFollowsSync();
         outstanding_ = 0;
         const bool incomplete = std::exchange(unverified_, false);
-        if (incomplete && trust == QueryTrust::Full) trust = QueryTrust::AddOnly;
-        confirmed_ = ok && trust == QueryTrust::Full;
-        const bool addOnly = ok && trust == QueryTrust::AddOnly;
+        confirmed_ = ok && !incomplete &&
+            (opts_.restoreNeedsSync ? trust == QueryTrust::StoreKitWalk : trust == QueryTrust::Full);
+        const bool replace = confirmed_ && (!opts_.restoreNeedsSync || synced);
         const bool foundNothing = pending_.empty();
         if (ok) {
             EntitlementSet next = std::move(pending_);
-            if (addOnly) next.insert(live_.begin(), live_.end());
+            if (!replace) next.insert(live_.begin(), live_.end());
             for (const auto& pid : revoked_) next.erase(pid);
             // Live events during the query are newer than its snapshot.
             for (const auto& [pid, has] : during_) {
@@ -436,7 +450,7 @@ public:
             if (w.minQuery > id) { still.push_back(std::move(w)); continue; }
             // An unconfirmed answer that found nothing cannot say "nothing to
             // restore": the store may not have loaded the purchase yet.
-            const bool answered = ok && !incomplete && (trust == QueryTrust::Full || !foundNothing);
+            const bool answered = ok && !incomplete && (replace || !foundNothing);
             const char* unavailable = incomplete ? "ownershipUnconfirmed" : kStoreNotReadyError;
             e.calls.push_back({std::move(w.cb), answered ? Result{.ok = true, .id = {}, .error = {}, .op = w.op}
                                                          : failure(w.op, {}, ok ? unavailable : why)});

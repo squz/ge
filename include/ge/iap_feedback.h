@@ -13,8 +13,8 @@ namespace ge::iap::feedback {
 enum class Kind { Buy, Restore };
 enum class Answer { Current, Late, Stale };
 
-// Apple can spend 300 s in sync, finish an outstanding 30 s walk and
-// then run a fresh 30 s walk. Allow another query interval for dispatch.
+// Keep the UI backstop generous for interactive purchases. Apple Restore
+// has its own shorter timeout (60 s for sync plus up to two 30 s walks).
 // Play bounds each query (including reconnects) at 4 x 30 s.
 inline constexpr float kAnswerTimeoutS = 300.f + 3 * 30.f;
 
@@ -81,6 +81,7 @@ inline StoreOutcome failure(Kind kind, std::string_view code) {
     if (code == "productNotFetched") return PriceUnavailable;
     if (code == "storeNotReady") return StoreLoading;
     if (code == "billingUnavailable") return BillingUnavailable;
+    if (kind == Kind::Restore && code == "timeout") return RestoreUnconfirmed;
     if (code == "serviceUnavailable" || code == "timeout") return StoreUnavailable;
     if (code == "itemUnavailable" || code == "unknownProduct") return ItemUnavailable;
     return kind == Kind::Buy ? PurchaseFailed : RestoreFailed;

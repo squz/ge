@@ -60,7 +60,8 @@ typedef NS_ENUM(NSInteger, GEPurchaseOutcome) {
 // An unverified result has no trusted SKU and makes the walk incomplete.
 - (void)onQueryUnverified:(uint64_t)qid;
 - (void)onQueryEntitlement:(uint64_t)qid sku:(NSString*)sku revoked:(BOOL)revoked;
-- (void)onQueryFinished:(uint64_t)qid;
+- (void)onQueryFinished:(uint64_t)qid online:(BOOL)online;
+- (void)onStoreReconnect;
 // AppStore.sync for restore finished.
 - (void)onSyncFinished:(uint64_t)syncId ok:(BOOL)ok error:(NSString*)error;
 @end
@@ -73,7 +74,7 @@ typedef NS_ENUM(NSInteger, GEPurchaseOutcome) {
 - (void)stop;
 - (void)fetchProducts:(NSArray<NSString*>*)skus;
 - (void)purchase:(NSString*)sku op:(uint64_t)op;
-- (void)queryEntitlements:(uint64_t)qid;
+- (void)queryEntitlements:(uint64_t)qid cached:(NSArray<NSString*>*)cached;
 - (void)sync:(uint64_t)syncId;
 @end
 

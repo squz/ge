@@ -20,6 +20,7 @@
 // motivated the migration.
 
 import Foundation
+import Network
 import os.log
 import StoreKit
 #if canImport(UIKit)
@@ -34,6 +35,10 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     private var products: [String: Product] = [:]
     private var fetching = Set<String>()
     private var updatesTask: Task<Void, Never>?
+    private let monitor = NWPathMonitor()
+    @MainActor private var online = false
+    @MainActor private var disconnects: UInt64 = 0
+    @MainActor private var checkedOffline = false
     private let log = OSLog(subsystem: "ge.iap", category: "storekit2")
 
     // Never use a translated description as a wire value. StoreKit can
@@ -76,6 +81,11 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     // it is reported (and persisted by the C++ ledger) before it is finished.
     @objc public func start() {
         guard updatesTask == nil else { return }
+        monitor.pathUpdateHandler = { [weak self] path in
+            // The monitor delivers on the main queue, in order.
+            MainActor.assumeIsolated { self?.pathChanged(path.status == .satisfied) }
+        }
+        monitor.start(queue: .main)
         updatesTask = Task.detached { [weak self] in
             for await result in Transaction.updates {
                 await self?.handleLiveUpdate(result)
@@ -84,8 +94,24 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
     }
 
     @objc public func stop() {
+        monitor.cancel()
         updatesTask?.cancel()
         updatesTask = nil
+    }
+
+    @MainActor func pathChanged(_ available: Bool) {
+        guard online != available else { return }
+        online = available
+        // The first path may arrive after the launch walk started. A path
+        // is a reason to ask again, never evidence of a refund.
+        if !online {
+            disconnects += 1
+            checkedOffline = true
+        }
+        if online && checkedOffline {
+            checkedOffline = false
+            listener?.onStoreReconnect()
+        }
     }
 
     // MARK: - Product catalogue
@@ -194,24 +220,39 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
 
     // MARK: - Entitlement query (launch, foreground, restore)
 
-    @objc public func queryEntitlements(_ qid: UInt64) {
-        Task { [weak self] in
+    @objc public func queryEntitlements(_ qid: UInt64, cached: [String]) {
+        Task { @MainActor [weak self] in
             guard let self else { return }
+            let startedOnline = self.online
+            let disconnectsAtStart = self.disconnects
+            if !startedOnline { self.checkedOffline = true }
+            var missing = Set(cached)
             for await result in Transaction.currentEntitlements {
                 guard case .verified(let transaction) = result else {
                     if case .unverified(let transaction, let error) = result {
                         os_log("Entitlement unverified for %{public}@: %{public}@", log: self.log,
                                type: .error, transaction.productID, error.localizedDescription)
                     }
-                    await MainActor.run { self.listener?.onQueryUnverified(qid) }
+                    self.listener?.onQueryUnverified(qid)
                     continue
                 }
-                await MainActor.run {
-                    self.listener?.onQueryEntitlement(qid, sku: transaction.productID,
-                                                      revoked: transaction.revocationDate != nil)
+                missing.remove(transaction.productID)
+                self.listener?.onQueryEntitlement(qid, sku: transaction.productID,
+                                                  revoked: transaction.revocationDate != nil)
+            }
+            // currentEntitlements omits refunds. Catch a revocation missed
+            // while the app was closed, without inferring one from silence.
+            for sku in missing {
+                switch await Transaction.latest(for: sku) {
+                case .verified(let transaction) where transaction.productID == sku && transaction.revocationDate != nil:
+                    self.listener?.onQueryEntitlement(qid, sku: sku, revoked: true)
+                case .unverified:
+                    self.listener?.onQueryUnverified(qid)
+                default: break
                 }
             }
-            await MainActor.run { self.listener?.onQueryFinished(qid) }
+            // Even a brief interruption invalidates this walk for pruning.
+            self.listener?.onQueryFinished(qid, online: startedOnline && self.disconnects == disconnectsAtStart)
         }
     }
 

@@ -128,12 +128,6 @@ private:
 // Otherwise a purchase the answer lists is real but one it leaves out may only
 // be missing, so the answer may add entitlements and not remove them.
 //
-// Bound the grace period to three days of repeated connected, successful
-// but unconfirmed answers. Time offline before the first miss does not count.
-// Expiring cached access is not positive evidence of a refund: Restore still
-// says it could not check. Only a confirmed catalogue resets this window.
-inline constexpr long long kUnverifiedGraceS = 72LL * 60 * 60;
-
 struct QueryBasis {
     long long sentEpoch      = 0;   // the connection the query was sent on
     long long catalogueEpoch = 0;   // the connection that returned the app's product details; 0: none
@@ -146,14 +140,8 @@ struct QueryBasis {
 
 // `incomplete`: the answer held a purchase in an unknown state (the ledger's
 // queryIncomplete), which also stops it from pruning.
-inline QueryTrust trustForAnswer(const QueryBasis& basis, bool incomplete, long long nowS,
-                                 long long& unverifiedSince) {
-    if (basis.catalogueConfirmed() && !incomplete) {
-        unverifiedSince = 0;
-        return QueryTrust::Full;
-    }
-    if (unverifiedSince <= 0 || unverifiedSince > nowS) unverifiedSince = nowS;
-    return nowS - unverifiedSince >= kUnverifiedGraceS ? QueryTrust::Expired : QueryTrust::AddOnly;
+inline QueryTrust trustForAnswer(const QueryBasis& basis, bool incomplete) {
+    return basis.catalogueConfirmed() && !incomplete ? QueryTrust::Full : QueryTrust::AddOnly;
 }
 
 } // namespace ge::iap::detail::playbilling

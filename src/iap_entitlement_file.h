@@ -16,7 +16,6 @@
 
 #include <cstdio>
 #include <fstream>
-#include <optional>
 #include <sstream>
 #include <string>
 #include <unordered_set>
@@ -83,22 +82,6 @@ inline std::string saveEntitlementFile(const std::string& path,
     body << kEntitlementFileHeader << '\n';
     for (const auto& id : ids) body << id << '\n';
     return writeFileAtomically(path, body.str());
-}
-
-// When unconfirmed Play answers began (zero after confirmation) (🎯T243), as wall-clock
-// seconds, beside the entitlement file. nullopt: never recorded, or unreadable.
-inline constexpr const char* kUnverifiedFileHeader = "ge.iap.unverified v1";
-
-inline std::optional<long long> loadUnverifiedSince(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    std::string header;
-    long long s = 0;
-    if (!in || !std::getline(in, header) || header != kUnverifiedFileHeader || !(in >> s)) return std::nullopt;
-    return s;
-}
-
-inline std::string saveUnverifiedSince(const std::string& path, long long seconds) {
-    return writeFileAtomically(path, std::string(kUnverifiedFileHeader) + "\n" + std::to_string(seconds) + "\n");
 }
 
 } // namespace ge::iap::detail

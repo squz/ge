@@ -41,6 +41,7 @@ constexpr playbilling::QueryBasis kUnconfirmed{.sentEpoch = 3, .catalogueEpoch =
 // records what it saw.
 struct Rig {
     EntitlementLedger            L;
+    QueryTrust                   complete;
     Set                          disk;        // what persist() last wrote
     int                          writes = 0;
     int                          changes = 0;
@@ -50,7 +51,8 @@ struct Rig {
     std::vector<QueryId>         queriesStarted;
     std::map<Operation, std::vector<Result>> answers;
 
-    explicit Rig(LedgerOptions o, Set primed = {}) : L(o) {
+    explicit Rig(LedgerOptions o, Set primed = {})
+        : L(o), complete(o.restoreNeedsSync ? QueryTrust::StoreKitWalk : QueryTrust::Full) {
         L.prime(primed);
         disk = std::move(primed);
         L.setProduct("pro", Type::NonConsumable);
@@ -90,8 +92,10 @@ struct Rig {
         return checkouts > before;
     }
     void restore(Operation op) { apply(L.beginRestore(op, {})); }
-    void finishQuery(Set credits, bool ok = true, std::string err = {},
-                     QueryTrust trust = QueryTrust::Full) {
+    void finishQuery(Set credits, bool ok = true, std::string err = {}) {
+        finishQuery(std::move(credits), ok, std::move(err), complete);
+    }
+    void finishQuery(Set credits, bool ok, std::string err, QueryTrust trust) {
         const QueryId q = query;
         query = 0;
         for (const auto& id : credits) L.queryCredit(q, id);
@@ -132,9 +136,67 @@ TEST_CASE("T206: the launch query starts when the catalogue maps ids, and not fo
     CHECK(r.query != 0);
 }
 
-TEST_CASE("T126: a successful query prunes a refunded entitlement and persists the prune") {
+TEST_CASE("T247: an empty offline launch after reinstall preserves the Keychain purchase until revoked") {
+    Rig r(kApple, {"pro"});
+    r.catalogue();
+    r.apply(r.L.queryFinished(std::exchange(r.query, 0), true, {}));
+    CHECK(r.L.owned("pro"));
+    CHECK(r.disk == Set{"pro"});
+    CHECK(r.writes == 0);
+    CHECK(r.changes == 0);
+    r.apply(r.L.revoked("pro"));
+    CHECK_FALSE(r.L.owned("pro"));
+    CHECK(r.disk.empty());
+    CHECK(r.writes == 1);
+}
+
+TEST_CASE("T247: only the fresh walk after sync can prune by omission") {
+    Rig r(kApple, {"pro"});
+    r.catalogue();
+    r.restore(1);
+    r.finishSync();
+    r.finishQuery({"gold"}); // pre-sync, even though it finished after sync
+    CHECK(r.disk == Set{"pro", "gold"});
+    REQUIRE(r.query != 0);
+    SUBCASE("confirmed empty") {
+        r.finishQuery({});
+        CHECK(r.disk.empty());
+        CHECK(r.only(1).ok);
+    }
+    SUBCASE("offline again") {
+        r.finishAddOnly({});
+        CHECK_FALSE(r.only(1).ok);
+        CHECK(r.disk == Set{"pro", "gold"});
+    }
+    SUBCASE("one unverified result") {
+        r.L.queryUnverified(r.query);
+        r.finishQuery({});
+        CHECK_FALSE(r.only(1).ok);
+        CHECK(r.disk == Set{"pro", "gold"});
+    }
+    r.apply(r.L.liveTransaction("pro"));
+    r.apply(r.L.foreground());
+    r.finishQuery({});
+    CHECK(r.L.owned("pro"));
+}
+
+TEST_CASE("T247: reconnect recovers an erased purchase even during the offline launch walk") {
+    Rig r(kApple);
+    r.catalogue();
+    const auto launch = r.query;
+    r.apply(r.L.reconnected());
+    r.finishAddOnly({});
+    REQUIRE(r.query > launch);
+    r.finishQuery({"pro"});
+    CHECK(r.L.ownership("pro") == Ownership::Owned);
+    CHECK(r.disk == Set{"pro"});
+    CHECK(r.changes == 1);
+}
+
+TEST_CASE("T126: a verified refund in an ordinary walk prunes and persists") {
     Rig r(kApple, {"pro", "gold"});
     r.catalogue();
+    r.L.queryRevoked(r.query, "gold");
     r.finishQuery({"pro"});
     CHECK(r.L.owned("pro"));
     CHECK_FALSE(r.L.owned("gold"));
@@ -360,80 +422,47 @@ TEST_CASE("T243: a restore answered before Play loaded the app never says nothin
     CHECK(r.L.owned("pro"));
 }
 
-TEST_CASE("T243: persistent PRODUCT_NOT_FOUND bounds refunded access without claiming absence") {
-    using playbilling::kUnverifiedGraceS;
-    using playbilling::trustForAnswer;
-    constexpr long long first = 1'000'000;
-    long long since = 0;
+TEST_CASE("T247: repeated incomplete Play answers preserve access until a confirmed refund") {
     Rig r(kAndroid, {"pro"});
     r.catalogue();
-    for (long long t : {first, first + 3600, first + kUnverifiedGraceS - 1}) {
-        r.finishQuery({}, true, {}, trustForAnswer(kUnconfirmed, false, t, since));
-        CHECK(since == first);
-        CHECK(r.L.owned("pro"));
+    for (auto basis : {kUnconfirmed, kConfirmed}) {
+        if (basis.catalogueConfirmed()) r.L.queryUnverified(r.query);
+        r.finishQuery({}, true, {}, playbilling::trustForAnswer(basis, r.L.queryIncomplete()));
+        CHECK(r.disk == Set{"pro"});
+        CHECK(r.writes == 0);
         r.apply(r.L.foreground());
     }
-    r.finishQuery({}, false, "disconnected"); // failed queries cannot expire access
-    CHECK(r.L.owned("pro"));
-    r.restore(82);
-    r.finishQuery({}, true, {}, trustForAnswer(kUnconfirmed, false, first + kUnverifiedGraceS, since));
-    CHECK_FALSE(r.L.owned("pro"));
+    r.finishQuery({}, true, {}, playbilling::trustForAnswer(kConfirmed, false));
     CHECK(r.disk.empty());
-    CHECK_FALSE(r.only(82).ok);
-    CHECK(r.only(82).error == kStoreNotReadyError);
-    r.restore(83);
-    r.finishQuery({"pro"}, true, {}, trustForAnswer(kUnconfirmed, false, first + kUnverifiedGraceS + 1, since));
-    CHECK(r.only(83).ok);
-    CHECK(r.L.owned("pro"));
-    CHECK(trustForAnswer(kConfirmed, false, first + kUnverifiedGraceS + 2, since) == QueryTrust::Full);
-    CHECK(since == 0);
-    since = first;
-    CHECK(trustForAnswer(kUnconfirmed, false, first - 1, since) == QueryTrust::AddOnly);
-    CHECK(since == first - 1);
 }
 
 TEST_CASE("T245: a query prunes only with product details from the connection it was sent on") {
     using playbilling::QueryBasis;
     using playbilling::trustForAnswer;
-    long long since = 0;
-    CHECK(trustForAnswer(kConfirmed, false, 100, since) == QueryTrust::Full);
+    CHECK(trustForAnswer(kConfirmed, false) == QueryTrust::Full);
     // Details from an earlier connection: Play may have restarted since and
     // not reloaded the app, so an empty answer proves nothing.
-    since = 0;
-    CHECK(trustForAnswer(QueryBasis{.sentEpoch = 4, .catalogueEpoch = 3, .currentEpoch = 4}, false, 100, since) ==
+    CHECK(trustForAnswer(QueryBasis{.sentEpoch = 4, .catalogueEpoch = 3, .currentEpoch = 4}, false) ==
           QueryTrust::AddOnly);
     // No details at all.
-    CHECK(trustForAnswer(kUnconfirmed, false, 100, since) == QueryTrust::AddOnly);
+    CHECK(trustForAnswer(kUnconfirmed, false) == QueryTrust::AddOnly);
     // Sent and confirmed on a connection Java has since replaced (a late
     // answer the bridge should have dropped).
-    CHECK(trustForAnswer(QueryBasis{.sentEpoch = 3, .catalogueEpoch = 3, .currentEpoch = 4}, false, 100, since) ==
+    CHECK(trustForAnswer(QueryBasis{.sentEpoch = 3, .catalogueEpoch = 3, .currentEpoch = 4}, false) ==
           QueryTrust::AddOnly);
     // Epoch 0 is "no connection", never a match.
-    CHECK(trustForAnswer(QueryBasis{}, false, 100, since) == QueryTrust::AddOnly);
+    CHECK(trustForAnswer(QueryBasis{}, false) == QueryTrust::AddOnly);
     // A purchase in an unknown state makes even a confirmed answer incomplete.
-    CHECK(trustForAnswer(kConfirmed, true, 100, since) == QueryTrust::AddOnly);
+    CHECK(trustForAnswer(kConfirmed, true) == QueryTrust::AddOnly);
     // End to end through the ledger: an unconfirmed empty answer keeps "pro".
     Rig r(kAndroid, {"pro"});
     r.catalogue();
     r.finishQuery({"pro"});
     REQUIRE(r.L.owned("pro"));
     r.apply(r.L.foreground());
-    since = 0;
     r.finishQuery({}, true, {},
-                  trustForAnswer(QueryBasis{.sentEpoch = 5, .catalogueEpoch = 4, .currentEpoch = 5}, false, 100, since));
+                  trustForAnswer(QueryBasis{.sentEpoch = 5, .catalogueEpoch = 4, .currentEpoch = 5}, false));
     CHECK(r.L.owned("pro"));
-}
-
-TEST_CASE("T243: the unconfirmed start time round-trips, and a missing or foreign file reads as none") {
-    const std::string path = tempPath("ge_iap_ledger_test_verified");
-    std::filesystem::remove(path);
-    CHECK_FALSE(loadUnverifiedSince(path).has_value());
-    REQUIRE(saveUnverifiedSince(path, 1'765'000'000).empty());
-    REQUIRE(loadUnverifiedSince(path).has_value());
-    CHECK(*loadUnverifiedSince(path) == 1'765'000'000);
-    REQUIRE(saveEntitlementFile(path, {"pro"}).empty());   // some other file at that path
-    CHECK_FALSE(loadUnverifiedSince(path).has_value());
-    std::filesystem::remove(path);
 }
 
 TEST_CASE("finding 3: a late result for a timed-out query changes nothing and completes nothing") {
@@ -822,6 +851,7 @@ TEST_CASE("both stores: delayed launch, failed check, verified empty and retry")
         CHECK(r.only(2).error == "ownershipUnconfirmed");
         CHECK(r.checkouts == 0);
         r.apply(r.L.foreground());
+        if (opts.restoreNeedsSync) r.L.queryRevoked(r.query, "pro");
         r.finishQuery({});
         CHECK(r.L.ownership("pro") == Ownership::Unowned);
         r.requestBuy(3);
@@ -855,6 +885,7 @@ TEST_CASE("StoreKit: unverified entries cannot revoke cached access or prove abs
     CHECK_FALSE(r.only(2).ok);
     r.apply(r.L.foreground());
     r.L.queryUnverified(r.query - 1);
+    r.L.queryRevoked(r.query, "pro");
     r.finishQuery({});
     CHECK(r.L.ownership("pro") == Ownership::Unowned);
 }
@@ -956,6 +987,11 @@ TEST_CASE("randomized event orderings keep the ledger consistent with the store"
                 Set credits = queryStart;             // the harshest snapshot: taken at start
                 const QueryId q = r.query;
                 retired.push_back(q);
+                // This model has complete store data. Apple reports refunds
+                // via verified latest transactions for omitted cached SKUs.
+                if (opts.restoreNeedsSync) {
+                    for (const auto& p : before) if (!credits.contains(p)) r.L.queryRevoked(q, p);
+                }
                 r.finishQuery(credits, ok, ok ? "" : "timeout");
                 if (ok) {
                     Set want;
@@ -1167,25 +1203,6 @@ TEST_CASE("Buy deadline releases a check spanning two queries, never a retry or 
     CHECK(r.only(2).error == "userCancelled");
 }
 
-TEST_CASE("Play unknown state cannot reset the incomplete-query grace window") {
-    Rig r(kAndroid, {"pro"});
-    r.catalogue();
-    long long since = 10;
-    r.L.queryUnverified(r.query);
-    REQUIRE(r.L.queryIncomplete());
-    auto trust = playbilling::trustForAnswer(kConfirmed, r.L.queryIncomplete(), since + 1, since);
-    CHECK(since == 10);
-    r.finishQuery({}, true, {}, trust);
-    CHECK(r.L.owned("pro"));
-    CHECK_FALSE(r.L.queryIncomplete());
-    r.apply(r.L.foreground());
-    r.L.queryUnverified(r.query);
-    trust = playbilling::trustForAnswer(kConfirmed, r.L.queryIncomplete(), since + playbilling::kUnverifiedGraceS, since);
-    r.finishQuery({}, true, {}, trust);
-    CHECK(r.L.ownership("pro") == Ownership::Unavailable);
-    CHECK_FALSE(r.L.owned("pro"));
-}
-
 TEST_CASE("idle store UI is woken on checks without any change to receipts") {
     struct View {
         EntitlementLedger ledger{kApple};
@@ -1204,7 +1221,7 @@ TEST_CASE("idle store UI is woken on checks without any change to receipts") {
     runEffects(ledger.queryFinished(1, false, "timeout"), view);
     runEffects(ledger.storeReady(), view);
     runEffects(ledger.queryFinished(1, true, {}), view);  // stale
-    runEffects(ledger.queryFinished(2, true, {}), view);
+    runEffects(ledger.queryFinished(2, true, {}, QueryTrust::StoreKitWalk), view);
     runEffects(ledger.beginRestore(10, {}), view);
     runEffects(ledger.syncFinished(1, false, "cancelled"), view);
     CHECK(view.seen == std::vector<Ownership>{Ownership::Checking, Ownership::Unavailable,
