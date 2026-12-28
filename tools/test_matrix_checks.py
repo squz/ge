@@ -602,7 +602,7 @@ class LifecycleTests(Case):
               *"info apps"*) [ {info_rc} = 0 ] || exit 1; cp "$STATE/apps.json" "$out"; exit 0 ;;
               *"info processes"*) [ {info_rc} = 0 ] || exit 1; cp "$STATE/procs.json" "$out"; exit 0 ;;
               *"process terminate"*) echo "$*" >> "$STATE/terminated"
-                  {'case "$*" in *--kill*) cp "$STATE/empty.json" "$STATE/procs.json";; *) exit 1;; esac' if needs_kill else ("" if survives else 'cp "$STATE/empty.json" "$STATE/procs.json"')}; exit 0 ;;
+                  {'case "$*" in *--kill*) cp "$STATE/empty.json" "$STATE/procs.json";; *) exit 1;; esac' if needs_kill else (":" if survives else 'cp "$STATE/empty.json" "$STATE/procs.json"')}; exit 0 ;;
               *"process launch"*) {'cp "$STATE/launched.json" "$STATE/procs.json"' if launch_runs else ':'}; exit 0 ;;
             esac
             exit 0
@@ -661,14 +661,13 @@ class LifecycleTests(Case):
         self.stub("spyder", "echo '[]'\n")
         # devicectl lists no running process for the bundle: nothing to terminate.
         self.device({"com.example.app": self.STORE_URL}, [])
-        res = self.run_fn(["ios_device_crash_count", "ios_device_app_pid", "ios_device_is_running",
-                           "ios_device_terminate_app", "check_clean_exit_ios_device"],
+        res = self.run_fn(self.device_fns("check_clean_exit_ios_device"),
                           "check_clean_exit_ios_device udid com.example.app")
         self.assert_red(res, "clean-exit", "terminate failed")
 
     def test_ios_device_bgfg_without_observed_terminate_fails(self) -> None:
         self.device({"com.example.app": self.STORE_URL}, [])
-        res = self.run_fn(["ios_device_app_pid", "ios_device_is_running", "ios_device_terminate_app", "check_bgfg_ios_device"],
+        res = self.run_fn(self.device_fns("check_bgfg_ios_device"),
                           "check_bgfg_ios_device udid com.example.app")
         self.assert_red(res, "bg/fg", "no terminate observed")
 
@@ -677,7 +676,7 @@ class LifecycleTests(Case):
     # break the liveness check, soak, bg/fg or clean exit.
     def device_fns(self, *extra: str) -> list:
         return ["ios_device_crash_count", "ios_device_app_pid", "ios_device_is_running",
-                "ios_device_terminate_app", *extra]
+                "ios_device_signal_app", "ios_device_terminate_app", *extra]
 
     def test_ios_device_dev_id_is_running_by_its_bundle_path(self) -> None:
         self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"])
@@ -734,16 +733,33 @@ class LifecycleTests(Case):
                           "check_clean_exit_ios_device udid com.example.app.dev")
         self.assert_red(res, "clean-exit", "survived")
 
-    def test_ios_device_clean_exit_escalates_to_kill_when_the_app_catches_sigterm(self) -> None:
-        # Seen on a lab iPhone: a Release game ignores SIGTERM for good.
+    def test_ios_device_clean_exit_fails_when_the_app_survives_sigterm(self) -> None:
+        # Seen on lab iPhones: SIGTERM ends a ge game's run loop, but SDL keeps
+        # the process alive after main returns, with no window: a black screen.
+        # The check used to SIGKILL such a process and pass.
         self.stub("spyder", "echo '[]'\n")
         self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"], needs_kill=True)
         res = self.run_fn(self.device_fns("check_clean_exit_ios_device"),
                           "check_clean_exit_ios_device udid com.example.app.dev")
-        self.assert_green(res, "clean-exit")
+        self.assert_red(res, "clean-exit", "survived SIGTERM")
+        # The survivor is still cleared off the device.
         terminated = (self.state / "terminated").read_text().splitlines()
         self.assertEqual(len(terminated), 2, terminated)
         self.assertNotIn("--kill", terminated[0])
+        self.assertIn("--kill", terminated[1])
+        self.assertEqual(json.loads((self.state / "procs.json").read_text()),
+                         {"result": {"runningProcesses": []}})
+
+    def test_ios_device_bgfg_escalates_to_kill_when_the_app_survives_sigterm(self) -> None:
+        # bg/fg is about terminate and relaunch, not how the app took the
+        # signal: it still ends a SIGTERM survivor with SIGKILL and goes on.
+        self.device({"com.example.app.dev": self.DEV_URL}, [self.DEV_URL + "Game"],
+                    needs_kill=True, launch_runs=self.DEV_URL + "Game")
+        res = self.run_fn(self.device_fns("check_bgfg_ios_device"),
+                          "check_bgfg_ios_device udid com.example.app.dev")
+        self.assert_green(res, "bg/fg")
+        terminated = (self.state / "terminated").read_text().splitlines()
+        self.assertEqual(len(terminated), 2, terminated)
         self.assertIn("--kill", terminated[1])
 
     def test_ios_device_dev_id_bgfg_terminates_and_relaunches(self) -> None:

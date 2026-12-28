@@ -1165,28 +1165,41 @@ android_is_running() {
     return 1
 }
 
-# 🎯T212: terminate <bundle_id> on a physical device and OBSERVE it gone.
-# Returns non-zero when devicectl cannot list processes, finds no process for
-# the bundle (nothing to terminate), the terminate call fails, or the process
-# is still there afterwards. Callers fail the sub-check — a terminate that did
-# not happen must not read as a clean exit.
-ios_device_terminate_app() {
-    local udid="$1"; local bundle_id="$2"
+# Signal <bundle_id>'s process on a physical device and wait for it to exit.
+# $3 is "term" (SIGTERM, a request to quit) or "kill" (SIGKILL, how iOS ends
+# an app the user swipes away). Returns non-zero when devicectl cannot list
+# processes or finds no process for the bundle: nothing was signalled.
+# devicectl reports a process that outlives the wait as a failure, so its own
+# status is not the verdict; callers read the process list afterwards.
+ios_device_signal_app() {
+    local udid="$1"; local bundle_id="$2"; local signal="$3"
+    local exit_wait_s=5
     local pid
     pid=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
     [[ -n "$pid" ]] || return 1
-    # SIGTERM first and wait for the exit; an app that catches SIGTERM (SDL's
-    # quit handler does, and a backgrounded game may never run it) is then
-    # SIGKILLed, which is how iOS ends an app the user swipes away. Either
-    # way the process must be observed gone below.
-    if ! xcrun devicectl device process terminate -d "$udid" --pid "$pid" \
-            --wait --wait-timeout 5 --quiet 2>/dev/null; then
-        xcrun devicectl device process terminate -d "$udid" --pid "$pid" \
-            --kill --wait --wait-timeout 5 --quiet 2>/dev/null || return 1
-    fi
+    local kill_flag=""
+    [[ "$signal" == "kill" ]] && kill_flag="--kill"
+    xcrun devicectl device process terminate -d "$udid" --pid "$pid" \
+        ${kill_flag:+"$kill_flag"} --wait --wait-timeout "$exit_wait_s" \
+        --quiet 2>/dev/null || :
     sleep 1
+}
+
+# 🎯T212: terminate <bundle_id> on a physical device and OBSERVE it gone.
+# Returns non-zero when devicectl cannot list processes, finds no process for
+# the bundle (nothing to terminate), or the process is still there afterwards.
+# Callers fail the sub-check — a terminate that did not happen must not read
+# as a clean exit. SIGTERM first; a process that outlives it is SIGKILLed.
+# check_clean_exit_ios_device does not use this: there, outliving SIGTERM is
+# the failure.
+ios_device_terminate_app() {
+    local udid="$1"; local bundle_id="$2"
+    ios_device_signal_app "$udid" "$bundle_id" term || return 1
     # Observed gone: devicectl must answer, and answer with no process.
     local after
+    after=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
+    [[ -n "$after" ]] || return 0
+    ios_device_signal_app "$udid" "$bundle_id" kill || return 1
     after=$(ios_device_app_pid "$udid" "$bundle_id") || return 1
     [[ -z "$after" ]]
 }
@@ -2149,8 +2162,22 @@ check_clean_exit_ios_device() {
     crash_before=$(ios_device_crash_count "$udid" "$bundle_id") \
         || { fail_check "$subcheck" "device crash source unavailable (spyder crashes failed); the Mac's DiagnosticReports does not see device crashes"; return 1; }
 
-    if ! ios_device_terminate_app "$udid" "$bundle_id"; then
-        fail_check "$subcheck" "devicectl terminate failed or the process survived"
+    # Ask the app to quit (SIGTERM). It is in the foreground here (bg/fg has
+    # just relaunched it), so its run loop sees the request at once and ends,
+    # and the process must end with it. On iOS SDL keeps the process alive
+    # after the app's main returns; an app left like that has no window and
+    # shows a black screen until it is swiped away.
+    if ! ios_device_signal_app "$udid" "$bundle_id" term; then
+        fail_check "$subcheck" "devicectl terminate failed: no process to signal, or the process list is unreadable"
+        return 1
+    fi
+    local survivor
+    survivor=$(ios_device_app_pid "$udid" "$bundle_id") \
+        || { fail_check "$subcheck" "devicectl terminate failed: the process list is unreadable after SIGTERM"; return 1; }
+    if [[ -n "$survivor" ]]; then
+        # Leave no windowless process on the device.
+        ios_device_signal_app "$udid" "$bundle_id" kill || :
+        fail_check "$subcheck" "the process survived SIGTERM (a black screen until the app is swiped away); sent SIGKILL"
         return 1
     fi
     sleep 1

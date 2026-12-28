@@ -170,6 +170,13 @@ GE_SRC_STUB_DEVICE_TIER := \
 GE_SRC_ORIENTATION_IOS  := tools/player_orientation_ios.mm
 GE_SRC_ORIENTATION_STUB := tools/player_orientation_stub.cpp
 
+# ── end of run ─────────────────────────────────────────────────────
+# What becomes of the process when ge::run returns. iOS: SDL keeps the process
+# alive after the app's main returns, so ge ends it (a live process with no
+# window is a black screen). Everywhere else it ends with main: stub.
+GE_SRC_RUN_END_IOS  := src/RunEnd_ios.mm
+GE_SRC_RUN_END_STUB := src/RunEnd_stub.cpp
+
 # ── wire (server) mode ─────────────────────────────────────────────
 # 🎯T92.2.2 Included only when GE_DIRECT_ONLY is NOT set — i.e., when ge is
 # built in wire mode. Server mode (SessionHost_server.mm + ServerSession.mm) is
@@ -197,16 +204,16 @@ GE_SRC_BROKERED := \
 
 # Apple direct-mode (macOS desktop, iOS device, iOS sim):
 #   core + apple glue + immersive (real on iOS, stub on desktop) + orientation
-GE_SRC_DIRECT_APPLE_DESKTOP    := $(GE_SRC_COMMON) $(GE_SRC_APPLE) $(GE_SRC_STUB_IMMERSIVE) $(GE_SRC_ORIENTATION_STUB)
-GE_SRC_DIRECT_IOS              := $(GE_SRC_COMMON) $(GE_SRC_APPLE) $(GE_SRC_IOS_IMMERSIVE) $(GE_SRC_ORIENTATION_IOS)
+GE_SRC_DIRECT_APPLE_DESKTOP    := $(GE_SRC_COMMON) $(GE_SRC_APPLE) $(GE_SRC_STUB_IMMERSIVE) $(GE_SRC_ORIENTATION_STUB) $(GE_SRC_RUN_END_STUB)
+GE_SRC_DIRECT_IOS              := $(GE_SRC_COMMON) $(GE_SRC_APPLE) $(GE_SRC_IOS_IMMERSIVE) $(GE_SRC_ORIENTATION_IOS) $(GE_SRC_RUN_END_IOS)
 
 # Android direct-mode: core + android glue + stub orientation.
-GE_SRC_DIRECT_ANDROID          := $(GE_SRC_COMMON) $(GE_SRC_ANDROID) $(GE_SRC_ORIENTATION_STUB)
+GE_SRC_DIRECT_ANDROID          := $(GE_SRC_COMMON) $(GE_SRC_ANDROID) $(GE_SRC_ORIENTATION_STUB) $(GE_SRC_RUN_END_STUB)
 
 # 🎯T157 Web direct-mode: core + web glue + every stub (no chrome, no
 # sensors, no orientation lock in the browser). Never combined with
 # GE_SRC_BROKERED — the web build is direct-only by construction.
-GE_SRC_DIRECT_WEB              := $(GE_SRC_COMMON) $(GE_SRC_WEB) $(GE_SRC_STUB_IMMERSIVE) $(GE_SRC_STUB_ATTITUDE) $(GE_SRC_STUB_DEVICE_TIER) $(GE_SRC_ORIENTATION_STUB)
+GE_SRC_DIRECT_WEB              := $(GE_SRC_COMMON) $(GE_SRC_WEB) $(GE_SRC_STUB_IMMERSIVE) $(GE_SRC_STUB_ATTITUDE) $(GE_SRC_STUB_DEVICE_TIER) $(GE_SRC_ORIENTATION_STUB) $(GE_SRC_RUN_END_STUB)
 
 # ── helper print targets (for tools/prebuild.sh extraction) ────────
 # `make -s -f tools/ge-sources.mk print-direct-ios` etc. Newline-separated

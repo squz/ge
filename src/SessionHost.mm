@@ -19,6 +19,7 @@
 #include "Immersive.h"
 #include "appchannel_internal.h"
 #include "RunDirect.h"
+#include "RunEnd.h"
 #include "effects_internal.h"
 #include "render/DirectRenderHost.h"
 #include "../tools/player_orientation.h"
@@ -475,6 +476,8 @@ void runDirectHosted(Factory factory, SessionHostConfig config,
 // ── ge::run — dispatch by modality ────────────────────────────────
 
 void run(Factory factory, const SessionHostConfig& config) noexcept {
+    detail::noteRunStarted();
+
     // Install the cross-platform spdlog sink (🎯T66) before any other
     // engine logging — SDL/sokol/IAP startup all emit SPDLOG_INFO and
     // we want those visible on iOS/Android logs without per-app
@@ -500,6 +503,10 @@ void run(Factory factory, const SessionHostConfig& config) noexcept {
 #else
     runDirectHosted(factory, config, nullptr);
 #endif
+
+    // The run loop has ended (a quit request) and the game is shut down. On
+    // iOS the process would otherwise outlive the app's main (RunEnd.h).
+    detail::endProcessAfterRun();
 }
 
 // ── renderBatch / renderToPng — 🎯T124 headless render ─────────────

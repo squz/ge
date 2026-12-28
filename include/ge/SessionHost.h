@@ -1032,6 +1032,11 @@ using Factory = std::function<RunConfig(Context)>;
 
 // Blocks until SIGINT or all sessions end.
 //
+// When it returns, the game is shut down and its window is gone. On iOS the
+// process then ends once the app's main has returned: SDL would otherwise keep
+// it alive with no window, a black screen until the player swipes the app
+// away. Code after run() in main still executes.
+//
 // noexcept (🎯T157): an exception escaping the run loop already means process
 // death on every platform (🎯T136 logs + rethrows into nothing), so the
 // boundary terminates rather than propagates — same SIGABRT, same OS crash
