@@ -994,6 +994,11 @@ ge/ios: $(APP_SHADERS) $(ge/RENDER_SHADERS) ge/dev-icons
 # is a build input only. Release builds get none of it
 # (tools/check_android_release_clean.py).
 ge/SPYDER_DIAL = $(if $(filter environment command line,$(origin GE_SPYDER_DIAL)),$(GE_SPYDER_DIAL),$(shell spyder dial-in-address 2>/dev/null | grep -E '^[A-Za-z0-9.-]+:[0-9]+$$'))
+# A build that cannot find the address fails; it never quietly goes without
+# (a game with no address has no app channel, so no microphone, no spoken
+# commands and no self-update, and nothing on the phone said why). Only an
+# explicit GE_SPYDER_DIAL= builds without one.
+ge/SPYDER_DIAL_GIVEN = $(filter environment command line,$(origin GE_SPYDER_DIAL))
 # The public key of the spyder at that address (peer_proof.h): the app serves
 # only a peer that proves it holds the private half, which never leaves this
 # Mac's ~/.spyder. GE_SPYDER_KEY overrides, with GE_SPYDER_DIAL.
@@ -1021,6 +1026,14 @@ ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_
 	$(call ge/ensure-prebuilt,--debug android-arm64)
 	$(eval export ge_dev_spyder_dial := $$(ge/SPYDER_DIAL))
 	$(eval export ge_dev_spyder_key := $$(ge/SPYDER_KEY))
+	@if [ -z "$$ge_dev_spyder_dial" ] && [ -z "$(ge/SPYDER_DIAL_GIVEN)" ]; then \
+	    echo "ge/android: no spyder address for this dev build ('spyder dial-in-address' gave none)." >&2; \
+	    echo "  Without one the game has no app channel: no microphone, no spoken commands, no self-update." >&2; \
+	    echo "  spyder asks the tailscale command, which cannot run inside an agent's write guard." >&2; \
+	    echo "  Pass it: GE_SPYDER_DIAL=<this Mac's tailnet name>:3033 make ...  (never commit the name)." >&2; \
+	    echo "  To build without one on purpose: GE_SPYDER_DIAL= make ..." >&2; \
+	    exit 1; \
+	fi
 	cd android && GE_SPYDER_DIAL="$$ge_dev_spyder_dial" GE_SPYDER_KEY="$$ge_dev_spyder_key" GE_DEV_VERSION_CODE="$(ge/DEV_VERSION_CODE)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
 	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/debug/app-debug.apk
 	@echo "APK: android/app/build/outputs/apk/debug/app-debug.apk ($(APP_ID).dev, installs beside the store app)"

@@ -280,6 +280,7 @@ struct M {
     std::string leaseReason;   // why the last refusal said nobody is
     bool everLeased = false;   // this run of the app
     std::uint64_t waitingSince = 0;
+    std::uint64_t startedAt = 0;  // the first pass of this run
     std::uint64_t lastAnnounce = 0;
     ge::appchannel::detail::VoicePeer peer = ge::appchannel::detail::VoicePeer::None;  // at the last tick
     bool channel = false;      // it was the owner's spyder (VoicePeer::Owner)
@@ -378,6 +379,27 @@ bool M::channelUp() { return m().sink || ge::appchannel::active(); }
 
 // Tests stand in for the channel's peer. Guarded by M::mu.
 std::function<ge::appchannel::detail::VoicePeer()> g_peerForTest;
+
+// What kind of build this is to the mark: whether it is one that is meant to
+// dial the owner's spyder (an Android debug build: Module.mk bakes the address
+// in, and a build that came out without one can never be heard), whether it
+// does, and how long a build that does may take to get through before the
+// mark says it has not.
+struct Build {
+    bool meantToDial, dials;
+    std::uint64_t connectGraceMs;
+};
+std::optional<Build> g_buildForTest;
+Build build() {
+    if (g_buildForTest) return *g_buildForTest;
+#if defined(__ANDROID__)
+    const bool meant = true;
+#else
+    const bool meant = false;
+#endif
+    return {meant, ge::appchannel::detail::dialsIn(), 10000};
+}
+constexpr const char* kNoAddressReason = "build has no spyder address";
 
 // The three-finger gesture. Game thread only.
 det::MuteControl& muteControl() {
@@ -945,13 +967,20 @@ std::pair<Mark, std::string> markOf(const M& s, std::uint64_t now) {
     case Peer::Owner: break;
     case Peer::None:
         if (s.everLeased) return {Mark::NotHeard, "spyder not connected"};
+        // Never silently deaf: a build with no address says so at once, and
+        // one whose spyder never answered says so after a moment.
+        if (const Build b = build(); b.dials) {
+            if (now - s.startedAt >= b.connectGraceMs) return {Mark::NotHeard, "spyder not connected"};
+        } else if (b.meantToDial) {
+            return {Mark::NotHeard, kNoAddressReason};
+        }
         return {Mark::None, ""};
     // Something answered this build's dial, and is not the owner's spyder.
     case Peer::Unproven: return {Mark::NotHeard, "Mac not recognised"};
     case Peer::Local: return {Mark::NotHeard, "not on the tailnet"};
     // A build that dials in by itself listens when it is opened by hand.
     case Peer::Launch:
-        if (ge::appchannel::detail::dialsIn()) return {Mark::NotHeard, kLaunchedReason};
+        if (build().dials) return {Mark::NotHeard, kLaunchedReason};
         return {Mark::None, ""};
     }
     if (s.muteKnown && s.mutedPath.empty()) return {Mark::NotHeard, "nowhere to keep the mute"};
@@ -1762,6 +1791,7 @@ bool commentaryFrame(const std::function<nlohmann::json(const std::string&)>& sl
         const std::uint64_t now = SDL_GetTicks();
         const float dt = s.lastTick ? float(now - s.lastTick) / 1000.f : 0.f;
         s.lastTick = now;
+        if (!s.startedAt) s.startedAt = now ? now : 1;
         s.ownVoice.tick(voice.utterance,
                         voice.phase == ge::tts::Phase::Pending || voice.phase == ge::tts::Phase::Speaking, now);
         if (const auto act = c::muteControl().tick(s.muted, now); act != c::det::MuteControl::Action::None)
@@ -2067,6 +2097,11 @@ void commentarySetPeerForTest(std::function<VoicePeer()> peer) {
     ge::commentary::g_peerForTest = std::move(peer);
 }
 
+void commentarySetBuildForTest(bool meantToDial, bool dials, std::uint64_t connectGraceMs) {
+    std::lock_guard lk(ge::commentary::m().mu);
+    ge::commentary::g_buildForTest = ge::commentary::Build{meantToDial, dials, connectGraceMs};
+}
+
 void commentaryResetForTest() {
     namespace c = ge::commentary;
     auto& s = c::m();
@@ -2076,7 +2111,7 @@ void commentaryResetForTest() {
     s.mutedPath.clear();
     s.source = "mic";
     s.contextSlice.clear();
-    s.leaseUntil = s.waitingSince = s.lastAnnounce = s.shownSince = 0;
+    s.leaseUntil = s.waitingSince = s.lastAnnounce = s.shownSince = s.startedAt = 0;
     s.leaseReason.clear();
     s.error.clear();
     s.peer = VoicePeer::None;
@@ -2085,6 +2120,7 @@ void commentaryResetForTest() {
     s.shownReason.clear();
     s.shownOff.clear();
     c::muteControl() = {};
+    c::g_buildForTest.reset();
 }
 
 } // namespace ge::appchannel::detail

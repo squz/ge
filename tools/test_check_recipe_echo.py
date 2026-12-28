@@ -39,19 +39,34 @@ def android_recipe(tmp):
         lines = fh.read().split("\n")
     start = next(i for i, line in enumerate(lines) if line.startswith("ge/android:"))
     recipe = []
+    continued = False  # the line before was taken and ends in a backslash
     for line in lines[start + 1:]:
         if not line.startswith("\t"):
             break
-        if "SPYDER" in line.upper():
+        if continued or "SPYDER" in line.upper():
             recipe.append(line)
-    defs = [l for l in lines if l.startswith(("ge/SPYDER_DIAL =", "ge/SPYDER_KEY ="))]
-    assert recipe and len(defs) == 2, "ge/android's dial-in lines moved"
+            continued = line.endswith("\\")
+    defs = [l for l in lines if l.startswith(("ge/SPYDER_DIAL =", "ge/SPYDER_DIAL_GIVEN =", "ge/SPYDER_KEY ="))]
+    assert recipe and len(defs) == 3, "ge/android's dial-in lines moved"
     write(os.path.join(tmp, "Makefile"), "\n".join(defs + ["a:"] + recipe) + "\n")
     os.mkdir(os.path.join(tmp, "android"))
     gradlew = os.path.join(tmp, "android", "gradlew")
     write(gradlew, '#!/bin/sh\nprintf "%s %s" "$GE_SPYDER_DIAL" "$GE_SPYDER_KEY" > got\n')
     os.chmod(gradlew, 0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "MFLAGS", "GE_"))}
+    # No address to be found (no spyder on PATH) and none given: the build
+    # stops and says why, before gradle. Given empty on purpose, it builds.
+    got = os.path.join(tmp, "android", "got")
+    bare = dict(env, PATH="/usr/bin:/bin", GE_SPYDER_KEY=CANARY)
+    run = subprocess.run(["make", "a"], cwd=tmp, env=bare, capture_output=True, text=True)
+    assert run.returncode != 0, "a build with no spyder address went through"
+    assert "no spyder address" in run.stderr, run.stderr
+    assert not os.path.exists(got), "gradle ran with no address"
+    run = subprocess.run(["make", "a"], cwd=tmp, env=dict(bare, GE_SPYDER_DIAL=""),
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    with open(got) as fh:
+        assert fh.read() == " " + CANARY, "an address turned off on purpose did not build"
     ways = (("environment", {"GE_SPYDER_KEY": CANARY, "GE_SPYDER_DIAL": DIAL}, []),
             ("command line", {}, ["GE_SPYDER_KEY=" + CANARY, "GE_SPYDER_DIAL=" + DIAL]))
     for how, extra_env, args in ways:

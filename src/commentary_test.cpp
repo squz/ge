@@ -273,6 +273,35 @@ TEST_CASE("commentary: only the owner's spyder is heard, and the mark says who i
     CHECK(p.status()["mic"] == "off");
 }
 
+TEST_CASE("commentary: a build that cannot be heard says why, never nothing") {
+    Phone p;
+    // A dev build that came out with no spyder address: no app channel, so
+    // nobody will ever hear it. It says so from the first frame, and stays.
+    p.launch(d::VoicePeer::None);
+    CHECK(p.status()["mark"] == "none");  // a desktop build: nothing to say
+    d::commentarySetBuildForTest(true, false, 0);
+    p.frame();
+    CHECK(p.status()["mark"] == "not_heard");
+    CHECK(p.status()["reason"] == "build has no spyder address");
+    const auto s = ge::commentary::status();
+    CHECK(ge::commentary::dotWord(s) == "NOT HEARD: build has no spyder address");
+    CHECK(ge::commentary::dotLook({s.mark, s.reason, 60.f, ""}).diameterPt > 0.f);  // the dot does not go away
+    // A build with the address whose spyder has not answered: quiet for a
+    // moment, then it says that.
+    p.launch(d::VoicePeer::None);
+    d::commentarySetBuildForTest(true, true, 3'600'000);
+    p.frame();
+    CHECK(p.status()["mark"] == "none");
+    d::commentarySetBuildForTest(true, true, 0);
+    p.frame();
+    CHECK(p.status()["reason"] == "spyder not connected");
+    // Built without one on purpose and opened by spyder: not the owner's to talk to.
+    p.launch(d::VoicePeer::Launch);
+    d::commentarySetBuildForTest(true, false, 0);
+    p.frame();
+    CHECK(p.status()["mark"] == "none");
+}
+
 TEST_CASE("commentary: nothing listens in the background") {
     Phone p;
     p.feed();
