@@ -944,10 +944,27 @@ class RenderOnDemandTests(Case):
         app.chmod(0o755)
         return root / "tools/render-on-demand-check.sh"
 
-    def run_desktop(self, app_body: str, *, path: str = BASE_PATH):
-        script = self.tree(app_body)
+    def run_desktop(self, app_body: str, *, cpu: str = "0.0"):
+        script = self.tree('echo "$$" > "$HOME/app.pid"\n' + app_body)
+        # The guarded test runner cannot execute /bin/ps. Check the real
+        # child's identity and liveness, and supply only the CPU sample.
+        # Keep /bin/sleep real for the startup and sampling windows.
+        stubs = self.tmp / "ps-bin"
+        stubs.mkdir()
+        ps = stubs / "ps"
+        ps.write_text('''#!/bin/bash
+set -eu
+read -r pid < "$HOME/app.pid"
+kill -0 "$pid" || exit 1
+case "$*" in
+    "-p $pid") exit 0 ;;
+    "-o %cpu= -p $pid") echo "$CPU_SAMPLE" ;;
+    *) exit 2 ;;
+esac
+''')
+        ps.chmod(0o755)
         return subprocess.run(["bash", str(script), "--settle", "1", "--window", "1"],
-                              env={"PATH": path, "HOME": str(self.tmp)},
+                              env={"PATH": f"{stubs}:{BASE_PATH}", "HOME": str(self.tmp), "CPU_SAMPLE": cpu},
                               capture_output=True, text=True, timeout=60)
 
     def test_idle_with_ticks_passes(self) -> None:
@@ -964,17 +981,20 @@ class RenderOnDemandTests(Case):
     def test_still_ticking_fails(self) -> None:
         r = self.run_desktop('echo "render-on-demand ON"; while :; do echo "tick: 1"; sleep 0.2; done\n')
         self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("kept presenting", r.stdout)
+
+    def test_exited_app_fails(self) -> None:
+        r = self.run_desktop('echo "render-on-demand ON"; echo "tick: 1"; exit 0\n')
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("app exited", r.stdout)
+
+    def test_missing_cpu_fails(self) -> None:
+        r = self.run_desktop('echo "render-on-demand ON"; echo "tick: 1"; exec /bin/sleep 30\n', cpu="")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("could not read the app's CPU usage", r.stdout)
 
     def test_busy_cpu_fails(self) -> None:
-        # The CPU reading is a stand-in: a real busy loop's share depends on
-        # what else the machine is doing (10.7% at a load of 188 on 16 cores).
-        stubs = self.tmp / "ps-bin"  # not self.bin: its `sleep` returns at once
-        stubs.mkdir()
-        ps = stubs / "ps"
-        ps.write_text('#!/bin/bash\ncase "$*" in *%cpu*) echo " 98.0" ;; *) exec /bin/ps "$@" ;; esac\n')
-        ps.chmod(0o755)
-        r = self.run_desktop('echo "render-on-demand ON"; echo "tick: 1"; exec /bin/sleep 30\n',
-                             path=f"{stubs}:{BASE_PATH}")
+        r = self.run_desktop('echo "render-on-demand ON"; echo "tick: 1"; exec /bin/sleep 30\n', cpu=" 98.0")
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("exceeds 15%", r.stdout)
 
