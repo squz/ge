@@ -101,7 +101,8 @@ iap-restore-check:
 	  $(CXX) $(iap_test_flags) -fno-delete-null-pointer-checks -c test/iap_restore.cpp -o "$$dir/startup.o"; \
 	  $(CXX) $(iap_test_flags) -Ivendor/include -Ivendor/github.com/gabime/spdlog/include \
 	      -O2 -c src/iap.cpp -o "$$dir/iap.o"; \
-	  $(CXX) $(iap_test_flags) -c src/iap_apple.mm -o "$$dir/apple.o"; \
+	  $(CXX) $(iap_test_flags) -Ivendor/include -Ivendor/github.com/gabime/spdlog/include \
+	      -c src/iap_apple.mm -o "$$dir/apple.o"; \
 	  $(CXX) "$$dir/startup.o" "$$dir/iap.o" "$$dir/apple.o" -framework Foundation -o "$$dir/startup"; \
 	  rc=0; "$$dir/startup" >"$$dir/startup.log" 2>&1 || rc=$$?; \
 	  if [ "$$rc" != 0 ]; then echo "Null gesture rejection failed (exit $$rc)"; cat "$$dir/startup.log"; fi; \

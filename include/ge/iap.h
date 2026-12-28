@@ -127,7 +127,9 @@ bool owned(const std::string& id);
 // absence. Unavailable is retryable via restore(). Poll like owned().
 // On Apple a complete online walk allows checkout for an uncached item.
 // Missing entries never erase cached purchases, after a restore included:
-// only a verified refund, expiry or upgrade does. Reconnect retries the walk.
+// only a verified refund, revocation or upgrade does. A past expiry date alone
+// does not, so on Apple a lapsed subscription stays Owned on a device that
+// cached it. Reconnect retries the walk.
 // Only call restore() on explicit user request:
 // AppStore.sync can prompt for authentication.
 enum class Ownership { Checking, Owned, Unowned, Unavailable };

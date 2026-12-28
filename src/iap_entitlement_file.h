@@ -8,15 +8,20 @@
 // The file holds the set of owned non-consumables: a header line, then one
 // local id per line. A save writes a sibling temp file, flushes it to disk and
 // renames it over the old one, so a crash mid-save leaves the previous set,
-// never a truncated one. A missing file is "nothing owned". A file that cannot
-// be read, or holds something else (a newer format, say), is *unreadable*: its
-// contents are unknown, so it is never saved over (persistGuarded).
+// never a truncated one. A missing file is "nothing owned". Two failures differ:
+//
+//   cannot read now   (open or read error) *unreadable*: the contents are
+//                     unknown, so it is never saved over (persistGuarded).
+//   damaged content   (no header, or not ours) waiting cannot help, so the file
+//                     is renamed to <path>.damaged and nothing is owned until
+//                     the store answers. If the rename fails it is unreadable.
 
 #pragma once
 
+#include <spdlog/spdlog.h>
+
 #include <cerrno>
 #include <cstdio>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <unordered_set>
@@ -40,23 +45,36 @@ struct EntitlementFileRead {
 inline EntitlementFileRead loadEntitlementFile(const std::string& path) {
     EntitlementFileRead out;
     errno = 0;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) {
         if (errno != ENOENT) out.error = "cannot open " + path;
         return out;        // ENOENT: never saved, nothing owned
     }
+    // stdio, because ferror() tells a failed read from a short file.
+    std::string bytes;
+    char chunk[4096];
+    while (const std::size_t n = std::fread(chunk, 1, sizeof chunk, f)) bytes.append(chunk, n);
+    const bool failed = std::ferror(f) != 0;
+    std::fclose(f);
+    if (failed) {
+        out.error = "cannot read " + path;
+        return out;
+    }
+
+    std::istringstream in(bytes);
     std::string line;
     if (!std::getline(in, line) || line != kEntitlementFileHeader) {
-        out.error = "not a ge entitlement file: " + path;
+        const std::string aside = path + ".damaged";
+        if (std::rename(path.c_str(), aside.c_str()) != 0) {
+            out.error = "damaged, and cannot be moved aside: " + path;
+        } else {
+            SPDLOG_ERROR("ge::iap: not a ge entitlement file, moved to {}", aside);
+        }
         return out;
     }
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (!line.empty()) out.ids.insert(line);
-    }
-    if (in.bad()) {
-        out.ids.clear();
-        out.error = "cannot read " + path;
     }
     return out;
 }

@@ -41,6 +41,7 @@
 #import <Security/Security.h>
 
 #import "iap_apple_bridge.h"
+#import "iap_keychain.h"
 
 #include <spdlog/spdlog.h>
 
@@ -70,102 +71,6 @@ std::string platformSkuFor(const Product& p) {
 
 std::string nsstr(NSString* _Nullable s) {
     return s ? std::string([s UTF8String]) : std::string{};
-}
-
-// ── Keychain entitlement cache (🎯T65.5) ─────────────────────────────
-//
-// StoreKit 2's currentEntitlements walk is async and takes ~1 s after
-// process launch. Until it completes, owned() returns false even for
-// entitled products — long enough for a paywall-gated screen to render
-// the wrong state. The Keychain cache fills that gap: every confirmed
-// entitlement is mirrored to Keychain (read instantly on next launch),
-// and the StoreKit walk reconciles when it finishes (correcting
-// revocations, refunds, family-sharing changes).
-//
-// Storage: one Keychain generic-password item per process bundle,
-// payload is the newline-separated set of currently-owned local IDs.
-// Accessibility: kSecAttrAccessibleAfterFirstUnlock — survives reboot
-// once the user has unlocked once; not synced to iCloud Keychain
-// (entitlements are per-device).
-
-NSString* keychainService() {
-    NSString* bundleId = [[NSBundle mainBundle] bundleIdentifier];
-    return [NSString stringWithFormat:@"%@.ge.iap.entitlements",
-            bundleId ?: @"unknown"];
-}
-
-NSMutableDictionary* keychainBaseQuery() {
-    NSMutableDictionary* q = [NSMutableDictionary dictionary];
-    q[(__bridge id)kSecClass]       = (__bridge id)kSecClassGenericPassword;
-    q[(__bridge id)kSecAttrService] = keychainService();
-    q[(__bridge id)kSecAttrAccount] = @"entitlements";
-    return q;
-}
-
-// Only errSecItemNotFound means "nothing saved". Any other failure (the device
-// not yet unlocked since boot, say) leaves the contents unknown.
-struct KeychainRead {
-    std::unordered_set<std::string> ids;
-    OSStatus                        status = errSecSuccess;
-    bool unreadable() const { return status != errSecSuccess && status != errSecItemNotFound; }
-};
-
-KeychainRead loadKeychainEntitlements() {
-    NSMutableDictionary* q = keychainBaseQuery();
-    q[(__bridge id)kSecReturnData] = @YES;
-    q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
-
-    CFTypeRef result = nullptr;
-    KeychainRead out;
-    out.status = SecItemCopyMatching((__bridge CFDictionaryRef)q, &result);
-    if (out.status == errSecItemNotFound) return out;
-    if (out.status != errSecSuccess) {
-        SPDLOG_WARN("AppleStore Keychain read failed: OSStatus {}", (int)out.status);
-        return out;
-    }
-    NSData* data = (__bridge_transfer NSData*)result;
-    NSString* blob = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (!blob) {
-        SPDLOG_ERROR("AppleStore Keychain item is not UTF-8; leaving it alone");
-        out.status = errSecDecode;
-        return out;
-    }
-
-    NSArray<NSString*>* lines = [blob componentsSeparatedByString:@"\n"];
-    for (NSString* line in lines) {
-        if (line.length == 0) continue;
-        out.ids.insert(std::string([line UTF8String]));
-    }
-    return out;
-}
-
-void saveKeychainEntitlements(const std::unordered_set<std::string>& entitled) {
-    NSMutableString* joined = [NSMutableString string];
-    bool first = true;
-    for (const auto& id : entitled) {
-        if (!first) [joined appendString:@"\n"];
-        [joined appendString:[NSString stringWithUTF8String:id.c_str()]];
-        first = false;
-    }
-    NSData* payload = [joined dataUsingEncoding:NSUTF8StringEncoding];
-
-    NSMutableDictionary* q = keychainBaseQuery();
-    OSStatus existing = SecItemCopyMatching((__bridge CFDictionaryRef)q, nullptr);
-    if (existing == errSecSuccess) {
-        NSDictionary* update = @{(__bridge id)kSecValueData: payload};
-        OSStatus s = SecItemUpdate((__bridge CFDictionaryRef)q,
-                                   (__bridge CFDictionaryRef)update);
-        if (s != errSecSuccess) {
-            SPDLOG_WARN("AppleStore Keychain update failed: OSStatus {}", (int)s);
-        }
-    } else {
-        q[(__bridge id)kSecValueData]      = payload;
-        q[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
-        OSStatus s = SecItemAdd((__bridge CFDictionaryRef)q, nullptr);
-        if (s != errSecSuccess) {
-            SPDLOG_WARN("AppleStore Keychain add failed: OSStatus {}", (int)s);
-        }
-    }
 }
 
 } // namespace
@@ -573,11 +478,6 @@ void AppleStore::refresh(bool foreground) {
     {
         std::lock_guard lock(mu);
         e = foreground ? ledger.foreground() : ledger.reconnected();
-        // Retry a Keychain that could not be read at launch.
-        if (ledger.storeUnread()) {
-            e.persist    = true;
-            e.persistSet = ledger.set();
-        }
         for (const auto& [id, sku] : platformSkuByLocal)
             if (!localised.contains(id)) [missing addObject:[NSString stringWithUTF8String:sku.c_str()]];
     }

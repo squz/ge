@@ -246,10 +246,10 @@ public final class GEStoreKit2BridgeImpl: NSObject, GEStoreKit2Bridge {
             for sku in missing {
                 switch await Transaction.latest(for: sku) {
                 case .verified(let transaction) where transaction.productID == sku:
-                    // An expiry counts only if no renewal could have been missed.
-                    let lapsed = startedOnline && self.disconnects == disconnectsAtStart
-                        && (transaction.expirationDate.map { $0 < Date() } ?? false)
-                    if transaction.revocationDate != nil || transaction.isUpgraded || lapsed {
+                    // A past expiry is not evidence (🎯T247): a renewal may not
+                    // be on this device yet, or its clock may be ahead. A network
+                    // path being up does not mean StoreKit has synced.
+                    if transaction.revocationDate != nil || transaction.isUpgraded {
                         self.listener?.onQueryEntitlement(qid, sku: sku, revoked: true)
                     }
                 case .unverified:

@@ -229,7 +229,7 @@ AndroidStore::AndroidStore() {
         }
         auto read = loadEntitlementFile(cachePath);
         if (read.unreadable()) {
-            SPDLOG_ERROR("ge::iap: entitlement cache unreadable, leaving it alone: {}", read.error);
+            SPDLOG_ERROR("ge::iap: entitlement cache unreadable, leaving it alone for now: {}", read.error);
             ledger.primeUnreadable();
         } else {
             SPDLOG_INFO("ge::iap: primed {} entitlement(s) from {}", read.ids.size(), cachePath);
@@ -312,7 +312,10 @@ bool AndroidStore::callBridge(const char* name, const char* sig, ...) {
 }
 
 void AndroidStore::persist(const EntitlementSet& set) {
-    if (cachePath.empty()) return;
+    if (cachePath.empty()) {
+        SPDLOG_WARN("ge::iap: save blocked, no entitlement cache path");
+        return;
+    }
     persistGuarded(ledger, mu, set,
         [this] { return loadEntitlementFile(cachePath); },
         [this](const EntitlementSet& ids) {

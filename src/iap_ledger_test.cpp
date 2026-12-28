@@ -9,18 +9,25 @@
 // checked against a model of the store.
 
 #include <doctest.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 
 #include "iap_entitlement_file.h"
 #include "iap_ledger.h"
 #include "iap_play_billing.h"
 
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
+
+#include <stdlib.h>   // mkdtemp
+#include <unistd.h>
 
 using ge::iap::Operation;
 using ge::iap::Ownership;
@@ -114,8 +121,28 @@ struct Rig {
     }
 };
 
-std::string tempPath(const char* name) {
-    return (std::filesystem::temp_directory_path() / name).string();
+// A directory this test made, and the only place its files are.
+struct TempDir {
+    std::filesystem::path dir;
+    TempDir() {
+        std::string t = (std::filesystem::temp_directory_path() / "ge-iap-XXXXXX").string();
+        REQUIRE(mkdtemp(t.data()) != nullptr);
+        dir = t;
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    std::string file(const char* name) const { return (dir / name).string(); }
+};
+
+void writeBytes(const std::string& path, const std::string& bytes) {
+    std::ofstream(path, std::ios::binary) << bytes;
+}
+
+std::string readBytes(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
 }
 
 } // namespace
@@ -324,8 +351,8 @@ TEST_CASE("finding 1: a revocation during a query beats the query's stale snapsh
 // ── Finding 2: Android offline relaunch ──────────────────────────────────────
 
 TEST_CASE("finding 2: ownership survives a relaunch with the store unreachable") {
-    const std::string path = tempPath("ge_iap_ledger_test_relaunch");
-    std::filesystem::remove(path);
+    const TempDir tmp;
+    const std::string path = tmp.file("relaunch");
 
     {   // First run: buy, persist through the store's file.
         Rig r(kAndroid);
@@ -348,30 +375,46 @@ TEST_CASE("finding 2: ownership survives a relaunch with the store unreachable")
         CHECK(r.L.owned("pro"));
         CHECK(r.writes == 0);
     }
-    std::filesystem::remove(path);
 }
 
-TEST_CASE("finding 2: the entitlement file round-trips, and a foreign file reads as nothing owned") {
-    const std::string path = tempPath("ge_iap_ledger_test_file");
-    CHECK(loadEntitlementFile(path + ".missing").ids.empty());
-    CHECK(loadEntitlementFile(path + ".missing").error.empty());
+TEST_CASE("finding 2: the entitlement file round-trips") {
+    const TempDir tmp;
+    const std::string path = tmp.file("entitlements");
+    CHECK(loadEntitlementFile(path).ids.empty());
+    CHECK(loadEntitlementFile(path).error.empty());
 
     REQUIRE(saveEntitlementFile(path, {"pro", "gold"}).empty());
     CHECK(loadEntitlementFile(path).ids == Set{"pro", "gold"});
     REQUIRE(saveEntitlementFile(path, {}).empty());
     CHECK(loadEntitlementFile(path).ids.empty());
     CHECK_FALSE(std::filesystem::exists(path + ".tmp"));
-
-    {
-        std::FILE* f = std::fopen(path.c_str(), "wb");
-        std::fputs("garbage\npro\n", f);
-        std::fclose(f);
-    }
-    auto read = loadEntitlementFile(path);
-    CHECK(read.ids.empty());
-    CHECK_FALSE(read.error.empty());
     CHECK_FALSE(saveEntitlementFile("/nonexistent-dir/x", {"pro"}).empty());
-    std::filesystem::remove(path);
+}
+
+TEST_CASE("T247: a damaged entitlement file is moved aside and the store heals") {
+    for (const std::string bytes : {std::string("garbage\npro\n"), std::string(),
+                                    std::string("ge.iap.entitlements v9\npro\n")}) {
+        CAPTURE(bytes);
+        const TempDir tmp;
+        const std::string path = tmp.file("entitlements");
+        writeBytes(path, bytes);
+        const auto read = loadEntitlementFile(path);
+        CHECK_FALSE(read.unreadable());
+        CHECK(read.ids.empty());
+        CHECK(std::filesystem::exists(path + ".damaged"));
+        CHECK(readBytes(path + ".damaged") == bytes);
+        REQUIRE(saveEntitlementFile(path, {"gold"}).empty());
+        CHECK(loadEntitlementFile(path).ids == Set{"gold"});
+    }
+}
+
+TEST_CASE("T247: a damaged file that cannot be moved aside is kept") {
+    const TempDir tmp;
+    const std::string path = tmp.file("entitlements");
+    writeBytes(path, "garbage\n");
+    std::filesystem::create_directories(path + ".damaged/occupied");
+    CHECK(loadEntitlementFile(path).unreadable());
+    CHECK(readBytes(path) == "garbage\n");
 }
 
 // ── Finding 3: repeated restores while disconnected ──────────────────────────
@@ -510,7 +553,7 @@ TEST_CASE("T245: a query prunes only with product details from the connection it
     CHECK(r.L.owned("pro"));
 }
 
-TEST_CASE("finding 3: a late result for a timed-out query changes nothing and completes nothing") {
+TEST_CASE("finding 3: a late Play result for a timed-out query changes nothing and completes nothing") {
     Rig r(kAndroid, {"pro"});
     r.catalogue();
     const QueryId stale = r.query;
@@ -1289,13 +1332,13 @@ TEST_CASE("idle store UI is woken on checks without any change to receipts") {
 // ── An unreadable store is not an empty one ────────────────────────────────
 
 TEST_CASE("T247: an entitlement file that cannot be opened is unreadable, not empty") {
-    const std::string path = tempPath("ge-iap-unopenable-test");
-    std::filesystem::remove(path);
+    const TempDir tmp;
+    const std::string path = tmp.file("unopenable");
     REQUIRE(saveEntitlementFile(path, {"pro"}).empty());
     std::filesystem::permissions(path, std::filesystem::perms::none);
-    CHECK_FALSE(loadEntitlementFile(path).error.empty());
+    CHECK(loadEntitlementFile(path).unreadable());
     std::filesystem::permissions(path, std::filesystem::perms::owner_all);
-    std::filesystem::remove(path);
+    CHECK(loadEntitlementFile(path).ids == Set{"pro"});
 }
 
 // NEW-API
@@ -1330,4 +1373,63 @@ TEST_CASE("T247: an unreadable store is never saved over, and is merged once rea
     run(L.revoked("gold"));
     CHECK(stored == Set{"pro"});                 // kept "pro", honoured both revocations
     CHECK(L.owned("pro"));
+}
+
+TEST_CASE("T247: a late store read cannot restore what a confirmed Play answer dropped") {
+    EntitlementLedger L(kAndroid);
+    L.setProduct("pro", Type::NonConsumable);
+    L.setProduct("gold", Type::NonConsumable);
+    L.primeUnreadable();
+    const QueryId q = L.catalogueMapped(true).startQuery;
+    L.queryCredit(q, "gold");
+    L.queryFinished(q, true, {}, QueryTrust::Full);     // "pro" was refunded
+    const Effects e = L.storeRead({"pro"});
+    CHECK_FALSE(L.owned("pro"));
+    CHECK(L.owned("gold"));
+    CHECK(e.persistSet == Set{"gold"});
+}
+
+TEST_CASE("T247: a late store read still merges when no answer could have dropped anything") {
+    for (const auto trust : {QueryTrust::AddOnly, QueryTrust::StoreKitWalk}) {
+        EntitlementLedger L(trust == QueryTrust::AddOnly ? kAndroid : kApple);
+        L.setProduct("pro", Type::NonConsumable);
+        L.primeUnreadable();
+        const QueryId q = L.catalogueMapped(true).startQuery;
+        L.queryFinished(q, true, {}, trust);
+        L.storeRead({"pro"});
+        CHECK(L.owned("pro"));
+    }
+}
+
+TEST_CASE("T247: an unreadable store is retried on resume and reconnect") {
+    for (const auto opts : {kAndroid, kApple}) {
+        EntitlementLedger L(opts);
+        L.primeUnreadable();                           // nothing bought, nothing revoked
+        CHECK(L.foreground().persist);
+        CHECK(L.storeReady().persist);
+        CHECK(L.reconnected().persist);
+        L.storeRead({});
+        CHECK_FALSE(L.foreground().persist);
+    }
+}
+
+TEST_CASE("T247: every blocked save is logged") {
+    std::ostringstream log;
+    const auto previous = spdlog::default_logger();
+    spdlog::set_default_logger(std::make_shared<spdlog::logger>(
+        "iap-test", std::make_shared<spdlog::sinks::ostream_sink_mt>(log)));
+    EntitlementLedger L(kAndroid);
+    L.primeUnreadable();
+    std::mutex mu;
+    struct Read {
+        Set  ids;
+        bool unreadable() const { return true; }
+    };
+    for (int i = 0; i < 2; ++i)
+        persistGuarded(L, mu, Set{"pro"}, [] { return Read{}; }, [](const Set&) {}, [](Effects&&) {});
+    spdlog::set_default_logger(previous);
+    const std::string text = log.str();
+    const auto first = text.find("save blocked");
+    REQUIRE(first != std::string::npos);
+    CHECK(text.find("save blocked", first + 1) != std::string::npos);
 }

@@ -839,6 +839,8 @@ ge/iap-apple-test:
 	@mkdir -p $(BUILD_DIR)
 	xcrun swiftc -Xcc -DGE_IAP_BRIDGE_TEST -import-objc-header $(ge)/src/iap_apple_bridge.h $(ge)/src/iap_apple.swift $(ge)/tools/IapMetadataTest.swift -o $(BUILD_DIR)/ge-iap-apple-test
 	$(BUILD_DIR)/ge-iap-apple-test
+	xcrun clang++ -std=c++20 -fobjc-arc -I$(ge)/src -I$(ge)/vendor/include -I$(ge)/vendor/github.com/gabime/spdlog/include $(ge)/tools/IapKeychainTest.mm -framework Foundation -framework Security -o $(BUILD_DIR)/ge-iap-keychain-test
+	$(BUILD_DIR)/ge-iap-keychain-test
 endif
 
 # The Play Billing bridge's logic is plain Java (🎯T243, 🎯T245): the

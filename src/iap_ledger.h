@@ -30,15 +30,18 @@
 //                          timeout starts a new walk.
 //   primeUnreadable/storeRead
 //                          A store that could not be read is not an empty one:
-//                          it is never saved over (persistGuarded).
+//                          it is never saved over (persistGuarded), and is
+//                          retried on resume, reconnect and every save.
+//                          (A store whose content is damaged is moved aside by
+//                          its reader and counts as empty.)
 //   foreground / storeReady
 //                          Launch, resume and reconnect reconcile.
 //
 // Queries are coalesced: at most one is outstanding, and any number of
 // waiters (restore callbacks, buys settling by ownership) wait for the first
 // query that is fresh enough for them. A query result whose id is not the
-// outstanding one (it timed out, or was superseded) changes nothing, so a
-// late result can never complete a newer request.
+// outstanding one (it timed out, or was superseded) credits and completes
+// nothing, so a late result can never complete a newer request.
 //
 // Not thread-safe; the owning store guards it with its own mutex. Callbacks
 // come back in Effects, never invoked here, so they run off the lock.
@@ -46,6 +49,7 @@
 #pragma once
 
 #include <ge/iap.h>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <chrono>
@@ -156,14 +160,16 @@ public:
     bool storeUnread() const { return storeUnread_; }
 
     // The store became readable: keep what it holds, except what was revoked
-    // since launch, and save the merged set.
+    // since launch, and save the result. Once a confirmed answer that prunes
+    // has arrived (Play), it is newer than the store: nothing is merged, or
+    // the store would bring back what that answer dropped.
     Effects storeRead(const EntitlementSet& stored) {
         Effects e;
         if (!storeUnread_) return e;
         storeUnread_ = false;
         bool gained = false;
         for (const auto& id : stored)
-            if (!removed_.contains(id)) gained |= live_.insert(id).second;
+            if (!pruned_ && !removed_.contains(id)) gained |= live_.insert(id).second;
         e.persist    = true;
         e.persistSet = live_;
         e.changed    = gained;
@@ -192,6 +198,7 @@ public:
     // Coalesces with a query already waiting for the connection.
     Effects storeReady() {
         Effects e;
+        retryStore(e);
         if (catalogueKnown_) ensureQuery(outstanding_ ? outstanding_ : nextQuery_, e);
         return e;
     }
@@ -201,6 +208,7 @@ public:
     // a network change as a trip to the background (which cancels Buy).
     Effects reconnected() {
         Effects e;
+        retryStore(e);
         if (catalogueKnown_) ensureQuery(freshQuery(), e);
         return e;
     }
@@ -210,6 +218,7 @@ public:
     // still open settle by ownership once that query is done.
     Effects foreground() {
         Effects e;
+        retryStore(e);
         if (!catalogueKnown_) return e;
         const QueryId fresh = freshQuery();
         for (auto& [op, b] : buys_) {
@@ -465,6 +474,7 @@ public:
             (opts_.restoreNeedsSync ? trust == QueryTrust::StoreKitWalk : trust == QueryTrust::Full);
         // Play's only revocation signal is a confirmed answer that omits.
         const bool replace = confirmed_ && !opts_.restoreNeedsSync;
+        pruned_ |= replace;
         const bool foundNothing = pending_.empty();
         EntitlementSet next = ok ? std::move(pending_) : live_;
         if (ok && !replace) next.insert(live_.begin(), live_.end());
@@ -581,6 +591,13 @@ private:
         return {.ok = false, .id = std::move(id), .error = std::move(why), .op = op};
     }
 
+    // Saving is what reads an unreadable store again (persistGuarded).
+    void retryStore(Effects& e) const {
+        if (!storeUnread_) return;
+        e.persist    = true;
+        e.persistSet = live_;
+    }
+
     // The id of a query that starts after now.
     QueryId freshQuery() const { return nextQuery_; }
 
@@ -633,6 +650,7 @@ private:
     bool                                   unverified_ = false;
     EntitlementSet                         revoked_;
     bool                                   storeUnread_ = false;
+    bool                                   pruned_ = false;    // a confirmed Play answer has arrived
     EntitlementSet                         removed_;           // revoked since launch
     std::unordered_set<QueryId>            failedQueries_;     // may still succeed late
     std::unordered_set<SyncId>             failedSyncs_;
@@ -670,7 +688,11 @@ void persistGuarded(EntitlementLedger& ledger, std::mutex& mu, const Entitlement
         }
     }
     const auto read = load();
-    if (read.unreadable()) return;
+    if (read.unreadable()) {
+        SPDLOG_WARN("ge::iap: save blocked, the entitlement store is still unreadable; "
+                    "{} entitlement(s) held in memory only", set.size());
+        return;
+    }
     Effects e;
     {
         std::lock_guard lock(mu);

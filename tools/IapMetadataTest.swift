@@ -117,17 +117,18 @@ struct Product {
             "renewed": Transaction(productID: "renewed", expirationDate: future),
             "owned": Transaction(productID: "owned"),
         ]
+        // An expiry is only the device's cache and clock speaking: a renewal
+        // may not have arrived, or the clock may be set forward.
         let online = try await listener.walk(bridge, 101)
-        guard online == ["lapsed", "refunded", "upgraded"] else {
+        guard online == ["refunded", "upgraded"] else {
             print("FAIL: online walk revoked \(online)")
             exit(1)
         }
-        // A walk that lost the network cannot tell an expiry from a missed renewal.
         Transaction.duringLatest = { bridge.pathChanged(false) }
         let interrupted = try await listener.walk(bridge, 102)
         Transaction.duringLatest = nil
         bridge.pathChanged(true)
-        guard !interrupted.contains("lapsed"), interrupted.contains("refunded") else {
+        guard interrupted == ["refunded", "upgraded"] else {
             print("FAIL: interrupted walk revoked \(interrupted)")
             exit(1)
         }
