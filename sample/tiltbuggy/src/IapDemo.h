@@ -6,7 +6,7 @@
 // call ge::iap::buy("pro") / restore(). In a stream-server build that sends
 // the request to the player, which shows its simulated purchase sheet; in a
 // direct build it uses the platform store (or StubStore on desktop). The
-// outcome shows on the buttons and in the app-channel "iap" slice.
+// outcome shows above the buttons and in the app-channel "iap" slice.
 #pragma once
 
 #include <ge/SessionHost.h>
@@ -33,7 +33,9 @@ public:
     // onEvent: true when a demo button consumed the event.
     bool handleEvent(const ge::PointerEvent& ev);
     // Inside the frame's pass (Renderer overlay): lay out + draw.
+    void layout(ge::Rect play);
     void draw(const ge::Context& c);
+    void update(float dt, bool foreground = true);
     // App-channel "iap" slice extras: last outcome, request in flight.
     nlohmann::json slice() const;
 

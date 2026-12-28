@@ -490,6 +490,16 @@ TEST_CASE("iap: pending stub payment confirms only on late credit") {
     CHECK(currentOutcome(outcome, iap::owned("deferred")) == StoreOutcome::Confirmed);
 }
 
+TEST_CASE("iap: credit watches survive another buy and ignore existing and unrelated access") {
+    ge::iap::feedback::CreditWatch watch;
+    watch.watch(0b0011, 0b0010);
+    watch.watch(0b0100, 0);
+    CHECK(watch.take(0b1010) == 0);
+    CHECK(watch.take(0b1011) == 0b0001);
+    CHECK(watch.take(0b1111) == 0b0100);
+    CHECK(watch.take(0b1111) == 0);
+}
+
 TEST_CASE("iap: the UI backstop outlasts sync and both walks, then rejects stale answers") {
     using namespace ge::iap::feedback;
     Tracker tracker;
@@ -501,4 +511,8 @@ TEST_CASE("iap: the UI backstop outlasts sync and both walks, then rejects stale
     REQUIRE(tracker.begin(Kind::Buy, 2));
     CHECK(tracker.finish(2) == Answer::Current);
     CHECK(tracker.finish(1) == Answer::Stale);
+    REQUIRE(tracker.begin(Kind::Buy, 3));
+    REQUIRE(tracker.tick(kAnswerTimeoutS, true) == Kind::Buy);
+    CHECK(tracker.finish(3) == Answer::Late);
+    CHECK(tracker.finish(3) == Answer::Stale);
 }

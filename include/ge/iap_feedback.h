@@ -115,6 +115,25 @@ inline StoreOutcome currentOutcome(StoreOutcome outcome, bool accessible) {
     return outcome;
 }
 
+// One bit per non-consumable (use bit 0 for a single unlock). A new
+// operation can replace the active callback without losing older credits.
+// Only the caller's entitlement snapshot can satisfy a watch.
+class CreditWatch {
+public:
+    void watch(std::uint64_t products, std::uint64_t alreadyAccessible) {
+        pending_ |= products & ~alreadyAccessible;
+    }
+
+    std::uint64_t take(std::uint64_t accessible) {
+        const auto credited = pending_ & accessible;
+        pending_ &= ~credited;
+        return credited;
+    }
+
+private:
+    std::uint64_t pending_ = 0;
+};
+
 struct Message {
     const char* title;
     const char* body = "";

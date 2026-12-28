@@ -159,6 +159,7 @@ struct State {
     std::unique_ptr<tiltbuggy::TextFieldDemo> textField;
     // 🎯T219.4 TILTBUGGY_IAP=1: Buy Pro / Restore buttons (ge::iap proving ground).
     std::unique_ptr<tiltbuggy::IapDemo> iapDemo;
+    bool foreground = true;
 };
 
 ge::hint::Kind hintKindFromName(const std::string& name) {
@@ -667,6 +668,7 @@ int main(int argc, char* argv[]) {
 
         return {
             .onUpdate = [&, ctx](float dt) {  // ctx by value: outlives the factory (T177)
+                if (state.iapDemo) state.iapDemo->update(dt, state.foreground);
                 // 🎯T170 advance the hint timeline + the ring tier's ripples.
                 if (state.hint) {
                     state.hint->update(dt);
@@ -796,6 +798,8 @@ int main(int argc, char* argv[]) {
                 ge::appchannel::perfEmit("frames_presented", double(c.framesPresented()));
             },
             .onEvent = [&, ctx](const SDL_Event& e) {
+                if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) state.foreground = false;
+                if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) state.foreground = true;
                 SPDLOG_INFO("onEvent type=0x{:x}", e.type);
                 if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&
                     e.key.scancode == SDL_SCANCODE_AC_BACK)

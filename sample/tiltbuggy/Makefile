@@ -27,6 +27,11 @@ APP_SRC     := src/main.cpp src/Scene.cpp src/Renderer.cpp src/AvPulse.cpp src/G
 APP_SHADERS  = $(BUILD_DIR)/shaders/simple.h
 
 -include $(ge)/Module.mk
+
+# Only this sample links its controls into the engine test runner.
+demo_tests = $(BUILD_DIR)/src/IapDemo.o $(BUILD_DIR)/src/IapDemo_test.o
+ge/TEST_OBJ += $(demo_tests)
+$(ge/TEST_BIN): $(demo_tests)
 $(ge)/Module.mk:
 	git submodule update --init --recursive
 
