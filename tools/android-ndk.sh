@@ -34,7 +34,7 @@ ge_android_ndk_dir() {
   done
 
   [[ ${#candidates[@]} -gt 0 ]] || return 1
-  printf '%s\n' "${candidates[@]}" | sort -V | tail -1
+  printf '%s\n' ${candidates[@]+"${candidates[@]}"} | sort -V | tail -1
 }
 
 # ge_android_ndk_host <ndk-dir>

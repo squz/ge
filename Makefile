@@ -134,7 +134,7 @@ iap-restore-check:
 # one-second window, which a starved process reads as idle (it failed 2 gates
 # in 3 with this check running beside it).
 cook-identity-drift: matrix-check-test
-	@python3 tools/check_cook_identity_drift.py
+	$(ge/JOBSERVER)@python3 tools/check_cook_identity_drift.py
 
 bullseye: cook-identity-drift web-smoke-test
 
@@ -158,7 +158,7 @@ web-smoke-test:
 # into a scratch directory and searches them for the union of both marker lists.
 # About 25 s, in parallel with the rest of the gate.
 release-libge-markers: matrix-check-test
-	@python3 tools/check_release_libge.py
+	$(ge/JOBSERVER)@python3 tools/check_release_libge.py
 
 bullseye: release-libge-markers
 
@@ -235,7 +235,7 @@ dispatch-null-safety-test:
 # 🎯T145 acceptance #2: NDEBUG strips app-channel; default (non-GE_SERVER)
 # sample link dead-strips stream/encode symbols.
 release-surface-test:
-	@tools/check-release-surface.sh
+	$(ge/JOBSERVER)@tools/check-release-surface.sh
 
 # 🎯T210: the release-surface oracle must fail when `nm` fails. Needs clang++
 # and the vendored headers, so it is not part of the bare-Python python-test.
@@ -321,11 +321,24 @@ docs-protocol-test:
 
 # 🎯T182.6 (ENT-006): every public header under include/ge/ compiles on its own.
 public-headers-test:
-	@tools/check-public-headers.sh
+	$(ge/JOBSERVER)@tools/check-public-headers.sh
 
 # 🎯T128.9.1: ge/include/ge/Protocol.h and spyder's Protocol.h must not drift.
 protocol-parity-test:
 	@tools/check-protocol-parity.sh
+
+# 🎯T196: however the gate nests (make, python drivers, prebuild.sh), no more
+# than the budget's compilers run at once. Stand-in compiler; a few seconds.
+.PHONY: compile-budget-test
+bullseye: compile-budget-test
+compile-budget-test:
+	@python3 tools/test_compile_budget.py
+
+# macOS's own bash is 3.2: no tracked script may need a newer one.
+.PHONY: macos-bash-test
+bullseye: macos-bash-test
+macos-bash-test:
+	@python3 tools/test_macos_bash.py
 
 # Exercise the pass dispatcher with NDEBUG even when libge is a debug build.
 .PHONY: geometry-pass-test
@@ -408,8 +421,8 @@ stream-matrix:
 #
 # Each per-platform rule shells out to tools/prebuild.sh <platform>. The
 # meta-target `prebuild` runs all three as plain Make dependencies, so
-# the MAKEFLAGS -j set above fans them out in parallel — three concurrent
-# clang processes on a multi-core dev box.
+# the MAKEFLAGS -j set above runs them in parallel. Their compiles share that
+# one budget through the jobserver (tools/compile-budget.sh).
 #
 # Per-platform prereqs:
 #   ios-arm64 / ios-arm64-simulator  → Xcode + iphoneos/iphonesimulator SDKs
@@ -417,31 +430,31 @@ stream-matrix:
 #                                       ANDROID_NDK_HOME or ~/Library/Android/sdk/ndk/)
 
 prebuild-ios-arm64:
-	tools/prebuild.sh ios-arm64
+	$(ge/JOBSERVER)tools/prebuild.sh ios-arm64
 
 prebuild-ios-arm64-simulator:
-	tools/prebuild.sh ios-arm64-simulator
+	$(ge/JOBSERVER)tools/prebuild.sh ios-arm64-simulator
 
 prebuild-android-arm64:
-	tools/prebuild.sh android-arm64
+	$(ge/JOBSERVER)tools/prebuild.sh android-arm64
 
 # Debug prebuilts: prebuilt/<platform>-debug/ with -g -O2 on *all* archives
 # (libge + vendor) so optimised-only bugs still reproduce under the debugger.
 # GE_PREBUILD_OPT=0 for true -O0. Android Studio Debug links
 # android-arm64-debug via cmake/android-arm64.cmake.
 prebuild-ios-arm64-debug:
-	tools/prebuild.sh --debug ios-arm64
+	$(ge/JOBSERVER)tools/prebuild.sh --debug ios-arm64
 
 prebuild-ios-arm64-simulator-debug:
-	tools/prebuild.sh --debug ios-arm64-simulator
+	$(ge/JOBSERVER)tools/prebuild.sh --debug ios-arm64-simulator
 
 prebuild-android-arm64-debug:
-	tools/prebuild.sh --debug android-arm64
+	$(ge/JOBSERVER)tools/prebuild.sh --debug android-arm64
 
 prebuild-debug: prebuild-ios-arm64-debug prebuild-ios-arm64-simulator-debug prebuild-android-arm64-debug
 
 prebuild-web-wasm:
-	tools/prebuild.sh web-wasm
+	$(ge/JOBSERVER)tools/prebuild.sh web-wasm
 
 prebuild: prebuild-ios-arm64 prebuild-ios-arm64-simulator prebuild-android-arm64 prebuild-web-wasm
 

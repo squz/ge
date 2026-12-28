@@ -15,19 +15,17 @@ cd "$(dirname "$0")/.."
 
 # Map patch file → submodule path where it applies.
 # Keep this in sync with vendor/patches/README.md.
-declare -A TARGETS=(
-)
-
-if (( ${#TARGETS[@]} == 0 )); then
-    echo "  OK    no patches registered"
-    exit 0
-fi
+target_of() {
+    case "$1" in
+        # <name>.patch) echo vendor/github.com/<owner>/<repo> ;;
+    esac
+}
 
 status=0
 for patch in vendor/patches/*.patch; do
     [[ -e "$patch" ]] || continue
     name=$(basename "$patch")
-    target=${TARGETS[$name]:-}
+    target=$(target_of "$name")
     if [[ -z "$target" ]]; then
         echo "  WARN  $name — no target mapping, skipping" >&2
         continue

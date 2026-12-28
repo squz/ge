@@ -16,6 +16,8 @@
 # platforms. Android gets SDL core only (consumers build the rest from the
 # submodule via cmake add_subdirectory).
 set -euo pipefail
+# shellcheck source=tools/compile-budget.sh
+source "$(dirname "$0")/compile-budget.sh"
 
 usage() {
   echo "usage: $0 [platform ...]" >&2
@@ -58,7 +60,6 @@ done
 GE_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$GE_ROOT"
 
-JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
 VENDOR="$GE_ROOT/vendor"
 SDL_SRC="$VENDOR/github.com/libsdl-org/SDL"
 BUILD="$GE_ROOT/build/rebuild-sdl"
@@ -117,7 +118,7 @@ build_sdl_apple() {
 
   echo "── SDL3 $dest_key ──"
   cmake "${cmake_args[@]}"
-  cmake --build "$bdir" -j"$JOBS"
+  ge_cmake_build "$bdir"
 
   # Find libSDL3.a (layout varies by generator)
   local lib
@@ -136,7 +137,7 @@ install_sdl_macos_prefix() {
     -DCMAKE_OSX_ARCHITECTURES=arm64 \
     -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_TESTS=OFF
-  cmake --build "$bdir" -j"$JOBS"
+  ge_cmake_build "$bdir"
   cmake --install "$bdir"
   cp "$bdir/libSDL3.a" "$VENDOR/sdl3/lib/macos-arm64/libSDL3.a" 2>/dev/null \
     || cp "$(find "$bdir" -name libSDL3.a | head -1)" "$VENDOR/sdl3/lib/macos-arm64/libSDL3.a"
@@ -175,7 +176,7 @@ build_image_ttf_macos() {
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
     -DBUILD_SHARED_LIBS=OFF \
     -DSDL3_DIR="$prefix/lib/cmake/SDL3"
-  cmake --build "$img_b" -j"$JOBS"
+  ge_cmake_build "$img_b"
   cp "$(find "$img_b" -name libSDL3_image.a | head -1)" "$dest/"
   mkdir -p "$VENDOR/sdl3/include/SDL3_image"
   cp "$img_src/include/SDL3_image/SDL_image.h" "$VENDOR/sdl3/include/SDL3_image/"
@@ -188,7 +189,7 @@ build_image_ttf_macos() {
     -DBUILD_SHARED_LIBS=OFF \
     -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
     -DSDLTTF_VENDORED=ON -DSDLTTF_HARFBUZZ=ON
-  cmake --build "$ttf_b" -j"$JOBS"
+  ge_cmake_build "$ttf_b"
   cp "$(find "$ttf_b" -name libSDL3_ttf.a | head -1)" "$dest/"
   for DIR in freetype harfbuzz plutosvg plutovg; do
     for LIB in "$ttf_b/external/$DIR/"*.a; do
@@ -225,7 +226,7 @@ build_image_ttf_ios() {
       -DCMAKE_OSX_SYSROOT="$sysroot" \
       -DCMAKE_INSTALL_PREFIX="$prefix" \
       -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_TESTS=OFF
-    cmake --build "$sdl_b" -j"$JOBS"
+    ge_cmake_build "$sdl_b"
     cmake --install "$sdl_b"
   }
 
@@ -239,7 +240,7 @@ build_image_ttf_ios() {
     -DCMAKE_OSX_SYSROOT="$sysroot" \
     -DBUILD_SHARED_LIBS=OFF \
     -DSDL3_DIR="$prefix/lib/cmake/SDL3"
-  cmake --build "$img_b" -j"$JOBS"
+  ge_cmake_build "$img_b"
   cp "$(find "$img_b" -name libSDL3_image.a | head -1)" "$dest/"
 
   local ttf_src="$BUILD/sdl3_ttf-src"
@@ -253,7 +254,7 @@ build_image_ttf_ios() {
     -DBUILD_SHARED_LIBS=OFF \
     -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
     -DSDLTTF_VENDORED=ON -DSDLTTF_HARFBUZZ=ON
-  cmake --build "$ttf_b" -j"$JOBS"
+  ge_cmake_build "$ttf_b"
   cp "$(find "$ttf_b" -name libSDL3_ttf.a | head -1)" "$dest/"
   for DIR in freetype harfbuzz plutosvg plutovg; do
     for LIB in "$ttf_b/external/$DIR/"*.a; do
@@ -275,7 +276,7 @@ build_sdl_android() {
       cands+=("${d%/}")
     done
     if [[ ${#cands[@]} -gt 0 ]]; then
-      ndk="$(printf '%s\n' "${cands[@]}" | sort -V | tail -1)"
+      ndk="$(printf '%s\n' ${cands[@]+"${cands[@]}"} | sort -V | tail -1)"
     fi
   fi
   if [[ -z "$ndk" || ! -d "$ndk" ]]; then
@@ -293,7 +294,7 @@ build_sdl_android() {
     -DANDROID_PLATFORM=android-26 \
     -DCMAKE_BUILD_TYPE=Release \
     -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_TESTS=OFF
-  cmake --build "$bdir" -j"$JOBS"
+  ge_cmake_build "$bdir"
   cp "$(find "$bdir" -name libSDL3.a | head -1)" "$dest/"
 }
 

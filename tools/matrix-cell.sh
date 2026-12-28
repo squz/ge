@@ -3041,16 +3041,16 @@ total=$((pass_count + fail_count))
 # Detect whether the only failure is the device-power-state sub-check, which
 # means the cell logic passed but the device fell asleep during the soak.
 device_asleep=0
-if [[ $fail_count -eq 1 && "${SUBCHECKS_FAILED[*]}" == "device-power-state" ]]; then
+if [[ $fail_count -eq 1 && "${SUBCHECKS_FAILED[*]-}" == "device-power-state" ]]; then
     device_asleep=1
 fi
 
 echo "── $CELL: $pass_count/$total passed ──"
 if [[ $fail_count -gt 0 ]]; then
     if [[ $device_asleep -eq 1 ]]; then
-        echo "  Failed: ${SUBCHECKS_FAILED[*]}  (device fell asleep — soak unreliable; exit $DEVICE_ASLEEP_EXIT)"
+        echo "  Failed: ${SUBCHECKS_FAILED[*]-}  (device fell asleep — soak unreliable; exit $DEVICE_ASLEEP_EXIT)"
     else
-        echo "  Failed: ${SUBCHECKS_FAILED[*]}"
+        echo "  Failed: ${SUBCHECKS_FAILED[*]-}"
     fi
     echo "  Artifacts: $ARTIFACTS"
     if [[ $device_asleep -eq 1 ]]; then

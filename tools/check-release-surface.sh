@@ -13,6 +13,8 @@
 #
 # Exit 0 on pass; non-zero with a clear FAIL line otherwise.
 set -euo pipefail
+# shellcheck source=tools/compile-budget.sh
+source "$(dirname "$0")/compile-budget.sh"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -91,7 +93,7 @@ pass "appchannel is empty under NDEBUG (debug=${DBG_SZ}B/${DBG_CH} Channel → r
 SAMPLE_BIN="${GE_SAMPLE_BIN:-sample/tiltbuggy/bin/tiltbuggy}"
 if [[ -z "${GE_SAMPLE_BIN:-}" && ! -x "$SAMPLE_BIN" ]]; then
   echo "  (building sample/tiltbuggy for symbol scan…)"
-  make -C sample/tiltbuggy -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)" >/dev/null
+  make -C sample/tiltbuggy >/dev/null  # no -j: it would leave the shared jobserver
 fi
 [[ -x "$SAMPLE_BIN" ]] || fail "no sample binary at $SAMPLE_BIN"
 

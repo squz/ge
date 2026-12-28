@@ -576,7 +576,7 @@ cell_android_emu_dist() {
         activity_raw=$(grep -oE 'android:name="[A-Za-z0-9_.]+Activity"' "$manifest" \
             | head -1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
     fi
-    [[ -z "$activity_raw" ]] && activity_raw=".${APP_NAME^}Activity"
+    [[ -z "$activity_raw" ]] && activity_raw=".$(printf %s "${APP_NAME:0:1}" | tr '[:lower:]' '[:upper:]')${APP_NAME:1}Activity"
     # A relative class name resolves against the manifest namespace (the store
     # id), not the installed .dev package.
     [[ "$activity_raw" == .* ]] && activity_raw="${store_id}${activity_raw}"
@@ -726,7 +726,7 @@ done
 echo
 echo "── Summary ──"
 any_fail=0
-for entry in "${STATUSES[@]}"; do
+for entry in ${STATUSES[@]+"${STATUSES[@]}"}; do
     IFS='|' read -r cell status notes <<< "$entry"
     local_symbol=""
     case "$status" in

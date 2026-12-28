@@ -412,6 +412,7 @@ you have already chosen, so ge's choice can always be told apart from yours:
 | `ge/JOBS := 1` in your Makefile, before the include | ge's default becomes 1 (serial) |
 | `ge/JOBS :=` (empty) before the include | ge adds no `-j`: serial unless the caller passes one |
 | nothing | `-j$(ncpu)` (`ge/NCPU`) |
+| nothing, where make's command line cannot be read (a sandbox) | serial, with a warning: ge cannot rule out `-j1`. Choose with `-jN` |
 
 `make ge/jobs` prints which of these is in force. If a build fails only in a
 fresh parallel tree, try `make -j1` first: if serial passes, the cause is a
@@ -420,6 +421,26 @@ generated header it does not declare), not ge's parallelism. The logic is
 `tools/jobs.mk` (GNU Make 3.81 on macOS hides `-j` from `$(MAKEFLAGS)`, so
 `tools/jobs-chosen.sh` reads the parent's command line and `$MAKEFLAGS` from the
 environment).
+
+**One compile budget.** `GE_COMPILE_BUDGET` (default: `ge/NCPU`; an explicit
+`-jN` or `ge/JOBS` sets it) is the most compilers ge runs at once, whatever the
+nesting. Under make it is make's jobserver, shared by make's own compiles, tool
+scripts (`tools/compile-budget.sh`, `tools/compile_budget.py`) and sub-makes.
+Each script runs under a holder, which ends only when no compile of the script is
+left, so make never reuses a dead recipe's slot too early; a broker process alone
+takes and returns its jobserver tokens, so a job or script that is killed loses
+none (`tools/compile_budget.py`).
+A recipe that runs a script which fans out must carry `$(ge/JOBSERVER)`, or make
+closes the jobserver and the script falls back to its own pool of that size. A
+new fan-out uses `run_job`/`wait_jobs` or `compile_budget.run`, and a cmake build
+uses `ge_cmake_build` (`tools/cmake-build.sh` from a recipe); a Python program
+calls `compile_budget.hold()` first; never the CPU count, and never `-j` under a jobserver. `make compile-budget-test` checks
+it. Separate gates each have their own budget; gradle and xcodebuild size
+themselves.
+
+**Shell scripts run under macOS's own bash, 3.2.** `make macos-bash-test` checks
+every tracked one: no `mapfile`, `declare -A` or `${x^}`, and under `set -u` an
+array that may be empty expands as `${a[@]+"${a[@]}"}`.
 
 ### Generic Targets
 

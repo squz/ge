@@ -17,6 +17,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_cook_identity_drift as drift  # noqa: E402
+import compile_budget  # noqa: E402
 
 COMMITTED = {'scripts': {'tools/prebuild.sh': 'aa'}, 'inputs': {'src/a.cpp': '01'}}
 
@@ -108,4 +109,5 @@ class Keys(unittest.TestCase):
 
 
 if __name__ == '__main__':
+    compile_budget.hold()
     unittest.main()

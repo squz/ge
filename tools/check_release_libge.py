@@ -37,6 +37,7 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 import check_android_release_clean as android  # noqa: E402
+import compile_budget  # noqa: E402
 
 IOS_BUILD_PROJECT = os.path.join(TOOLS, 'ios-build', 'build_project.rb')
 DEFAULT_PLATFORMS = ('ios-arm64', 'android-arm64')
@@ -83,8 +84,8 @@ def scan(root, marker_list=None):
 
 
 def compile_slice(platform):
-    proc = subprocess.run([os.path.join(TOOLS, 'prebuild.sh'), '--scan-markers', platform],
-                          cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    proc = compile_budget.run([os.path.join(TOOLS, 'prebuild.sh'), '--scan-markers', platform],
+                              cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return platform, proc.returncode, proc.stdout
 
 
@@ -126,4 +127,5 @@ def main(argv):
 
 
 if __name__ == '__main__':
+    compile_budget.hold()
     sys.exit(main(sys.argv[1:]))

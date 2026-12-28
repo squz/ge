@@ -18,11 +18,12 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 
-mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACMR)
+staged=()  # no mapfile: macOS's own bash is 3.2
+while IFS= read -r path; do staged+=("$path"); done < <(git diff --cached --name-only --diff-filter=ACMR)
 
 # ── 1. Reject staged binary cook outputs ──────────────────────────────────
 bin_bad=()
-for path in "${staged[@]}"; do
+for path in ${staged[@]+"${staged[@]}"}; do
   base="${path##*/}"
   if [[ "$path" == prebuilt/* && "$base" == *.a ]]; then
     bin_bad+=("$path"); continue
@@ -49,7 +50,7 @@ done
 if ((${#bin_bad[@]} > 0)); then
   {
     echo "error: do not commit prebuilt/binary cook outputs (Phase 1 LFS exit):"
-    for p in "${bin_bad[@]}"; do
+    for p in ${bin_bad[@]+"${bin_bad[@]}"}; do
       echo "  $p"
     done
     echo ""
@@ -120,7 +121,7 @@ RELEVANT_PATTERNS=(
 )
 
 relevant=false
-for path in "${staged[@]}"; do
+for path in ${staged[@]+"${staged[@]}"}; do
   for pat in "${RELEVANT_PATTERNS[@]}"; do
     if [[ "$path" =~ $pat ]]; then
       relevant=true

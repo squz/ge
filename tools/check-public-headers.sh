@@ -9,6 +9,8 @@
 #
 # Usage: tools/check-public-headers.sh
 set -euo pipefail
+# shellcheck source=tools/compile-budget.sh
+source "$(dirname "$0")/compile-budget.sh"
 cd "$(dirname "$0")/.."
 
 flags=(
@@ -24,17 +26,20 @@ flags=(
   -DSQLITE_ENABLE_SESSION -DLUNASVG_BUILD_STATIC
 )
 
+compile_header() {
+  clang++ "${flags[@]}" "$1" >"$log/$(basename "$1").log" 2>&1 || touch "$log/$(basename "$1").fail"
+}
+
 fail=0
 log="$(mktemp -d)"
-trap 'rm -rf "$log"' EXIT
+trap 'rm -rf "${log:?}"' EXIT
 n=0
 for h in include/ge/*.h; do
   n=$((n + 1))
   # Run in parallel, one log per header; collect failures afterwards.
-  ( clang++ "${flags[@]}" "$h" >"$log/$(basename "$h").log" 2>&1 || touch "$log/$(basename "$h").fail" ) &
-  if (( n % 8 == 0 )); then wait; fi
+  run_job compile_header "$h"
 done
-wait
+wait_jobs
 
 for f in "$log"/*.fail; do
   [ -e "$f" ] || continue

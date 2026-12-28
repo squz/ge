@@ -5,7 +5,7 @@
   "config": "release",
   "scripts": {
     "tools/lift-headers.sh": "18b34b4df311ac9eb1b8c60a7cd9f0da6ebfe93200c8e541ef7770f7f976aee5",
-    "tools/prebuild.sh": "ee9a2bc954b6ef47d10b2eadc497940850be643142ade5cecb2b5a3cac70e48a"
+    "tools/prebuild.sh": "674d877e9da8657ff327c39816cd4b5b2c3ccd04ca9b0480f101565422a55279"
   },
   "submodule_shas": {
     "vendor/github.com/ARM-software/astc-encoder": "701503966b1ac2ebd2616cba94adee5ae8ba6363",

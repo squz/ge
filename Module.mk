@@ -95,13 +95,13 @@ ge/SDL_LIBS = $(ge/SDL3_LIB) $(ge/SDL3_IMAGE_LIB) $(ge/SDL3_TTF_LIB) $(ge/FREETY
 # ensure-sdl.sh takes a mutex and fast-exits when the set is already there,
 # so one cook serves all seven.
 $(ge)/vendor/sdl3/lib/macos-arm64/lib%.a:
-	@$(ge)/tools/ensure-sdl.sh macos-arm64
+	$(ge/JOBSERVER)@$(ge)/tools/ensure-sdl.sh macos-arm64
 
 $(ge)/vendor/sdl3/lib/ios-arm64/lib%.a:
-	@$(ge)/tools/ensure-sdl.sh ios-arm64
+	$(ge/JOBSERVER)@$(ge)/tools/ensure-sdl.sh ios-arm64
 
 $(ge)/vendor/sdl3/lib/ios-arm64-simulator/lib%.a:
-	@$(ge)/tools/ensure-sdl.sh ios-arm64-simulator
+	$(ge/JOBSERVER)@$(ge)/tools/ensure-sdl.sh ios-arm64-simulator
 
 # macOS frameworks needed by any ge desktop app (SDL3 + sokol/Metal + VideoToolbox +
 # CoreMotion). Apps can extend via FRAMEWORKS += ... after the include.
@@ -477,7 +477,7 @@ all: game
 # Which parallelism decision is in force (🎯T196): see tools/jobs.mk.
 .PHONY: ge/jobs
 ge/jobs:
-	@echo "ge/JOBS=$(ge/JOBS) (ncpu $(ge/NCPU)); -j chosen by caller: $(if $(strip $(ge/JOBS_CHOSEN)),yes - ge adds none,no - $(if $(strip $(ge/JOBS)),ge adds -j$(strip $(ge/JOBS)),ge/JOBS is empty: ge adds none))"
+	@echo "ge/JOBS=$(ge/JOBS) (ncpu $(ge/NCPU)); -j chosen by caller: $(if $(filter-out none,$(ge/JOBS_CHOSEN)),$(if $(filter unknown,$(ge/JOBS_CHOSEN)),unknown (make's command line is unreadable here),yes) - ge adds none,no - $(if $(strip $(ge/JOBS)),ge adds -j$(strip $(ge/JOBS)),ge/JOBS is empty: ge adds none))"
 game: $(APP)
 
 # Console stream host — totally different build (build-server/, -DGE_SERVER_BUILD,
@@ -919,17 +919,17 @@ $(ge/TEST_BIN): $(ge/TEST_OBJ) $(ge/LIB) $(APP_LIBS) $(ge/TEST_LINK_DEPS) $(ge/S
 #
 # GE_SKIP_ENSURE_PREBUILT=1 skips it and will happily link a stale tree.
 define ge/ensure-prebuilt
-@if [ "$(GE_SKIP_ENSURE_PREBUILT)" = "1" ]; then \
+$(ge/JOBSERVER)@if [ "$(GE_SKIP_ENSURE_PREBUILT)" = "1" ]; then \
     echo "ge: GE_SKIP_ENSURE_PREBUILT=1 — skipping prebuilt freshness check"; \
 else \
-    $(ge)/tools/ensure-prebuilt.sh $(1); \
+    exec $(ge)/tools/ensure-prebuilt.sh $(1); \
 fi
 endef
 
 # Release lanes always cook-check the NDEBUG tree: neither skipping the check
 # nor GE_PREBUILD_DEBUG (which would cook the debug tree instead) applies.
 define ge/ensure-prebuilt-release
-env -u GE_PREBUILD_DEBUG $(ge)/tools/ensure-prebuilt.sh $(1)
+$(ge/JOBSERVER)env -u GE_PREBUILD_DEBUG $(ge)/tools/ensure-prebuilt.sh $(1)
 endef
 
 # The iOS lanes link vendor/sdl3/lib/<platform> through xcodebuild's
@@ -938,7 +938,7 @@ endef
 # ge/ensure-prebuilt above. Android needs none: cmake/android-arm64.cmake
 # builds SDL from the submodule with add_subdirectory.
 define ge/ensure-sdl
-@$(ge)/tools/ensure-sdl.sh $(1)
+$(ge/JOBSERVER)@$(ge)/tools/ensure-sdl.sh $(1)
 endef
 
 
@@ -1049,14 +1049,14 @@ web:
 	    exit 1; \
 	}
 	$(call ge/ensure-prebuilt-release,web-wasm)
-	emcmake cmake -B $(BUILD_DIR)/web -S $(ge)/tools/web-template \
+	CMAKE_GENERATOR="Unix Makefiles" emcmake cmake -B $(BUILD_DIR)/web -S $(ge)/tools/web-template \
 	    -DCMAKE_BUILD_TYPE=Release \
 	    -DGE_ROOT=$(abspath $(ge)) \
 	    -DAPP_ROOT=$(CURDIR) \
 	    -DAPP_NAME=$(APP_BIN_NAME) \
 	    "-DAPP_DISPLAY_NAME=$(APP_DISPLAY_NAME)" \
 	    "-DAPP_SOURCES=$(subst $(ge/space),;,$(abspath $(APP_SRC)))"
-	cmake --build $(BUILD_DIR)/web -j
+	$(ge/JOBSERVER)$(ge)/tools/cmake-build.sh $(BUILD_DIR)/web
 	@echo "→ $(BUILD_DIR)/web/$(APP_BIN_NAME).html  (serve: python3 -m http.server -d $(BUILD_DIR)/web 8080)"
 
 # ── ge player for iOS / Android ────────────────────────────────────

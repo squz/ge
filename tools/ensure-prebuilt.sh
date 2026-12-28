@@ -117,8 +117,13 @@ if git -C "$GE_ROOT" submodule status --recursive 2>/dev/null \
   exit 1
 fi
 
+# From here this script is a recipe with compiles under it, so it has a holder.
+GE_SELF="$GE_ROOT/tools/ensure-prebuilt.sh"
+# shellcheck source=tools/compile-budget.sh
+source "$GE_ROOT/tools/compile-budget.sh" ${PREBUILD_FLAGS[@]+"${PREBUILD_FLAGS[@]}"} "$PLATFORM"
+
 echo "ge: prebuilt/$PREBUILT_KEY is stale — full prebuild of every archive…"
-tools/prebuild.sh "${PREBUILD_FLAGS[@]}" "$PLATFORM"
+tools/prebuild.sh ${PREBUILD_FLAGS[@]+"${PREBUILD_FLAGS[@]}"} "$PLATFORM"
 
 if ! "${VERIFY[@]}"; then
   echo "error: prebuilt/$PREBUILT_KEY still stale after full rebuild." >&2

@@ -5,11 +5,12 @@
 # Usage: cd sq/tools/macos && bash build-deps.sh
 
 set -euo pipefail
+# shellcheck source=tools/compile-budget.sh
+source "$(dirname "$0")/../compile-budget.sh"
 cd "$(dirname "$0")"
 
 VENDOR="$(pwd)/../../vendor"
 BUILD="$(pwd)/build"
-JOBS=$(sysctl -n hw.ncpu)
 
 # ── Library versions ─────────────────────────────
 # Keep in sync with ios/build-deps.sh and android/build-deps.sh
@@ -73,7 +74,7 @@ cmake -S "$DAWN_SRC" -B "$DAWN_B" \
     -DTINT_BUILD_GLSL_VALIDATOR=OFF
 
 echo "==> Building Dawn (this takes a while)..."
-cmake --build "$DAWN_B" -j"$JOBS"
+ge_cmake_build "$DAWN_B"
 
 mkdir -p "$DAWN_DEST"
 cp "$DAWN_B/src/dawn/libdawn_proc.a" "$DAWN_DEST/"
@@ -102,7 +103,7 @@ cmake -S "$SDL_SRC" -B "$SDL_B" \
     -DSDL_STATIC=ON
 
 echo "==> Building SDL3..."
-cmake --build "$SDL_B" -j"$JOBS"
+ge_cmake_build "$SDL_B"
 
 echo "==> Installing SDL3 to staging prefix..."
 cmake --install "$SDL_B"
@@ -128,7 +129,7 @@ cmake -S "$SDL_IMAGE_SRC" -B "$SDL_IMAGE_B" \
     -DSDL3_DIR="$SDL_PREFIX/lib/cmake/SDL3"
 
 echo "==> Building SDL3_image..."
-cmake --build "$SDL_IMAGE_B" -j"$JOBS"
+ge_cmake_build "$SDL_IMAGE_B"
 
 cp "$SDL_IMAGE_B/libSDL3_image.a" "$SDL_DEST/"
 
@@ -157,7 +158,7 @@ cmake -S "$SDL_TTF_SRC" -B "$SDL_TTF_B" \
     -DSDLTTF_HARFBUZZ=ON
 
 echo "==> Building SDL3_ttf..."
-cmake --build "$SDL_TTF_B" -j"$JOBS"
+ge_cmake_build "$SDL_TTF_B"
 
 cp "$SDL_TTF_B/libSDL3_ttf.a" "$SDL_DEST/"
 

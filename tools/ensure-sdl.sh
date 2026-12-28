@@ -87,6 +87,12 @@ LOCK_TIMEOUT="${GE_ENSURE_SDL_LOCK_TIMEOUT:-1800}"
 # instead of waiting. A lock directory with no pid file yet is a holder
 # mid-way through acquiring — not stale — and is still subject to the
 # ordinary timeout.
+# Seven make recipes reach here at once and one cooks; the other six give their
+# compile slots to that cook while they wait.
+# shellcheck source=tools/compile-budget.sh
+GE_SELF="$GE_ROOT/tools/ensure-sdl.sh"
+source "$GE_ROOT/tools/compile-budget.sh"
+
 waited=0
 until mkdir "$LOCK" 2>/dev/null; do
   if [[ -f "$LOCK_PID_FILE" ]]; then
@@ -100,16 +106,19 @@ until mkdir "$LOCK" 2>/dev/null; do
   if [[ "$waited" -ge "$LOCK_TIMEOUT" ]]; then
     echo "error: timed out after ${LOCK_TIMEOUT}s waiting for $LOCK" >&2
     echo "       A previous cook may have been killed; remove that directory." >&2
+    ge_reclaim_slot
     exit 1
   fi
   if [[ "$waited" -eq 0 ]]; then
     echo "ge: waiting for a concurrent vendor/sdl3/$PLATFORM cook…"
+    ge_lend_slot
   fi
   sleep 2
   waited=$((waited + 2))
 done
 echo "$$" > "$LOCK_PID_FILE"
 trap 'rm -rf "$LOCK" 2>/dev/null || true' EXIT
+ge_reclaim_slot
 
 # Re-check: whoever held the lock may have cooked exactly what we wanted.
 STILL_MISSING="$(missing)"

@@ -210,7 +210,7 @@ for v in APP_STORE_CONNECT_API_KEY_KEY_ID APP_STORE_CONNECT_API_KEY_ISSUER_ID AP
   if [ -z "${!v:-}" ]; then missing+=("$v"); fi
 done
 if [ "${#missing[@]}" -gt 0 ]; then
-  echo "ERROR: missing ASC API key env: ${missing[*]}" >&2
+  echo "ERROR: missing ASC API key env: ${missing[*]-}" >&2
   echo "  See ge/docs/release-setup.md or place ~/.appstoreconnect/api_key.json" >&2
   exit 1
 fi

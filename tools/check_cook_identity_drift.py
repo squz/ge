@@ -32,6 +32,9 @@ import sys
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
+sys.path.insert(0, TOOLS)
+import compile_budget  # noqa: E402
+
 DEBUG_SUFFIX = '-debug'
 
 
@@ -75,8 +78,8 @@ def check_key(key, root=ROOT, prebuild=None):
     with open(path, 'rb') as f:
         original = f.read()
     try:
-        proc = subprocess.run(prebuild + ['--identity-only'] + prebuild_args(key), cwd=root,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        proc = compile_budget.run(prebuild + ['--identity-only'] + prebuild_args(key), cwd=root,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         with open(path, 'rb') as f:
             rewritten = f.read()
     finally:
@@ -112,4 +115,5 @@ def main(argv):
 
 
 if __name__ == '__main__':
+    compile_budget.hold()
     sys.exit(main(sys.argv[1:]))

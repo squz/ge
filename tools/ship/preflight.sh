@@ -162,7 +162,7 @@ if [ ${#blocked_reasons[@]} -eq 0 ]; then
     exit 0
 else
     echo "BLOCKED:"
-    for reason in "${blocked_reasons[@]}"; do
+    for reason in ${blocked_reasons[@]+"${blocked_reasons[@]}"}; do
         echo "  - ${reason}"
     done
     exit 1

@@ -82,7 +82,7 @@ for h in $app_shaders $render_shaders; do
 done
 if (( ${#missing[@]} > 0 )); then
     echo "✗ server-clean-tree-check: app objects compiled but these shader headers were not made first:"
-    printf '    %s\n' "${missing[@]}"
+    printf '    %s\n' ${missing[@]+"${missing[@]}"}
     exit 1
 fi
 
