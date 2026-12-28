@@ -16,6 +16,7 @@ Everything it writes is inside a temporary directory it creates, bar
 the keystore `export` makes with mktemp, which the test removes.
 """
 import base64
+import json
 import os
 import re
 import stat
@@ -168,6 +169,11 @@ class NoSecretOnACommandLine(unittest.TestCase):
         self.assertIn("SHA256:", fingerprint.stdout)
         self.assertNotIn(CANARY, fingerprint.stdout + fingerprint.stderr)
         self.assert_no_secret_in_arguments("fingerprint")
+        # fingerprint exports the key to read it, and must wipe that file.
+        with open(self.log) as fh:
+            last_keytool = [json.loads(l) for l in fh if l.startswith('["keytool"')][-1]
+        exported = last_keytool[last_keytool.index("-keystore") + 1]
+        self.assertFalse(os.path.exists(exported), "fingerprint left the exported key on disk")
 
     def test_mint_refuses_an_alias_that_would_break_the_keychain_command(self):
         self.env["ANDROID_KEY_ALIAS"] = "up'load"

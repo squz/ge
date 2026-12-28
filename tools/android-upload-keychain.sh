@@ -255,8 +255,12 @@ cmd_fingerprint() {
     exit 1
   fi
   eval "$(cmd_export)"
-  local tmp="$ANDROID_KEYSTORE_PATH"
-  trap 'wipe_file "$tmp"' EXIT INT TERM
+  # Not a `local`: the EXIT trap runs after this function returns, and
+  # under `set -u` an unbound local there aborts the trap and leaves the
+  # exported private key on disk.
+  PLAY_UPLOAD_TMP="$ANDROID_KEYSTORE_PATH"
+  local tmp="$PLAY_UPLOAD_TMP"
+  trap 'wipe_file "${PLAY_UPLOAD_TMP:-}"' EXIT INT TERM
   keytool -list -v \
     -keystore "$tmp" \
     -alias "$ANDROID_KEY_ALIAS" \
