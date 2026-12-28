@@ -1006,6 +1006,9 @@ ge/GRADLE_INIT = --init-script "$(abspath $(ge))/android-shared/ge-dev.init.grad
 ge/DEV_EPOCH = 1704067200
 ge/DEV_VERSION_CODE = $(shell echo $$(( $$(date +%s) - $(ge/DEV_EPOCH) )))
 
+# Make echoes recipe lines, and cv keeps that echo in its job logs, so what
+# spyder hands us reaches gradle through the environment and never sits on an
+# echoed line (tools/check_recipe_echo.py holds every recipe to this).
 .PHONY: ge/android
 ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_GLES) $(ge/RENDER_SHADERS_GLES) ge/dev-icons
 	@if [ ! -d android ]; then \
@@ -1013,7 +1016,9 @@ ge/android: $(ge/APP_SHADERS_SPIRV) $(ge/RENDER_SHADERS_SPIRV) $(ge/APP_SHADERS_
 	    exit 1; \
 	fi
 	$(call ge/ensure-prebuilt,--debug android-arm64)
-	cd android && GE_SPYDER_DIAL="$(ge/SPYDER_DIAL)" GE_SPYDER_KEY="$(ge/SPYDER_KEY)" GE_DEV_VERSION_CODE="$(ge/DEV_VERSION_CODE)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
+	$(eval export ge_dev_spyder_dial := $$(ge/SPYDER_DIAL))
+	$(eval export ge_dev_spyder_key := $$(ge/SPYDER_KEY))
+	cd android && GE_SPYDER_DIAL="$$ge_dev_spyder_dial" GE_SPYDER_KEY="$$ge_dev_spyder_key" GE_DEV_VERSION_CODE="$(ge/DEV_VERSION_CODE)" ./gradlew $(ge/GRADLE_INIT) assembleDebug
 	@$(ge/check-identity) --lane dev android-apk android/app/build/outputs/apk/debug/app-debug.apk
 	@echo "APK: android/app/build/outputs/apk/debug/app-debug.apk ($(APP_ID).dev, installs beside the store app)"
 
