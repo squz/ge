@@ -536,7 +536,7 @@ TEST_CASE("iap: banners follow actions and access through retries and dismissal"
         Case{Buy, true, "", AlreadyOwned},
         Case{Buy, false, "", OwnershipUnconfirmed},
         Case{Buy, true, nullptr, AlreadyOwned},
-        Case{Restore, true, nullptr, Restored},
+        Case{Restore, true, nullptr, AlreadyOwned},
         Case{Buy, false, nullptr, PurchaseUnconfirmed},
         Case{Restore, false, nullptr, RestoreUnconfirmed},
     }) {
@@ -595,4 +595,59 @@ TEST_CASE("iap: banners follow actions and access through retries and dismissal"
         retry.tick(0, true, true);
         CHECK_FALSE(retry.outcome());
     }
+}
+
+TEST_CASE("iap: a store-busy reply expires even without a credit") {
+    using namespace ge::iap::feedback;
+    Banner b;
+    SUBCASE("retry after pending payment") {
+        b.begin(Kind::Buy, 1, false);
+        b.reply(1, false, "pending", false, false);
+        b.begin(Kind::Buy, 2, false);
+        b.reply(2, false, "purchaseInProgress", false, false);
+    }
+    SUBCASE("the original sheet cancels after timeout and retry") {
+        b.begin(Kind::Buy, 1, false);
+        b.tick(kAnswerTimeoutS, true, false);
+        b.begin(Kind::Buy, 2, false);
+        b.reply(2, false, "purchaseInProgress", false, false);
+        b.reply(1, false, "userCancelled", false, false);
+    }
+    SUBCASE("another product holds the sheet") {
+        Banner other;
+        other.begin(Kind::Buy, 1, false);
+        b.begin(Kind::Buy, 2, false);
+        b.reply(2, false, "purchaseInProgress", false, false);
+        other.tick(5, true, false);
+        CHECK(other.busy());
+        CHECK(other.outcome() == StoreOutcome::PurchaseInProgress);
+    }
+    SUBCASE("restore rejected while the sheet is open") {
+        b.begin(Kind::Restore, 1, false);
+        b.reply(1, false, "purchaseInProgress", false, false);
+    }
+    CHECK_FALSE(b.busy());
+    CHECK(b.needsTime());
+    b.tick(5, false, false);
+    CHECK(b.outcome() == StoreOutcome::PurchaseInProgress);
+    b.tick(5, true, false);
+    CHECK_FALSE(b.outcome());
+    CHECK_FALSE(b.needsTime());
+    b.tick(0, true, true);
+    CHECK(b.outcome() == StoreOutcome::Confirmed);
+}
+
+TEST_CASE("iap: a successful retry cannot announce an earlier credit twice") {
+    using namespace ge::iap::feedback;
+    Banner b;
+    b.begin(Kind::Buy, 1, false);
+    b.reply(1, false, "pending", false, false);
+    b.begin(Kind::Buy, 2, false);
+    b.tick(0, true, true);
+    CHECK(b.outcome() == StoreOutcome::Confirmed);
+    b.tick(3, true, true);
+    b.reply(2, true, "", false, true);
+    CHECK(b.outcome() == StoreOutcome::Confirmed);
+    b.tick(2, true, true);
+    CHECK_FALSE(b.outcome());
 }

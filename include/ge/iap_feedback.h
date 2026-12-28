@@ -140,7 +140,13 @@ private:
 class Banner {
 public:
     bool busy() const { return tracker_.busy(); }
-    std::optional<StoreOutcome> outcome() const { return shown_; }
+    std::optional<StoreOutcome> outcome() const {
+        // Only the tracker can keep progress visible. Even a store reply
+        // saying another purchase is in progress is a timed message.
+        if (auto active = tracker_.active(); active && !credited_)
+            return *active == Kind::Buy ? StoreOutcome::PurchaseInProgress : StoreOutcome::RestoreInProgress;
+        return shown_;
+    }
 
     void begin(Kind kind, std::uint64_t id, bool owned) {
         if (!tracker_.begin(kind, id)) return;
@@ -150,7 +156,7 @@ public:
         kind_ = kind;
         ownedAtStart_ = owned;
         credited_ = false;
-        show(kind == Kind::Buy ? StoreOutcome::PurchaseInProgress : StoreOutcome::RestoreInProgress);
+        shown_.reset();
     }
 
     void reply(std::uint64_t id, bool ok, std::string_view error, bool alreadyOwned, bool owned) {
@@ -161,7 +167,7 @@ public:
         const bool credit = watch_.take(owned);
         // An earlier approval may have resolved this retry (or timeout)
         // even if the store still thinks a sheet is open.
-        if (credited_ && owned && (!ok || answer == Answer::Late)) return;
+        if (credited_ && owned) return;
         auto result = kind_ == Kind::Buy ? buyOutcome(ok, error, alreadyOwned)
                                        : restoreOutcome(ok, error, owned);
         if (ok && !owned && kind_ == Kind::Buy) result = OwnershipUnconfirmed;
@@ -177,7 +183,7 @@ public:
         using enum StoreOutcome;
         if (!owned && (shown_ == Purchased || shown_ == AlreadyOwned ||
                        shown_ == Restored || shown_ == Confirmed)) shown_.reset();
-        if (shown_ && foreground && !inProgress() && (remaining_ -= dt) <= 0) shown_.reset();
+        if (shown_ && foreground && (remaining_ -= dt) <= 0) shown_.reset();
         if (auto missed = tracker_.tick(dt, foreground)) {
             if (!owned) {
                 if (!credited_) {
@@ -193,14 +199,10 @@ public:
         }
     }
 
-    bool needsTime() const { return busy() || (shown_ && !inProgress()); }
+    bool needsTime() const { return busy() || shown_.has_value(); }
 
 private:
-    bool inProgress() const {
-        return shown_ == StoreOutcome::PurchaseInProgress || shown_ == StoreOutcome::RestoreInProgress;
-    }
     StoreOutcome accessibleOutcome() const {
-        if (kind_ == Kind::Restore) return StoreOutcome::Restored;
         return ownedAtStart_ ? StoreOutcome::AlreadyOwned : StoreOutcome::Confirmed;
     }
     void show(StoreOutcome result) {

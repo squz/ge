@@ -141,10 +141,10 @@ bool IapDemo::handleEvent(const ge::PointerEvent& ev) {
 void IapDemo::update(float dt, bool foreground) {
     Impl& m = *i_;
     const bool owned = ge::iap::owned(kProduct);
-    if (m.replies.empty()) m.banner.tick(dt, foreground, owned);
+    m.banner.tick(dt, foreground, owned);
     for (const auto& r : m.replies) {
-        SPDLOG_INFO("tiltbuggy: store reply op={} ok={} alreadyOwned={} code={}",
-                    r.op, r.ok, r.alreadyOwned, r.error);
+        SPDLOG_INFO("tiltbuggy: store reply op={} ok={} alreadyOwned={}",
+                    r.op, r.ok, r.alreadyOwned);
         m.banner.reply(r.op, r.ok, r.error, r.alreadyOwned, owned);
     }
     m.replies.clear();
