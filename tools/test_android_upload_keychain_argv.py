@@ -75,8 +75,13 @@ if cmd == "find-generic-password":
 elif cmd == "delete-generic-password":
     os.remove(store)
 elif cmd == "add-generic-password":
-    if os.path.exists(store) and "-U" not in args:
-        sys.exit("duplicate item")
+    if os.path.exists(store):
+        if "-U" not in args:
+            sys.exit("duplicate item")
+        if "-T" in args:
+            sys.exit("security stub: update would prompt for an ACL change")
+    elif "-U" in args or "-T" not in args or args[args.index("-T") + 1] != "/usr/bin/security":
+        sys.exit("security stub: creation must grant access to /usr/bin/security")
     with open(store, "w") as fh:
         fh.write(args[args.index("-w") + 1])
 else:
@@ -200,10 +205,14 @@ class NoSecretOnACommandLine(unittest.TestCase):
         with open(self.store, "w") as fh:
             fh.write("old item")
         self.env["ANDROID_KEYSTORE_KEYCHAIN_REPLACE"] = "1"
-        self.assertEqual(self.run_script("mint").returncode, 0)
+        mint = self.run_script("mint")
+        self.assertEqual(mint.returncode, 0, mint.stderr)
         with open(self.log) as fh:
             self.assertNotIn("delete-generic-password", fh.read())
-        self.assertEqual(self.run_script("export").returncode, 0)
+        export = self.run_script("export")
+        self.assertEqual(export.returncode, 0, export.stderr)
+        self.assertIn("export ANDROID_KEYSTORE_PASSWORD='%s'" % CANARY, export.stdout)
+        self.assert_no_secret_in_arguments("replace and export")
 
     def test_mint_refuses_an_alias_that_would_break_the_keychain_command(self):
         self.env["ANDROID_KEY_ALIAS"] = "up'load"

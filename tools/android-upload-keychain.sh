@@ -114,10 +114,15 @@ cmd_mint() {
   require_security
   require_keytool
 
-  if item_exists && [[ "${ANDROID_KEYSTORE_KEYCHAIN_REPLACE:-}" != "1" ]]; then
-    echo "error: keychain item already exists: $SERVICE / $ACCOUNT" >&2
-    echo "  Refusing to overwrite. Set ANDROID_KEYSTORE_KEYCHAIN_REPLACE=1 to replace." >&2
-    exit 1
+  local store_option='-T /usr/bin/security'
+  if item_exists; then
+    if [[ "${ANDROID_KEYSTORE_KEYCHAIN_REPLACE:-}" != "1" ]]; then
+      echo "error: keychain item already exists: $SERVICE / $ACCOUNT" >&2
+      echo "  Refusing to overwrite. Set ANDROID_KEYSTORE_KEYCHAIN_REPLACE=1 to replace." >&2
+      exit 1
+    fi
+    # An update with -T also changes the item's ACL and can open a dialog.
+    store_option='-U'
   fi
 
   local tmp password dname payload
@@ -179,8 +184,8 @@ PY
   # Count bytes, including the newline and the space for the terminating
   # NUL in security's 4096-byte input buffer. -U replaces in place.
   local LC_ALL=C line
-  printf -v line 'add-generic-password -s "%s" -a "%s" -l "Play upload (%s)" -T /usr/bin/security -U -w %s%s%s\n' \
-    "$SERVICE" "$ACCOUNT" "$ACCOUNT" "$q" "$payload" "$q"
+  printf -v line 'add-generic-password -s "%s" -a "%s" -l "Play upload (%s)" %s -w %s%s%s\n' \
+    "$SERVICE" "$ACCOUNT" "$ACCOUNT" "$store_option" "$q" "$payload" "$q"
   if (( ${#line} >= 4096 )); then
     echo "error: upload-key command too long for security -i (maximum 4095 bytes); shorten the distinguished name" >&2
     exit 1
