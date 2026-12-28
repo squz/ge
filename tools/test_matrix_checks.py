@@ -19,7 +19,10 @@ Run: `python3 tools/test_matrix_checks.py`
 
 from __future__ import annotations
 
+import contextlib
 import http.server
+import importlib.util
+import io
 import json
 import os
 import re
@@ -31,6 +34,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+import types
 import unittest
 from pathlib import Path
 
@@ -57,6 +61,10 @@ def functions(names: list[str], path: Path = MATRIX_CELL) -> str:
 
 
 COMMON = ["pass_check", "fail_check", "warn_check"]
+
+# The liveness readers and the stop-before-launch helpers built on them.
+SIM_LIVE = ["ios_sim_app_running", "ios_sim_is_running", "ios_sim_stop_app"]
+ANDROID_LIVE = ["android_app_running", "android_is_running", "android_stop_app"]
 
 
 class Case(unittest.TestCase):
@@ -248,7 +256,8 @@ class MatrixTestScript(Case):
 
 class StartupFlashTests(Case):
     FNS = ["magenta_percent", "scan_magenta_frames",
-           "check_startup_flash_android", "check_startup_flash_ios"]
+           "check_startup_flash_android", "check_startup_flash_ios",
+           *SIM_LIVE, *ANDROID_LIVE]
 
     def tools(self, *, pull_creates: bool = True, am_start_rc: int = 0,
               frames: int = 3, convert_rc: int = 0, magenta: str = "0") -> None:
@@ -256,6 +265,7 @@ class StartupFlashTests(Case):
             args="$*"
             case "$args" in
               *screenrecord*) exit 0 ;;
+              *pidof*)        echo pidof-status=1; exit 0 ;;
               *"am start"*)   exit {am_start_rc} ;;
               *" pull "*)     {'printf video > "$5"' if pull_creates else ': > "$5"'}; exit 0 ;;
             esac
@@ -264,6 +274,7 @@ class StartupFlashTests(Case):
         self.stub("xcrun", f"""
             case "$*" in
               *recordVideo*) for last; do :; done; printf video > "$last"; exit 0 ;;
+              *launchctl*) echo "1 0 com.apple.springboard"; exit 0 ;;
               *"simctl launch"*) exit {am_start_rc} ;;
             esac
             exit 0
@@ -428,12 +439,13 @@ class AccelSynthTests(Case):
         (self.state / "log").write_text(log_lines)
         self.stub("xcrun", f"""
             case "$*" in
+              *launchctl*) echo "1 0 com.apple.springboard"; exit 0 ;;
               *"simctl spawn"*) cat "$STATE/log"; /bin/sleep 5 ;;
               *"simctl launch"*) exit {launch_rc} ;;
             esac
             exit 0
             """)
-        return self.run_fn(["check_accelsynth_ios_sim"],
+        return self.run_fn([*SIM_LIVE, "check_accelsynth_ios_sim"],
                            "check_accelsynth_ios_sim udid com.example.app",
                            prelude=f'ARTIFACTS="{self.artifacts}"')
 
@@ -482,7 +494,7 @@ class RotationTests(Case):
             """)
 
     def ios(self):
-        return self.run_fn(["ios_sim_is_running", "ios_sim_orientation", "check_rotation_ios_sim"],
+        return self.run_fn([*SIM_LIVE, "ios_sim_orientation", "check_rotation_ios_sim"],
                            "check_rotation_ios_sim udid com.example.app")
 
     def test_ios_control_passes(self) -> None:
@@ -506,13 +518,13 @@ class RotationTests(Case):
                   [ {1 if follows else 0} = 1 ] && echo "${{@: -1}}" > "$STATE/rot"; exit 0 ;;
               *"settings put system accelerometer_rotation"*) exit 0 ;;
               *dumpsys*) echo "  SurfaceOrientation: $(cat "$STATE/rot")"; exit 0 ;;
-              *pidof*) echo 4321; exit 0 ;;
+              *pidof*) echo 4321; echo pidof-status=0; exit 0 ;;
             esac
             exit 0
             """)
 
     def android(self):
-        return self.run_fn(["android_is_running", "android_display_rotation",
+        return self.run_fn([*ANDROID_LIVE, "android_display_rotation",
                             "android_set_rotation", "check_rotation_android_emu"],
                            "check_rotation_android_emu serial pkg")
 
@@ -574,7 +586,8 @@ class DeviceAwakeTests(Case):
 class LifecycleTests(Case):
     def setUp(self) -> None:
         super().setUp()
-        self.stub("python3", f'exec "{REAL_PYTHON}" "$@"')
+        # -S: the checks use the stdlib only, and skipping site is much faster.
+        self.stub("python3", f'exec "{REAL_PYTHON}" -S "$@"')
 
     # A physical iOS device as devicectl shows it (🎯T252): installed apps with
     # their bundle paths, and running processes under those paths. `terminate`
@@ -604,6 +617,9 @@ class LifecycleTests(Case):
         needs_kill: the app catches SIGTERM; only `--kill` ends it.
         terminate: one of the TERM_* behaviours, overriding the two above.
         procs_raw: what `info processes` writes, in place of a valid list."""
+        # devicectl's stand-in answers at once and nothing here runs in the
+        # background, so there is nothing to wait for.
+        self.stub("sleep", "exit 0\n")
         if not terminate:
             terminate = (self.TERM_NEEDS_KILL if needs_kill
                          else self.TERM_IGNORED if survives else self.TERM_ENDS)
@@ -630,31 +646,30 @@ class LifecycleTests(Case):
 
     def test_ios_bgfg_background_command_failure_fails(self) -> None:
         self.stub("xcrun", 'case "$*" in *springboard*) exit 1;; esac; exit 0\n')
-        res = self.run_fn(["ios_sim_is_running", "check_bgfg_ios"], "check_bgfg_ios udid com.example.app",
+        res = self.run_fn([*SIM_LIVE, "check_bgfg_ios"], "check_bgfg_ios udid com.example.app",
                           prelude=f'ARTIFACTS="{self.artifacts}"')
         self.assert_red(res, "bg/fg", "failed to background")
 
     def test_android_bgfg_background_command_failure_fails(self) -> None:
         self.stub("adb", 'case "$*" in *KEYCODE_HOME*) exit 1;; esac; exit 0\n')
-        res = self.run_fn(["android_is_running", "check_bgfg_android"],
+        res = self.run_fn([*ANDROID_LIVE, "check_bgfg_android"],
                           "check_bgfg_android serial pkg pkg/.Act",
                           prelude=f'ARTIFACTS="{self.artifacts}"')
         self.assert_red(res, "bg/fg", "failed to background")
 
     def test_ios_sim_clean_exit_terminate_failure_fails(self) -> None:
-        self.stub("xcrun", 'case "$*" in *terminate*) exit 1;; esac; exit 0\n')
+        self.stub("xcrun", 'case "$*" in *terminate*) exit 1;; '
+                           '*launchctl*) echo "1 0 com.example.app";; esac; exit 0\n')
         res = self.run_fn(self.SIM_FNS,
                           "check_clean_exit_ios_sim udid com.example.app")
         self.assert_red(res, "clean-exit", "terminate failed")
 
     def test_android_clean_exit_force_stop_failure_fails(self) -> None:
-        self.stub("adb", 'case "$*" in *force-stop*) exit 1;; esac; exit 0\n')
-        res = self.run_fn(["android_crash_count", "android_app_running", "check_clean_exit_android"],
+        self.stub("adb", 'case "$*" in *force-stop*) exit 1;; '
+                         '*pidof*) echo 4321; echo pidof-status=0;; esac; exit 0\n')
+        res = self.run_fn(self.ANDROID_FNS,
                           "check_clean_exit_android serial pkg")
         self.assert_red(res, "clean-exit", "force-stop failed")
-
-    def test_android_clean_exit_control_passes(self) -> None:
-        self.assert_green(self.android_clean_exit("echo pidof-status=1; exit 0"), "clean-exit")
 
     def test_ios_device_crash_source_is_spyder_not_the_mac_folder(self) -> None:
         # A DiagnosticReports file that names the bundle sits in HOME. The old
@@ -791,7 +806,7 @@ class LifecycleTests(Case):
     # 🎯T252: an id must not match its `.dev` sibling by substring.
     def test_ios_sim_is_running_does_not_match_the_dev_sibling(self) -> None:
         self.stub("xcrun", "echo '4242 0 UIKitApplication:com.example.app.dev[abcd][rb-legacy]'\n")
-        r = self.bash(functions(["ios_sim_is_running"]) +
+        r = self.bash(functions(["ios_sim_app_running", "ios_sim_is_running"]) +
                       "\nios_sim_is_running udid com.example.app; echo store_rc=$?\n"
                       "ios_sim_is_running udid com.example.app.dev; echo dev_rc=$?\n")
         self.assertIn("store_rc=1", r.stdout, r.stderr)
@@ -800,11 +815,25 @@ class LifecycleTests(Case):
     def test_ios_sim_crash_count_skips_the_dev_siblings_reports(self) -> None:
         reports = self.tmp / "Library/Logs/DiagnosticReports"
         reports.mkdir(parents=True)
-        for name in ("com.example.app-1.ips", "com.example.app.dev-2.ips", "com.example.app.dev-3.ips"):
-            (reports / name).write_text("x")
+        # As macOS writes them: named after the process, the bundle id in the
+        # first line.
+        for name, bundle in (("Game-1.ips", "com.example.app"),
+                             ("Game-2.ips", "com.example.app.dev"),
+                             ("Game-3.ips", "com.example.app.dev")):
+            (reports / name).write_text(json.dumps(
+                {"app_name": "Game", "bundleID": bundle}, separators=(",", ":")) + "\nbody\n")
         r = self.bash(functions(["ios_sim_crash_count"]) +
                       "\nios_sim_crash_count com.example.app\nios_sim_crash_count com.example.app.dev\n")
         self.assertEqual(r.stdout.split(), ["1", "2"], r.stderr)
+
+    def test_ios_sim_crash_count_cannot_read_the_folder(self) -> None:
+        reports = self.tmp / "Library/Logs/DiagnosticReports"
+        reports.mkdir(parents=True)
+        reports.chmod(0)
+        self.addCleanup(reports.chmod, 0o700)
+        r = self.bash(functions(["ios_sim_crash_count"]) +
+                      "\nios_sim_crash_count com.example.app; echo rc=$?\n")
+        self.assertEqual(r.stdout.split(), ["rc=1"], r.stderr)
 
     def test_android_crash_count_does_not_count_the_dev_sibling(self) -> None:
         self.stub("adb", "echo 'Process: com.example.app.dev, PID: 5'; echo 'Process: com.example.app, PID: 6'\n")
@@ -816,7 +845,7 @@ class LifecycleTests(Case):
         self.device({"com.example.app": self.STORE_URL}, [], launch_runs=self.STORE_URL + "Game")
         self.stub("spyder", "exit 1\n")
         # `python3 -m pymobiledevice3` must never reach a real device from a test.
-        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
+        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" -S "$@"\n')
         res = self.cold_launch()
         self.assert_red(res, "cold-launch", "screenshot unavailable")
 
@@ -944,14 +973,14 @@ class LifecycleTests(Case):
         self.device({"com.example.app": self.STORE_URL}, [], info_rc=1,
                     launch_runs=self.STORE_URL + "Game")
         self.stub("spyder", "exit 1\n")
-        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
+        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" -S "$@"\n')
         self.assert_red(self.cold_launch(), "cold-launch", "process list is unreadable")
 
     def test_ios_device_cold_launch_ends_the_earlier_copy_by_its_pid(self) -> None:
         self.device({"com.example.app": self.STORE_URL}, [self.STORE_URL + "Game"],
                     launch_runs=self.STORE_URL + "Game")
         self.stub("spyder", "exit 1\n")
-        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
+        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" -S "$@"\n')
         self.assert_red(self.cold_launch(), "cold-launch", "screenshot unavailable")
         self.assertEqual(len(self.terminated()), 1, self.terminated())
         self.assertIn("--pid 100", self.terminated()[0])
@@ -960,43 +989,97 @@ class LifecycleTests(Case):
         self.device({"com.example.app": self.STORE_URL}, [self.STORE_URL + "Game"],
                     terminate=self.TERM_UNKILLABLE, launch_runs=self.STORE_URL + "Game")
         self.stub("spyder", "exit 1\n")
-        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" "$@"\n')
+        self.stub("python3", f'[ "$1" = "-m" ] && exit 1\nexec "{REAL_PYTHON}" -S "$@"\n')
         self.assert_red(self.cold_launch(), "cold-launch", "earlier copy of the app could not be ended")
 
     # Simulator: `simctl terminate` exiting 0 is not the app seen gone.
-    SIM_FNS = ["ios_sim_crash_count", "ios_sim_app_running", "check_clean_exit_ios_sim"]
+    SIM_FNS = ["ios_sim_crash_count", "ios_sim_app_running", "ios_sim_is_running",
+               "check_clean_exit_ios_sim"]
+    SIM_ALIVE = "echo '4242 0 UIKitApplication:com.example.app[abcd][rb-legacy]'; exit 0"
+    # The dev sibling still running must not read as this app running.
+    SIM_GONE = "echo '4242 0 UIKitApplication:com.example.app.dev[abcd][rb-legacy]'; exit 0"
 
-    def sim_clean_exit(self, launchctl: str):
-        self.stub("xcrun", f'case "$*" in *launchctl*) {launchctl} ;; esac; exit 0\n')
+    def sim_clean_exit(self, after: str, before: str = SIM_ALIVE):
+        """What launchctl does before and after `simctl terminate`."""
+        (self.state / "stopped").unlink(missing_ok=True)
+        self.stub("xcrun", f"""
+            case "$*" in
+              *terminate*) : > "$STATE/stopped" ;;
+              *launchctl*) if [ -f "$STATE/stopped" ]; then {after}; else {before}; fi ;;
+            esac
+            exit 0
+            """)
         return self.run_fn(self.SIM_FNS, "check_clean_exit_ios_sim udid com.example.app")
 
     def test_ios_sim_clean_exit_control_passes(self) -> None:
-        # The dev sibling still running must not read as this app running.
-        self.assert_green(self.sim_clean_exit(
-            "echo '4242 0 UIKitApplication:com.example.app.dev[abcd][rb-legacy]'; exit 0"), "clean-exit")
+        self.assert_green(self.sim_clean_exit(self.SIM_GONE), "clean-exit")
+
+    def test_ios_sim_clean_exit_fails_when_the_app_had_already_exited(self) -> None:
+        self.assert_red(self.sim_clean_exit(self.SIM_GONE, before=self.SIM_GONE),
+                        "clean-exit", "not running before terminate")
 
     def test_ios_sim_clean_exit_fails_when_the_app_is_still_running(self) -> None:
-        self.assert_red(self.sim_clean_exit(
-            "echo '4242 0 UIKitApplication:com.example.app[abcd][rb-legacy]'; exit 0"),
-            "clean-exit", "still running after simctl terminate")
+        self.assert_red(self.sim_clean_exit(self.SIM_ALIVE),
+                        "clean-exit", "still running after simctl terminate")
 
     def test_ios_sim_clean_exit_fails_when_the_process_list_is_unreadable(self) -> None:
         self.assert_red(self.sim_clean_exit("exit 1"), "clean-exit", "process list is unreadable")
 
+    def test_ios_sim_clean_exit_fails_on_an_empty_process_list(self) -> None:
+        # A booted simulator always lists something: nothing listed is no look.
+        self.assert_red(self.sim_clean_exit("exit 0"), "clean-exit", "process list is unreadable")
+
     # Android: `am force-stop` exiting 0 is not the app seen gone.
-    def android_clean_exit(self, pidof: str):
-        self.stub("adb", f'case "$*" in *pidof*) {pidof} ;; esac; exit 0\n')
-        return self.run_fn(["android_crash_count", "android_app_running", "check_clean_exit_android"],
-                           "check_clean_exit_android serial pkg")
+    ANDROID_FNS = ["android_crash_count", "android_app_running", "android_is_running",
+                   "check_clean_exit_android"]
+    PID_ALIVE = "echo 4321; echo pidof-status=0; exit 0"
+    PID_GONE = "echo pidof-status=1; exit 0"
+
+    def android_clean_exit(self, after: str, before: str = PID_ALIVE):
+        """What `pidof` does before and after `am force-stop`."""
+        (self.state / "stopped").unlink(missing_ok=True)
+        self.stub("adb", f"""
+            case "$*" in
+              *force-stop*) : > "$STATE/stopped" ;;
+              *pidof*) if [ -f "$STATE/stopped" ]; then {after}; else {before}; fi ;;
+            esac
+            exit 0
+            """)
+        return self.run_fn(self.ANDROID_FNS, "check_clean_exit_android serial pkg")
+
+    def test_android_clean_exit_control_passes(self) -> None:
+        self.assert_green(self.android_clean_exit(self.PID_GONE), "clean-exit")
+
+    def test_android_clean_exit_reads_a_crlf_reply(self) -> None:
+        self.assert_green(self.android_clean_exit(
+            "printf 'pidof-status=1\\r\\n'; exit 0"), "clean-exit")
+
+    def test_android_clean_exit_fails_when_the_app_had_already_exited(self) -> None:
+        self.assert_red(self.android_clean_exit(self.PID_GONE, before=self.PID_GONE),
+                        "clean-exit", "not running before am force-stop")
 
     def test_android_clean_exit_fails_when_the_app_is_still_running(self) -> None:
-        self.assert_red(self.android_clean_exit("echo 4321; echo pidof-status=0; exit 0"),
+        self.assert_red(self.android_clean_exit(self.PID_ALIVE),
                         "clean-exit", "still running after am force-stop")
 
     def test_android_clean_exit_fails_when_adb_cannot_say(self) -> None:
         # adb answered nothing: the old check took that for a clean stop.
         self.assert_red(self.android_clean_exit("exit 0"), "clean-exit", "cannot say whether")
         self.assert_red(self.android_clean_exit("exit 1"), "clean-exit", "cannot say whether")
+
+    # Only pidof's 0 and 1 are answers; each of these begins with a 1.
+    def pidof_status_is_no_answer(self, status: int) -> None:
+        self.assert_red(self.android_clean_exit(f"echo pidof-status={status}; exit 0"),
+                        "clean-exit", "cannot say whether")
+
+    def test_android_pidof_status_126_is_not_gone(self) -> None:
+        self.pidof_status_is_no_answer(126)
+
+    def test_android_pidof_status_127_is_not_gone(self) -> None:
+        self.pidof_status_is_no_answer(127)
+
+    def test_android_pidof_status_137_is_not_gone(self) -> None:
+        self.pidof_status_is_no_answer(137)
 
     # Desktop: the app is this shell's own child, so every signal below goes to
     # a process the test started.
@@ -1021,6 +1104,234 @@ class LifecycleTests(Case):
 
 
 # ── smoke-test.sh ────────────────────────────────────────────────────
+
+# ── stopping the earlier copy before a launch ────────────────────────
+
+class PreLaunchStopTests(Case):
+    """A cold start (or a launch whose logs are read) needs the earlier copy
+    seen gone: a survivor would answer for the new build."""
+
+    PRELUDE = """
+        run() { "$@"; }
+        ios_sim_get_udid() { echo udid; }
+        android_get_serial() { echo serial; }
+        android_device_get_serial() { echo serial; }
+        check_or_capture_ref() { pass_check "$1"; }
+        COLD_LAUNCH_TIMEOUT=0; CELL=cell
+        """
+    SIM_SURVIVES = 'echo "4242 0 UIKitApplication:com.example.app[abcd]"'
+    ANDROID_SURVIVES = "echo 4321; echo pidof-status=0"
+
+    def setUp(self) -> None:
+        super().setUp()
+        # The startup-flash checks ask for these before anything else.
+        self.stub("ffmpeg", "exit 0\n")
+        self.stub("convert", "exit 0\n")
+
+    def sim(self, fn: str, call: str, launchctl: str):
+        self.stub("xcrun", f"""
+            case "$*" in
+              *launchctl*) {launchctl} ;;
+              *"simctl launch"*) : > "$STATE/launched" ;;
+            esac
+            exit 0
+            """)
+        return self.run_fn([*SIM_LIVE, fn], call,
+                           prelude=textwrap.dedent(self.PRELUDE) + f'ARTIFACTS="{self.artifacts}"')
+
+    def android(self, fn: str, call: str, pidof: str):
+        self.stub("adb", f"""
+            case "$*" in
+              *pidof*) {pidof} ;;
+              *"am start"*) : > "$STATE/launched" ;;
+            esac
+            exit 0
+            """)
+        return self.run_fn([*ANDROID_LIVE, fn], call,
+                           prelude=textwrap.dedent(self.PRELUDE) + f'ARTIFACTS="{self.artifacts}"')
+
+    def refused(self, res, subcheck: str, why: str) -> None:
+        self.assert_red(res, subcheck, why)
+        self.assertFalse((self.state / "launched").exists(), "launched over an earlier copy")
+
+    SIM_CASES = [
+        ("cold_launch_ios_sim", "cold_launch_ios_sim com.example.app app phone", "cold-launch"),
+        ("check_startup_flash_ios", "check_startup_flash_ios udid com.example.app", "startup-flash"),
+        ("check_accelsynth_ios_sim", "check_accelsynth_ios_sim udid com.example.app", "accelsynth"),
+    ]
+    ANDROID_CASES = [
+        ("cold_launch_android_emu", "cold_launch_android_emu pkg apk phone pkg/.Act", "cold-launch"),
+        ("cold_launch_android_device", "cold_launch_android_device pkg apk phone pkg/.Act", "cold-launch"),
+        ("check_startup_flash_android", "check_startup_flash_android serial pkg pkg/.Act", "startup-flash"),
+    ]
+
+    def test_ios_sim_launches_refuse_a_surviving_copy(self) -> None:
+        for fn, call, subcheck in self.SIM_CASES:
+            with self.subTest(fn):
+                self.refused(self.sim(fn, call, self.SIM_SURVIVES), subcheck,
+                             "still running after simctl terminate")
+
+    def test_ios_sim_launches_refuse_an_unreadable_process_list(self) -> None:
+        for fn, call, subcheck in self.SIM_CASES:
+            with self.subTest(fn):
+                self.refused(self.sim(fn, call, "exit 1"), subcheck, "process list is unreadable")
+
+    def test_android_launches_refuse_a_surviving_copy(self) -> None:
+        for fn, call, subcheck in self.ANDROID_CASES:
+            with self.subTest(fn):
+                self.refused(self.android(fn, call, self.ANDROID_SURVIVES), subcheck,
+                             "still running after am force-stop")
+
+    def test_android_launches_refuse_when_adb_cannot_say(self) -> None:
+        for fn, call, subcheck in self.ANDROID_CASES:
+            with self.subTest(fn):
+                self.refused(self.android(fn, call, "echo pidof-status=127"), subcheck,
+                             "adb cannot say")
+
+    def test_cold_launch_control_passes(self) -> None:
+        # Gone at the stop, running after the launch.
+        self.stub("xcrun", """
+            case "$*" in
+              *launchctl*) if [ -f "$STATE/launched" ]; then echo "1 0 com.example.app";
+                           else echo "1 0 com.apple.springboard"; fi ;;
+              *"simctl launch"*) : > "$STATE/launched" ;;
+              *screenshot*) for last; do :; done; printf png > "$last" ;;
+            esac
+            exit 0
+            """)
+        self.assert_green(self.run_fn(
+            [*SIM_LIVE, "cold_launch_ios_sim"], "cold_launch_ios_sim com.example.app app phone",
+            prelude=textwrap.dedent(self.PRELUDE) + f'ARTIFACTS="{self.artifacts}"'), "cold-launch")
+
+
+# ── back-cell.py ─────────────────────────────────────────────────────
+
+class FakePhone:
+    """Just enough of adb, with a game that answers Back, for back-cell.py."""
+
+    def __init__(self, bundle: str) -> None:
+        self.bundle = bundle
+        self.now = 0.0
+        self.pid = 0
+        self.running = False
+        self.front = False
+        self.mode = ""
+        self.steps = 0
+        self.logs: dict[int, list[str]] = {}
+        # Faults.
+        self.survives_force_stop_after_cases = False
+        self.activities_unreadable_after_back = False
+        self.pidof_status: int | None = None
+        self.backed = False
+        self.trap_done = False
+
+    def run(self, cmd, **kw):
+        out, rc = "", 0
+        if cmd[0] == "adb" and cmd[3] == "logcat":
+            pid = int(cmd[-1].split("=")[1])
+            out = "\n".join(self.logs.get(pid, []))
+        elif cmd[0] == "adb":
+            out, rc = self.shell(cmd[4:])
+        if kw.get("check") and rc:
+            raise subprocess.CalledProcessError(rc, cmd)
+        return subprocess.CompletedProcess(cmd, rc, out, "")
+
+    def shell(self, args):
+        line = " ".join(args)
+        if line.startswith("pidof"):
+            status = self.pidof_status
+            if status is None:
+                status = 0 if self.running else 1
+            pid = str(self.pid) if status == 0 else ""
+            if "pidof-status" in line:
+                return f"{pid}\npidof-status={status}".strip(), 0
+            return pid, status
+        if line.startswith("am force-stop"):
+            if not (self.survives_force_stop_after_cases and self.trap_done):
+                self.running = self.front = False
+        elif line.startswith("am start"):
+            if not self.running:
+                self.pid += 1
+                self.running = True
+                self.steps = 0
+                self.mode = args[-1] if "--es" in args else ""
+                self.logs[self.pid] = ["tiltbuggy: layout #1 ok"]
+            self.front = True
+        elif line.startswith("input keyevent"):
+            presses = 1 if "--longpress" in args else args.count("KEYCODE_BACK")
+            for _ in range(presses):
+                self.back(self.logs[self.pid])
+        elif line.startswith("date"):
+            return "1000", 0
+        elif line.startswith("dumpsys"):
+            if self.backed and self.activities_unreadable_after_back:
+                return "Can't find service: activity", 0
+            top = self.bundle if self.front else "com.android.launcher3"
+            return f"  topResumedActivity=ActivityRecord{{1 u0 {top}/.Main t1}}", 0
+        return "", 0
+
+    def back(self, log):
+        self.backed = True
+        log.append("ge  : back (key)")
+        if self.mode == "trap":
+            log += ["tiltbuggy: back key down", "tiltbuggy: back key up"]
+            self.trap_done = True
+            return
+        if self.mode == "2" and self.steps < 2:
+            self.steps += 1
+            log.append("tiltbuggy: back used")
+            return
+        if self.mode == "2":
+            log.append("tiltbuggy: back not used")
+        log.append("back: left the game")
+        self.front = False
+
+
+class BackCellTests(unittest.TestCase):
+    def run_cell(self, **faults) -> tuple[int, str]:
+        spec = importlib.util.spec_from_file_location("back_cell", ROOT / "tools/back-cell.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        phone = FakePhone(mod.BUNDLE)
+        for name, value in faults.items():
+            setattr(phone, name, value)
+
+        def sleep(seconds):
+            phone.now += seconds
+
+        # The module's own clock and processes: no real adb, no real waiting.
+        mod.time = types.SimpleNamespace(monotonic=lambda: phone.now, sleep=sleep)
+        mod.subprocess = types.SimpleNamespace(
+            run=phone.run, DEVNULL=subprocess.DEVNULL,
+            CalledProcessError=subprocess.CalledProcessError)
+        argv, out = sys.argv, io.StringIO()
+        sys.argv = ["back-cell.py", "serial", "apk", "owner", "key"]
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = mod.main()
+        finally:
+            sys.argv = argv
+        return rc, out.getvalue()
+
+    def test_control_passes(self) -> None:
+        rc, out = self.run_cell()
+        self.assertEqual(rc, 0, out)
+
+    def test_an_unreadable_activity_list_is_not_out_of_the_game(self) -> None:
+        rc, out = self.run_cell(activities_unreadable_after_back=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL key: leave: game in front: got None, want False", out)
+
+    def test_a_pidof_that_did_not_run_is_not_no_process(self) -> None:
+        rc, out = self.run_cell(pidof_status=127)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("cannot tell whether com.squz.tiltbuggy.dev is running", out)
+
+    def test_a_game_that_survives_the_last_force_stop_is_reported(self) -> None:
+        rc, out = self.run_cell(survives_force_stop_after_cases=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL key: cleanup: timed out waiting for the game's process to end", out)
+
 
 class _Relay(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802

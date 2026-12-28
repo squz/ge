@@ -15,6 +15,8 @@
 
 #include <doctest.h>
 
+#include <spdlog/spdlog.h>
+
 #include <stdexcept>
 #include <string>
 
@@ -55,6 +57,15 @@ TEST_CASE("🎯T136 crashDiagnosticsEnabled round-trips") {
     CHECK_FALSE(ge::crashDiagnosticsEnabled());
     ge::setCrashDiagnosticsEnabled(true);
     CHECK(ge::crashDiagnosticsEnabled());
+}
+
+// An app may shut its logging down, leaving spdlog with no default logger.
+TEST_CASE("reportCallbackException survives an app with no default logger") {
+    auto saved = spdlog::default_logger();
+    spdlog::set_default_logger(nullptr);
+    ge::reportCallbackException("noLogger", "boom");
+    spdlog::set_default_logger(saved);
+    CHECK(spdlog::default_logger() == saved);
 }
 
 #if !defined(_WIN32)
@@ -158,6 +169,10 @@ struct CrashCatcher {
 // died of SIGABRT, so the OS crash report would be preserved). On Apple the
 // parent catches the child's EXC_CRASH so this deliberate abort writes no .ips.
 TEST_CASE("🎯T136 installCrashHandlers reports the signal then re-raises the default") {
+    bool removeLogger = false;
+    SUBCASE("with the default logger") {}
+    SUBCASE("after the app removed the default logger") { removeLogger = true; }
+
     int pipefd[2];
     REQUIRE(pipe(pipefd) == 0);
 
@@ -178,6 +193,7 @@ TEST_CASE("🎯T136 installCrashHandlers reports the signal then re-raises the d
         close(pipefd[1]);
         ge::setCrashDiagnosticsEnabled(true);
         ge::installCrashHandlers();
+        if (removeLogger) spdlog::set_default_logger(nullptr);
         std::raise(SIGABRT);
         _exit(0);  // unreachable: the handler re-raises SIGABRT
     }

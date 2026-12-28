@@ -76,11 +76,14 @@ namespace {
 void sokolLog(const char* tag, uint32_t log_level, uint32_t log_item,
               const char* message, uint32_t line_nr, const char* filename,
               void* /*user*/) {
-    SPDLOG_LOGGER_CALL(spdlog::default_logger().get(),
-        log_level <= 1 ? spdlog::level::err : spdlog::level::warn,
-        "sokol[{}] {}({},{}): {}",
-        tag, filename ? filename : "?", line_nr, log_item,
-        message ? message : "");
+    // sokol can call this after the app has shut its logging down.
+    if (auto logger = spdlog::default_logger()) {
+        SPDLOG_LOGGER_CALL(logger,
+            log_level <= 1 ? spdlog::level::err : spdlog::level::warn,
+            "sokol[{}] {}({},{}): {}",
+            tag, filename ? filename : "?", line_nr, log_item,
+            message ? message : "");
+    }
 }
 
 bool vkOk(VkResult r, const char* what) {

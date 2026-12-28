@@ -504,6 +504,8 @@ run-end-test:
 	    || { echo "SDL no longer has two -postFinishLaunch methods"; exit 1; }; \
 	  [ "$$(grep -c 'exit_status = SDL_CallMainFunction(forward_argc, forward_argv, forward_main);' $(run_end_sdl))" = 2 ] \
 	    || { echo "SDL no longer calls main from two places"; exit 1; }; \
+	  [ "$$(cat $(dir $(run_end_sdl))*.m vendor/github.com/libsdl-org/SDL/src/main/ios/*.m | grep -c 'SDL_CallMainFunction(')" = 2 ] \
+	    || { echo "SDL's iOS launcher has a call of SDL_CallMainFunction that the two-delegate wrap does not cover"; exit 1; }; \
 	  $(CXX) -std=c++20 -fobjc-arc -Isrc -Ivendor/include -Ivendor/github.com/gabime/spdlog/include \
 	      $(RUN_END_SRC) test/run_end_ios.mm -framework Foundation -o $(run_end_dir)/run_end; \
 	  text="cleanup done $$$$ $$(date +%s)"; rc=0; \
@@ -515,6 +517,11 @@ run-end-test:
 	  rc=0; $(run_end_dir)/run_end nologger >$(run_end_dir)/nologger.log 2>&1 || rc=$$?; \
 	  [ "$$rc" = 0 ] || { echo "✗ run-end, no default logger: exit $$rc, expected 0"; cat $(run_end_dir)/nologger.log; exit 1; }; \
 	  echo "✓ run-end: the process ends cleanly with spdlog shut down"; \
+	  $(CXX) -std=c++20 -fobjc-arc -DRUN_END_NO_DELEGATE -Isrc -Ivendor/include -Ivendor/github.com/gabime/spdlog/include \
+	      $(RUN_END_SRC) test/run_end_ios.mm -framework Foundation -o $(run_end_dir)/run_end_nodelegate; \
+	  rc=0; $(run_end_dir)/run_end_nodelegate nologger >$(run_end_dir)/nodelegate.log 2>&1 || rc=$$?; \
+	  [ "$$rc" = 7 ] || { echo "✗ run-end, no launch delegate and no default logger: exit $$rc, expected 7"; cat $(run_end_dir)/nodelegate.log; exit 1; }; \
+	  echo "✓ run-end: a missing launch delegate is reported without a logger"; \
 	  rc=0; $(run_end_dir)/run_end norun >$(run_end_dir)/norun.log 2>&1 || rc=$$?; \
 	  [ "$$rc" = 7 ] || { echo "✗ run-end, no finished ge::run: exit $$rc, expected 7 (left alone)"; cat $(run_end_dir)/norun.log; exit 1; }; \
 	  echo "✓ run-end: a main that never finished ge::run is left alone"

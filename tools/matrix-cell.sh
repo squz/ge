@@ -821,44 +821,79 @@ for runtime, sims in d.get('devices', {}).items():
     echo "$leased"
 }
 
+# ios_sim_app_running with retries, for liveness. iOS briefly drops the app
+# from launchctl during orientation-transition suspension windows and
+# occasionally during other transitions: 5 looks over ~2s tolerate these gaps.
+# Fails when the app was never seen, whether absent or unreadable.
 ios_sim_is_running() {
     local udid="$1"; local bundle_id="$2"
-    # iOS briefly drops the app from launchctl during orientation-
-    # transition suspension windows and occasionally during other
-    # transitions. Retry up to 5 times over ~2s to tolerate these
-    # gaps. The id is matched as a whole token (dots escaped): a plain
-    # substring match reads the id's `.dev` sibling as the app itself (🎯T252).
-    local attempt re="${bundle_id//./\\.}"
+    local attempt state
     for attempt in 1 2 3 4 5; do
-        if xcrun simctl spawn "$udid" launchctl list 2>/dev/null \
-            | grep -qE "(^|[^[:alnum:]_.-])${re}([^[:alnum:]_.-]|$)"; then
-            return 0
-        fi
+        state=$(ios_sim_app_running "$udid" "$bundle_id") || state=""
+        [[ "$state" == "yes" ]] && return 0
         sleep 0.5
     done
     return 1
 }
 
-# One look at whether <bundle_id> is running in a simulator: prints "yes" or
-# "no". Returns 1 when launchctl cannot be asked, which says neither.
-# ios_sim_is_running is the liveness check and retries; this is for a check
-# that must see the app gone.
+# The ONE reader of "is <bundle_id> running in this simulator?". One look:
+# prints "yes" or "no". Returns 1 when that cannot be established (launchctl
+# cannot be asked, or lists nothing at all), which says neither. An
+# observation that could not be made is never a result. The id is matched as a
+# whole token (dots escaped): a plain substring match reads the id's `.dev`
+# sibling as the app itself (🎯T252). The listing is fed to grep without a
+# pipe: under pipefail, `grep -q` leaving early can fail the writer and turn a
+# match into "no".
 ios_sim_app_running() {
     local udid="$1"; local bundle_id="$2"
-    local listing re="${bundle_id//./\\.}"
+    local listing re="${bundle_id//./\\.}" rc=0
     listing=$(xcrun simctl spawn "$udid" launchctl list 2>/dev/null) || return 1
-    if printf '%s\n' "$listing" | grep -qE "(^|[^[:alnum:]_.-])${re}([^[:alnum:]_.-]|$)"; then
-        echo "yes"
-    else
-        echo "no"
-    fi
+    [[ -n "$listing" ]] || return 1
+    grep -qE "(^|[^[:alnum:]_.-])${re}([^[:alnum:]_.-]|$)" <<<"$listing" || rc=$?
+    case $rc in
+        0) echo "yes" ;;
+        1) echo "no" ;;
+        *) return 1 ;;
+    esac
 }
 
+# Stop <bundle_id> in a simulator and see it gone, before a launch that must
+# start a new process. simctl's status is ignored (it fails when the app is not
+# running): the process list is the observation. Returns 1 with the reason in
+# APP_STOP_WHAT.
+ios_sim_stop_app() {
+    local udid="$1"; local bundle_id="$2"
+    local attempt state
+    xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
+    for attempt in 1 2 3 4 5; do
+        if ! state=$(ios_sim_app_running "$udid" "$bundle_id"); then
+            APP_STOP_WHAT="the simulator's process list is unreadable: cannot tell whether an earlier copy of $bundle_id is running"
+            return 1
+        fi
+        [[ "$state" == "no" ]] && return 0
+        sleep 0.5
+    done
+    APP_STOP_WHAT="an earlier copy of $bundle_id is still running after simctl terminate"
+    return 1
+}
+
+# Crash reports of <bundle_id> in this Mac's folder, where a simulator app's
+# land. A report's file name is the process name, so it is matched on the
+# bundle id in its first line (JSON metadata), exactly: not its `.dev` sibling
+# (🎯T252). Returns 1 when the folder exists and cannot be read.
 ios_sim_crash_count() {
     local bundle_id="$1"
-    # A report of the id's `.dev` sibling is not this app's (🎯T252).
-    ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null \
-        | grep -F "$bundle_id" | grep -cvF "$bundle_id.dev" || true
+    local dir="$HOME/Library/Logs/DiagnosticReports" report line count=0
+    if [[ -e "$dir" ]]; then
+        ls "$dir" >/dev/null 2>&1 || return 1
+        for report in "$dir"/*.ips; do
+            [[ -f "$report" ]] || continue
+            line=""
+            IFS= read -r line 2>/dev/null < "$report" || true
+            [[ "$line" == *"\"bundleID\":\"$bundle_id\""* ]] && count=$((count + 1))
+        done
+    fi
+    echo "$count"
 }
 
 # ── iOS physical device helpers ──────────────────────────────────────
@@ -1228,31 +1263,55 @@ android_crash_count() {
     printf '%s\n' "$log" | grep -cE "Process: ${pkg//./\\.}(,|\$)" || true
 }
 
-# One look at whether <pkg> is running on an Android device: prints "yes" or
-# "no". Returns 1 when adb cannot say. pidof's own status is echoed back in the
-# output, because "no such process" and "adb could not reach the device" both
-# come back as a failed adb with nothing printed. android_is_running is the
-# liveness check and retries; this is for a check that must see the app gone.
+# The ONE reader of "is <pkg> running on this Android device?". One look:
+# prints "yes" or "no". Returns 1 when adb cannot say. pidof's own status is
+# echoed back as the last line of the output, because "no such process" and
+# "adb could not reach the device" both come back as a failed adb with nothing
+# printed. Only 0 and 1 are answers: 126, 127 or a signal's status mean pidof
+# did not run to a result.
 android_app_running() {
     local serial="$1"; local pkg="$2"
     local out
     out=$(adb -s "$serial" shell "pidof $pkg; echo pidof-status=\$?" 2>/dev/null) || return 1
-    case "$out" in
-        *pidof-status=0*) echo "yes" ;;
-        *pidof-status=1*) echo "no" ;;
+    out="${out//$'\r'/}"
+    case "${out##*$'\n'}" in
+        pidof-status=0) echo "yes" ;;
+        pidof-status=1) echo "no" ;;
         *) return 1 ;;
     esac
 }
 
+# android_app_running with retries, for liveness. Fails when the app was never
+# seen, whether absent or unreadable.
 android_is_running() {
     local serial="$1"; local pkg="$2"
-    local attempt
+    local attempt state
     for attempt in 1 2 3 4 5; do
-        if adb -s "$serial" shell pidof "$pkg" 2>/dev/null | grep -q '[0-9]'; then
-            return 0
-        fi
+        state=$(android_app_running "$serial" "$pkg") || state=""
+        [[ "$state" == "yes" ]] && return 0
         sleep 0.5
     done
+    return 1
+}
+
+# Force-stop <pkg> and see it gone, before a launch that must start a new
+# process. Returns 1 with the reason in APP_STOP_WHAT.
+android_stop_app() {
+    local serial="$1"; local pkg="$2"
+    local attempt state
+    if ! adb -s "$serial" shell am force-stop "$pkg" >/dev/null 2>&1; then
+        APP_STOP_WHAT="am force-stop failed for $pkg"
+        return 1
+    fi
+    for attempt in 1 2 3 4 5; do
+        if ! state=$(android_app_running "$serial" "$pkg"); then
+            APP_STOP_WHAT="adb cannot say whether an earlier copy of $pkg is running"
+            return 1
+        fi
+        [[ "$state" == "no" ]] && return 0
+        sleep 0.5
+    done
+    APP_STOP_WHAT="an earlier copy of $pkg is still running after am force-stop"
     return 1
 }
 
@@ -1448,7 +1507,8 @@ check_startup_flash_ios() {
     fi
 
     local video="$out_dir/launch.mov"
-    xcrun simctl terminate "$udid" "$bundle_id" 2>/dev/null || true
+    ios_sim_stop_app "$udid" "$bundle_id" \
+        || { fail_check "$subcheck" "$APP_STOP_WHAT"; return 1; }
     sleep 0.5
 
     xcrun simctl io "$udid" recordVideo --codec=h264 --force "$video" &
@@ -1514,7 +1574,8 @@ check_startup_flash_android() {
     local video_device="/sdcard/matrix-launch.mp4"
     local video_local="$out_dir/launch.mp4"
 
-    adb -s "$serial" shell am force-stop "$pkg" 2>/dev/null || true
+    android_stop_app "$serial" "$pkg" \
+        || { fail_check "$subcheck" "$APP_STOP_WHAT"; return 1; }
     sleep 0.5
 
     adb -s "$serial" shell screenrecord --time-limit 3 --bit-rate 2000000 "$video_device" &
@@ -1644,7 +1705,8 @@ cold_launch_ios_sim() {
 
     SIM_UDID=$(ios_sim_get_udid "$ff") || { fail_check "$subcheck" "no booted iOS sim for $ff"; return 1; }
 
-    xcrun simctl terminate "$SIM_UDID" "$bundle_id" 2>/dev/null || true
+    ios_sim_stop_app "$SIM_UDID" "$bundle_id" \
+        || { fail_check "$subcheck" "$APP_STOP_WHAT"; return 1; }
     run xcrun simctl install "$SIM_UDID" "$app_path" \
         || { fail_check "$subcheck" "simctl install failed"; return 1; }
     # shellcheck disable=SC2086
@@ -1674,7 +1736,8 @@ cold_launch_android_emu() {
     ANDROID_SERIAL=$(android_get_serial "$ff") \
         || { fail_check "$subcheck" "no Android emulator for $ff"; return 1; }
 
-    adb -s "$ANDROID_SERIAL" shell am force-stop "$pkg" 2>/dev/null || true
+    android_stop_app "$ANDROID_SERIAL" "$pkg" \
+        || { fail_check "$subcheck" "$APP_STOP_WHAT"; return 1; }
     run adb -s "$ANDROID_SERIAL" install -r "$apk" \
         || { fail_check "$subcheck" "adb install failed"; return 1; }
     # shellcheck disable=SC2086
@@ -1704,7 +1767,8 @@ cold_launch_android_device() {
     ANDROID_SERIAL=$(android_device_get_serial "$ff") \
         || { fail_check "$subcheck" "no USB-connected Android device for $ff"; return 1; }
 
-    adb -s "$ANDROID_SERIAL" shell am force-stop "$pkg" 2>/dev/null || true
+    android_stop_app "$ANDROID_SERIAL" "$pkg" \
+        || { fail_check "$subcheck" "$APP_STOP_WHAT"; return 1; }
     run adb -s "$ANDROID_SERIAL" install -r "$apk" \
         || { fail_check "$subcheck" "adb install failed"; return 1; }
     # shellcheck disable=SC2086
@@ -1835,7 +1899,8 @@ check_accelsynth_ios_sim() {
     local log_file="$ARTIFACTS/accelsynth-log.txt"
 
     # Terminate any running instance so we get a clean log window.
-    xcrun simctl terminate "$udid" "$bundle_id" 2>/dev/null || true
+    ios_sim_stop_app "$udid" "$bundle_id" \
+        || { fail_check "$subcheck" "$APP_STOP_WHAT"; return 1; }
     sleep 0.3
 
     # Start log stream, capturing all info-level output from the sim.
@@ -1906,7 +1971,8 @@ check_soak_ios_sim() {
     local subcheck="soak"
     local udid="$1"; local bundle_id="$2"
     local crash_before
-    crash_before=$(ios_sim_crash_count "$bundle_id")
+    crash_before=$(ios_sim_crash_count "$bundle_id") \
+        || { fail_check "$subcheck" "the crash report folder is unreadable"; return 1; }
     echo "  … soak ${SOAK_TIME}s …"
     sleep "$SOAK_TIME"
     if ! ios_sim_is_running "$udid" "$bundle_id"; then
@@ -1914,7 +1980,8 @@ check_soak_ios_sim() {
         return 1
     fi
     local crash_after
-    crash_after=$(ios_sim_crash_count "$bundle_id")
+    crash_after=$(ios_sim_crash_count "$bundle_id") \
+        || { fail_check "$subcheck" "the crash report folder is unreadable"; return 1; }
     if [[ "$crash_after" -gt "$crash_before" ]]; then
         fail_check "$subcheck" "$((crash_after - crash_before)) new crash report(s) during soak"
         return 1
@@ -2308,7 +2375,14 @@ check_clean_exit_ios_sim() {
     local subcheck="clean-exit"
     local udid="$1"; local bundle_id="$2"
     local crash_before
-    crash_before=$(ios_sim_crash_count "$bundle_id")
+    crash_before=$(ios_sim_crash_count "$bundle_id") \
+        || { fail_check "$subcheck" "the crash report folder is unreadable"; return 1; }
+
+    # An app that is already gone cannot be seen to exit.
+    if ! ios_sim_is_running "$udid" "$bundle_id"; then
+        fail_check "$subcheck" "$bundle_id is not running before terminate (already exited, or the process list is unreadable): no exit observed"
+        return 1
+    fi
 
     # 🎯T212: a terminate that fails (app not running, simctl error) is not a
     # clean exit — it is no exit observed at all.
@@ -2329,7 +2403,8 @@ check_clean_exit_ios_sim() {
     fi
 
     local crash_after
-    crash_after=$(ios_sim_crash_count "$bundle_id")
+    crash_after=$(ios_sim_crash_count "$bundle_id") \
+        || { fail_check "$subcheck" "the crash report folder is unreadable"; return 1; }
     if [[ "$crash_after" -gt "$crash_before" ]]; then
         fail_check "$subcheck" "crash report generated on exit"
         return 1
@@ -2389,6 +2464,12 @@ check_clean_exit_ios_device() {
 check_clean_exit_android() {
     local subcheck="clean-exit"
     local serial="$1"; local pkg="$2"
+
+    # An app that is already gone cannot be seen to exit.
+    if ! android_is_running "$serial" "$pkg"; then
+        fail_check "$subcheck" "$pkg is not running before am force-stop (already exited, or adb cannot say): no exit observed"
+        return 1
+    fi
 
     # 🎯T212: a force-stop that fails is no exit observed.
     if ! adb -s "$serial" shell am force-stop "$pkg" >/dev/null 2>&1; then

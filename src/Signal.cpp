@@ -116,8 +116,11 @@ void crashHandler(int sig) {
     //    native os_log / logcat sinks), flushed so it reaches spyder before we
     //    die. spdlog is not strictly async-signal-safe, but the stderr write
     //    above already secured a trace, so a wedge here loses nothing extra.
-    SPDLOG_CRITICAL("ge: fatal signal {} ({})", name, sig);
-    spdlog::default_logger()->flush();
+    // The app may have shut its logging down, leaving no default logger.
+    if (auto logger = spdlog::default_logger()) {
+        SPDLOG_LOGGER_CRITICAL(logger, "ge: fatal signal {} ({})", name, sig);
+        logger->flush();
+    }
     ge::appchannel::flush();
 
     // 3. Restore the default handler and re-raise so the OS still writes its
@@ -144,9 +147,11 @@ bool crashDiagnosticsEnabled() { return g_crashDiag.load(std::memory_order_relax
 void setCrashDiagnosticsEnabled(bool on) { g_crashDiag.store(on, std::memory_order_relaxed); }
 
 void reportCallbackException(const char* callback, const char* what) {
-    SPDLOG_CRITICAL("ge: uncaught exception in {}: {}",
-                    callback ? callback : "?", what ? what : "?");
-    spdlog::default_logger()->flush();
+    if (auto logger = spdlog::default_logger()) {
+        SPDLOG_LOGGER_CRITICAL(logger, "ge: uncaught exception in {}: {}",
+                               callback ? callback : "?", what ? what : "?");
+        logger->flush();
+    }
     // Drain the app-channel push queue so the record reaches spyder before the
     // exception propagates on to std::terminate.
     ge::appchannel::flush();

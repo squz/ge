@@ -64,9 +64,20 @@ def main() -> int:
                               check=True, capture_output=True, text=True, errors="replace").stdout
 
     def pidof():
-        # Exit 1 and no output until the process exists.
-        return subprocess.run(["adb", "-s", serial, "shell", "pidof", BUNDLE],
-                              capture_output=True, text=True).stdout.strip()
+        # The process id, or "" when there is none. pidof's status is echoed
+        # back: only 0 and 1 are answers, and anything else (or a failed adb)
+        # must not read as "no process".
+        lines = shell(f"pidof {BUNDLE}; echo pidof-status=$?").splitlines()
+        status = lines.pop().strip() if lines else ""
+        if status == "pidof-status=1":
+            return ""
+        if status != "pidof-status=0":
+            raise AssertionError(f"cannot tell whether {BUNDLE} is running: {status or 'no reply'}")
+        return " ".join(lines).strip()
+
+    def stop():
+        shell("am", "force-stop", BUNDLE)
+        wait("the game's process to end", lambda: not pidof())
 
     def count(pattern):
         return len(re.findall(pattern, log()))
@@ -80,12 +91,13 @@ def main() -> int:
         raise AssertionError(f"timed out waiting for {what}")
 
     def in_front():
+        # None when no resumed activity is listed: neither in front nor not.
         m = re.search(r"topResumedActivity=.*? ([\w.]+)/", shell("dumpsys", "activity", "activities"))
-        return bool(m) and m[1] == BUNDLE
+        return m[1] == BUNDLE if m else None
 
     def start(back):
         nonlocal since, pid
-        shell("am", "force-stop", BUNDLE)
+        stop()
         since = shell("date", "+%s") + ".000"
         extra = ["--es", "TILTBUGGY_BACK", back] if back else []
         shell("am", "start", "-n", ACTIVITY, *extra)
@@ -160,7 +172,7 @@ def main() -> int:
             case(f"{via}: hold", hold)
         case(f"{via}: trap", trap)
     finally:
-        shell("am", "force-stop", BUNDLE)
+        case(f"{via}: cleanup", stop)
 
     if failed:
         print("back-cell: failed:", ", ".join(failed))

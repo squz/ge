@@ -99,8 +99,11 @@ void endProcessAfterRun() {
     if (g_wrappedClasses == 0) {
         // SDL renamed its launch delegate or the method. Nothing will end the
         // process: say so rather than guess at when main has returned.
-        SPDLOG_ERROR("ge: SDL's launch delegate was not found ({} / {} -{}); the process "
-                     "will outlive main with no window (a black screen)",
+        // os_log: the game's onShutdown has run by now, and may have shut
+        // logging down.
+        os_log_error(OS_LOG_DEFAULT,
+                     "ge: SDL's launch delegate was not found (%{public}s / %{public}s -%{public}s); "
+                     "the process will outlive main with no window (a black screen)",
                      kLaunchDelegateClasses[0], kLaunchDelegateClasses[1], kLaunchSelector);
     }
     if (auto logger = spdlog::default_logger()) logger->flush();
