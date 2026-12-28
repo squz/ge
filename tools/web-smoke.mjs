@@ -31,18 +31,27 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-web-smoke-'));
 const proc = spawn(chrome, ['--headless=new', '--mute-audio', '--remote-debugging-port=0',
   `--user-data-dir=${profile}`, '--use-angle=metal', 'about:blank']);
 let result;
+// A renderer can abort before DevTools reports anything useful (🎯T289).
+// Keep the diagnostic specific without dumping the browser's stderr.
+let sandboxFailure = false;
+proc.stderr.on('data', data => {
+  if (/sandbox initialization failed|failed to initialize sandbox/i.test(String(data))) sandboxFailure = true;
+});
+function failureReason(why) {
+  return sandboxFailure ? 'Chrome failed to initialize its sandbox' : why || 'DevTools connection failed';
+}
 const timeout = setTimeout(() => finish(1, 'no two "tick:" lines in 30 s'), 30000);
 function finish(code, why) {
   if (result !== undefined) return;
   result = code;
   clearTimeout(timeout);
-  console.log(`web-smoke: ${code ? 'FAIL' : 'PASS'} — ${why}`);
+  console.log(`web-smoke: ${code ? 'FAIL' : 'PASS'} — ${code ? failureReason(why) : why}`);
   proc.kill();
   setTimeout(() => proc.kill('SIGKILL'), 3000).unref();
 }
 proc.once('error', e => finish(1, e.message));
 proc.once('close', (code, signal) => {
-  if (result === undefined) console.error('web-smoke: Chrome exited early', signal ?? code);
+  if (result === undefined) console.error('web-smoke: FAIL —', failureReason(`Chrome exited early (${signal ?? code})`));
   fs.rmSync(profile, {recursive: true, force: true, maxRetries: 5});
   process.exit(result ?? 1);
 });
