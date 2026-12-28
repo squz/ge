@@ -2540,7 +2540,7 @@ build_android_debug() {
     echo "  … building Android debug (make ge/android) …"
     # Launched by spyder or adb, never by the dial-in: no baked address
     # needed, and none looked for unless GE_SPYDER_DIAL is set.
-    ( cd "$APP_DIR" && run make ge/android GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}" ) || return 1
+    ( cd "$APP_DIR" && GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}" run make ge/android ) || return 1
 }
 
 # Release flags, dev identity: signed by Gradle with the local debug key, id

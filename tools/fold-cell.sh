@@ -60,7 +60,7 @@ case "$platform" in
 soak)
     # Launched by spyder or adb, never by the dial-in: no baked address
     # needed, and none looked for unless GE_SPYDER_DIAL is set.
-    make ge/android GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}"
+    GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}" make ge/android
     apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
     android_fold_emulator
     env=""
@@ -82,7 +82,7 @@ soak)
     exit $rc
     ;;
 tilt)
-    make ge/android GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}"
+    GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}" make ge/android
     apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
     android_fold_emulator
     spyder reserve "$dev" --as "$owner" --ttl 1800 --note "ge tilt cell" >/dev/null
@@ -92,7 +92,7 @@ tilt)
     exit $?
     ;;
 rotate)
-    make ge/android GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}"
+    GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}" make ge/android
     apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
     android_fold_emulator
     spyder reserve "$dev" --as "$owner" --ttl 1800 --note "ge rotate cell" >/dev/null
@@ -101,7 +101,7 @@ rotate)
     exit $?
     ;;
 android)
-    make ge/android GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}"
+    GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}" make ge/android
     apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
     android_fold_emulator
     params="{\"device\":\"$dev\",\"path\":\"$apk\",\"owner\":\"$owner\",\"expect_large\":\"lock\",\"postures\":\"folded,unfolded,rotate=portrait,half_open,unfolded,rotate=landscape-left,rotate=portrait\"}"

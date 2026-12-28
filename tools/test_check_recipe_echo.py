@@ -3,6 +3,7 @@
 lines run with a canary key: the echo must not hold it, and gradle must get it."""
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -104,7 +105,8 @@ def android_recipe(tmp):
         if os.path.exists(cooked):
             problems.append("%s: cooked first" % name)
     off = (("environment", dict(key, GE_SPYDER_DIAL=""), []),
-           ("command line", key, ["GE_SPYDER_DIAL="]))
+           ("command line", key, ["GE_SPYDER_DIAL="]),
+           ("command line over environment", dict(key, GE_SPYDER_DIAL=DIAL), ["GE_SPYDER_DIAL="]))
     for how, extra, args in off:
         run = make(extra, args)
         if run.returncode != 0 or read(got) != " " + CANARY:
@@ -152,19 +154,56 @@ def release_recipes(tmp):
     return problems
 
 
+# `make ... ge/android` itself, not ge/android-init or -release-dev.
+DEV_BUILD = re.compile(r"\bmake\b[^;&|()]*?\sge/android(?![\w/.-])")
+ON_MAKE_LINE = re.compile(r"\bmake\b[^;&|()]*?\bGE_SPYDER_(?:DIAL|KEY)=")
+
+
+def dial_fault(line):
+    """What is wrong with how a shell line gives make the dial-in settings.
+    They go in the environment: run() echoes its arguments under --verbose,
+    and a blank value on make's command line is stripped to a deliberate empty."""
+    line = line.strip()
+    if line.startswith("#"):
+        return None
+    # Quoted text is messages and values, never the command word.
+    code = re.sub(r""""[^"]*"|'[^']*'""", '""', line)
+    if ON_MAKE_LINE.search(code):
+        return "dial-in setting on the make command line"
+    for build in DEV_BUILD.finditer(code):
+        prefix = re.split(r"[;&|(]", code[:build.start()])[-1]
+        if "GE_SPYDER_DIAL=" not in prefix:
+            return "bare make ge/android"
+    return None
+
+
 def bare_dev_builds():
     """ge's own scripts run apps that spyder or adb launches: they say what
     address they want, so they build on a Mac that cannot find one."""
+    given = 'GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}" '
+    for line in (given + "make ge/android", '( cd "$A" && ' + given + "run make ge/android )",
+                 "make ge/android-init", '( cd "$A" && run make ge/android-release-dev )',
+                 'echo "  building (make ge/android) ..."'):
+        assert not dial_fault(line), "wrongly rejected: " + line
+    for line in ("make ge/android", '( cd "$A" && run make ge/android )', "(run make ge/android)",
+                 "make -j8 ge/android || exit 1", 'make ge/android GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}"',
+                 given + "make ge/android GE_SPYDER_KEY=$k"):
+        assert dial_fault(line), "not caught: " + line
     problems = []
     for name in sorted(os.listdir(HERE)):
         if not name.endswith(".sh"):
             continue
         with open(os.path.join(HERE, name)) as fh:
-            for number, line in enumerate(fh, 1):
-                line = line.strip()
-                run = line.startswith("make ge/android") or "run make ge/android " in line
-                if run and "release" not in line and "GE_SPYDER_DIAL=" not in line:
-                    problems.append("%s:%d: bare make ge/android" % (name, number))
+            joined, first = "", 0
+            for number, line in enumerate(fh.read().split("\n"), 1):
+                first = first if joined else number
+                if line.endswith("\\"):
+                    joined += line[:-1] + " "
+                    continue
+                fault = dial_fault(joined + line)
+                joined = ""
+                if fault:
+                    problems.append("%s:%d: %s" % (name, first, fault))
     return problems
 
 
