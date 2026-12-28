@@ -66,6 +66,28 @@ def android_recipe(tmp):
 
 
 def main():
+    missed = []
+    for name, body in {
+        "bash.sh": "bash -eux child \"$DEPLOY_TOKEN\"",
+        "shebang.sh": "#!/bin/bash -x\ntool \"$STORE_PASS\"",
+        "trace.mk": "a:\n\t@bash -x child $$FASTLANE_SESSION",
+        "alias.mk": "A = $(B)\nB := $(STORE_PASSWORD)\na:\n\ttool $(A)",
+        "cycle.mk": "A = $(B)\nB = $(A) $(API_TOKEN)\na:\n\ttool $(A)",
+        "store.mk": "A := $(shell security find-generic-password -s s -w)\na:\n\ttool $(A)",
+        "cvfile": "a:\n    tool $UNITY_SERIAL",
+        **{key + ".mk": "a:\n\ttool $(" + key + ")" for key in (
+            "APPSTORE_API_KEY_CONTENT", "APPSTORE_API_KEY_P8", "APPSTORE_P8",
+            "API_KEY_FILE_CONTENT", "STORE_PASS", "DB_PWD", "SENTRY_DSN",
+            "FASTLANE_SESSION", "WEBHOOK_URL", "SIGN_PASSPHRASE", "CI_CREDENTIALS")},
+    }.items():
+        with tempfile.TemporaryDirectory() as d:
+            write(os.path.join(d, name), body)
+            if not list(faults(d)):
+                missed.append(name)
+    with open(os.path.join(GE, "android-shared", "ge-dev.init.gradle")) as fh:
+        if "${geSpyderDial}" in fh.read():
+            missed.append("Gradle dial diagnostic")
+    assert not missed, "not caught: " + ", ".join(missed)
     for name, body in RED.items():
         with tempfile.TemporaryDirectory() as d:
             write(os.path.join(d, name), body)
