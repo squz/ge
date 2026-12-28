@@ -773,11 +773,8 @@ struct DirectRenderHost::Impl {
         int w = 0, h = 0;
         if (SDL_Window* win = sokolCtx ? sokolCtx->window() : nullptr)
             SDL_GetWindowSize(win, &w, &h);
-#if defined(__ANDROID__)
-        const float scale = ctx->pixelsPerPt();
-        if (scale > 0) return {w / scale, h / scale};
-#endif
-        return {float(w), float(h)};
+        const float scale = detail::windowUnitsPerPoint(ctx->pixelsPerPt());
+        return {w / scale, h / scale};
     }
     la::float2 streamSurfacePts{0.f, 0.f};
 
@@ -1697,7 +1694,7 @@ void DirectRenderHost::pumpEvents() {
 #if defined(__ANDROID__)
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
             e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_WHEEL)
-            detail::mousePixelsToPoints(e, i_->ctx->pixelsPerPt());
+            detail::mousePixelsToPoints(e, detail::windowUnitsPerPoint(i_->ctx->pixelsPerPt()));
 #endif
         // 🎯T231 The private gravity accelerometer is the host's, not the app's.
         if (e.type == SDL_EVENT_SENSOR_UPDATE && i_->gravitySensor &&

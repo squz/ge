@@ -479,3 +479,11 @@ clean-depgraph:
 
 include test/dropship/tests.mk
 unit-test: dropship-test
+
+.PHONY: present-mouse-test
+bullseye: present-mouse-test
+present-mouse-test:
+	@mkdir -p build
+	$(CXX) -std=c++20 -D__ANDROID__ -Iinclude -Ivendor/include -Ivendor/github.com/libsdl-org/SDL/include \
+	    -Wl,-dead_strip test/present_mouse.cpp src/present_sdl.cpp -o build/present-mouse-test
+	build/present-mouse-test

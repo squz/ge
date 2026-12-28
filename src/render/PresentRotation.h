@@ -265,6 +265,14 @@ inline std::vector<std::uint8_t> surfaceToFramePixels(PresentRotation r, const s
     return out;
 }
 
+// SDL already uses points on Apple platforms, even on Retina displays.
+inline float windowUnitsPerPoint([[maybe_unused]] float displayScale) {
+#if defined(__ANDROID__)
+    if (displayScale > 0) return displayScale;
+#endif
+    return 1.0f;
+}
+
 // Android SDL window coordinates are pixels. Convert to GE points before
 // rotating or hit-testing. Wheel scroll amounts and normalized fingers
 // have their own units and are independent of display density.
