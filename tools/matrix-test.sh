@@ -557,7 +557,9 @@ cell_android_emu_dist() {
     local store_id="${APP_ID:-com.example.$APP_NAME}"
     local pkg="$store_id.dev"
 
-    ( cd "$APP_DIR" && run make ge/android ) \
+    # Launched by spyder or adb, never by the dial-in: no baked address
+    # needed, and none looked for unless GE_SPYDER_DIAL is set.
+    ( cd "$APP_DIR" && GE_SPYDER_DIAL="${GE_SPYDER_DIAL-}" run make ge/android ) \
         || { record "$cell" FAIL "make ge/android failed"; return; }
     local apk="$APP_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
     [[ -f "$apk" ]] || { record "$cell" FAIL "apk not found"; return; }

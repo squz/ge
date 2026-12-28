@@ -141,8 +141,14 @@ microphone without one, so the app looks for the key first and shows
   HEARD: <reason>": nobody is listening. An amber ring, "MIC WAITS: reading
   aloud": the device is speaking and drops what is said over it. Red in an
   amber ring, "VOICE COMMANDS OFF: <reason>": notes are heard, spoken commands
-  are not; the word comes back each time speech goes out. No dot: no
-  app channel, or the first 5 s while Jevons is asked. A word shows for a few
+  are not; the word comes back each time speech goes out. No dot: the
+  first 5 s while Jevons is asked, a desktop build, or a run spyder opened.
+  An Android dev build with no spyder address (so no app channel) shows amber
+  "NOT HEARD: build has no spyder address" from its first frame and keeps the
+  dot; one whose spyder has not answered in 10 s shows "NOT HEARD: spyder not
+  connected". A build with no address cannot be unmuted, so a mute kept from
+  an earlier build does not hide the reason. `make ge/android` refuses to make
+  a build with no address unless `GE_SPYDER_DIAL=` asks for one. A word shows for a few
   seconds after a change; then only the dot. A game cannot show, hide or query
   it. It may say where it goes, once, at startup:
 

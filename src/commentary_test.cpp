@@ -273,6 +273,102 @@ TEST_CASE("commentary: only the owner's spyder is heard, and the mark says who i
     CHECK(p.status()["mic"] == "off");
 }
 
+TEST_CASE("commentary: a build that cannot be heard says why, never nothing") {
+    Phone p;
+    // A dev build that came out with no spyder address: no app channel, so
+    // nobody will ever hear it. It says so from the first frame, and stays.
+    p.launch(d::VoicePeer::None);
+    CHECK(p.status()["mark"] == "none");  // a desktop build: nothing to say
+    d::commentarySetBuildForTest(true, false, 0);
+    p.frame();
+    CHECK(p.status()["mark"] == "not_heard");
+    CHECK(p.status()["reason"] == "build has no spyder address");
+    const auto s = ge::commentary::status();
+    CHECK(ge::commentary::dotWord(s) == "NOT HEARD: build has no spyder address");
+    CHECK(ge::commentary::dotLook({s.mark, s.reason, 60.f, ""}).diameterPt > 0.f);  // the dot does not go away
+    // A build with the address whose spyder has not answered: quiet for a
+    // moment, then it says that.
+    p.launch(d::VoicePeer::None);
+    d::commentarySetBuildForTest(true, true, 3'600'000);
+    p.frame();
+    CHECK(p.status()["mark"] == "none");
+    d::commentarySetBuildForTest(true, true, 0);
+    p.frame();
+    CHECK(p.status()["reason"] == "spyder not connected");
+    // Built without one on purpose and opened by spyder: not the owner's to talk to.
+    p.launch(d::VoicePeer::Launch);
+    d::commentarySetBuildForTest(true, false, 0);
+    p.frame();
+    CHECK(p.status()["mark"] == "none");
+}
+
+TEST_CASE("commentary: a mute does not hide that the build has no address") {
+    Phone p;
+    p.call("commentary_set", {{"on", false}});
+    REQUIRE(p.status()["mark"] == "muted");
+    // The mute is kept; the next build of the app came out with no address,
+    // where the three fingers that would unmute do nothing.
+    p.launch(d::VoicePeer::None);
+    d::commentarySetBuildForTest(true, false, 0);
+    p.frame();
+    REQUIRE(ge::commentary::muted());
+    CHECK(p.status()["mark"] == "not_heard");
+    CHECK(p.status()["reason"] == "build has no spyder address");
+    CHECK(ge::commentary::status().reason == "build has no spyder address");
+    // Opened by spyder, it can no more be unmuted: no "MIC OFF" either.
+    p.launch(d::VoicePeer::Launch);
+    d::commentarySetBuildForTest(true, false, 0);
+    p.frame();
+    CHECK(p.status()["mark"] == "none");
+    // A build with the address can be unmuted, and says it is muted.
+    p.launch(d::VoicePeer::None);
+    d::commentarySetBuildForTest(true, true, 0);
+    p.frame();
+    CHECK(p.status()["mark"] == "muted");
+}
+
+TEST_CASE("commentary: the wait for spyder is not over before it has begun") {
+    Phone p;
+    // Asked before the first frame: no time has been waited yet.
+    d::commentaryResetForTest();
+    d::commentarySetBuildForTest(true, true, 1);
+    SDL_Delay(5);
+    CHECK(p.status()["reason"] == "");
+    // The first frame at tick 0.
+    d::commentaryResetForTest();
+    d::commentarySetBuildForTest(true, true, 10'000);
+    CHECK(d::commentaryReasonAtForTest(0, true) == "");
+    CHECK(d::commentaryReasonAtForTest(9'999, false) == "");
+    CHECK(d::commentaryReasonAtForTest(10'000, false) == "spyder not connected");
+}
+
+TEST_CASE("commentary: spyder late to answer is shown, and cleared when it does") {
+    Phone p;
+    p.launch(d::VoicePeer::None);
+    d::commentarySetBuildForTest(true, true, 20);
+    SDL_Delay(30);
+    p.frame();
+    const auto late = ge::commentary::status();
+    CHECK(late.mark == Mark::NotHeard);
+    CHECK(ge::commentary::dotWord(late) == "NOT HEARD: spyder not connected");
+    d::commentarySetPeerForTest([] { return d::VoicePeer::Owner; });
+    p.frame();
+    CHECK(p.status()["mark"] == "none");
+    CHECK(p.status()["reason"] == "");
+    p.feed();
+    p.lease();
+    CHECK(p.status()["mark"] == "listening");
+    CHECK(ge::commentary::status().reason == "");
+}
+
+TEST_CASE("commentary: a build with an address, opened by spyder, says to reopen it") {
+    Phone p;
+    p.launch(d::VoicePeer::Launch);
+    d::commentarySetBuildForTest(true, true, 0);
+    p.frame();
+    CHECK(p.status()["reason"] == "opened by spyder, reopen to talk");
+}
+
 TEST_CASE("commentary: nothing listens in the background") {
     Phone p;
     p.feed();

@@ -214,6 +214,13 @@ bool commentaryEvent(const SDL_Event& e, const std::function<void(const SDL_Even
 // (empty functions restore it), and commentary's state back to a new run's.
 void commentarySetPeerForTest(std::function<VoicePeer()> peer);
 void commentaryResetForTest();
+// Tests: what kind of build this is to the mark, until the next reset: one
+// meant to dial the owner's spyder (an Android debug build), whether it does,
+// and how long it may take to get through before the mark says it has not.
+void commentarySetBuildForTest(bool meantToDial, bool dials, std::uint64_t connectGraceMs);
+// Tests: the mark's reason as of `now`, on SDL's clock, which a test cannot
+// set; `frame`: the run's first pass is at `now` too.
+std::string commentaryReasonAtForTest(std::uint64_t now, bool frame);
 // Tests: audio through the listen as a "feed" with no channel, while the
 // device's own voice (ge::tts) is or is not speaking `utterance`. Returns what
 // commentary_status would. commentaryChannelDown ends the listen.
