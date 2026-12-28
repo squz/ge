@@ -12,6 +12,9 @@ TEST_CASE("TiltBuggy: feedback follows actual Pro access") {
     iap::testing::clearAll();
     iap::setCatalogue({{.id = "pro"}});
     tiltbuggy::IapDemo demo;
+    ge::Context ctx(400, 200, ge::DeviceClass::Desktop, ":memory:");
+    ctx.setContinuousRendering(false);
+    demo.bind(ctx);
     demo.layout({0, 0, 400, 200});
     auto tap = [&](float x) {
         SDL_Event up{};
@@ -29,12 +32,23 @@ TEST_CASE("TiltBuggy: feedback follows actual Pro access") {
     CHECK(tap(300) == "No purchases to restore");
     iap::testing::deferNextPurchase();
     CHECK(tap(100) == "Payment pending");
+    CHECK(ctx.anyRenderTriggerActive());
+    demo.update(5);
+    CHECK_FALSE(ctx.anyRenderTriggerActive());
+    ctx.takeRedraw();
     iap::testing::setOwned("pro", true);
+    CHECK(ctx.takeRedraw());
     demo.update(0);
     CHECK(demo.slice().at("last") == "Purchase confirmed");
     CHECK(tap(100) == "Pro already owned");
     CHECK(tap(300) == "Purchase restored");
     iap::testing::clearAll();
     demo.update(0);
-    CHECK(demo.slice().at("last") == "Not confirmed. Try Restore.");
+    CHECK(demo.slice().at("last") == "none");
+    iap::testing::setOwned("pro", true);
+    demo.update(0);
+    CHECK(demo.slice().at("last") == "none");
+    CHECK(tap(300) == "Purchase restored");
+    demo.update(5);
+    CHECK(demo.slice().at("last") == "none");
 }

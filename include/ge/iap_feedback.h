@@ -117,7 +117,7 @@ inline StoreOutcome currentOutcome(StoreOutcome outcome, bool accessible) {
 
 // One bit per non-consumable (use bit 0 for a single unlock). A new
 // operation can replace the active callback without losing older credits.
-// Only the caller's entitlement snapshot can satisfy a watch.
+// Only take() discards watched bits, and only those now accessible.
 class CreditWatch {
 public:
     void watch(std::uint64_t products, std::uint64_t alreadyAccessible) {
@@ -132,6 +132,88 @@ public:
 
 private:
     std::uint64_t pending_ = 0;
+};
+
+// One per non-consumable. Snapshot access before calling the store (a
+// synchronous purchase can grant it before begin receives the operation id).
+// Deliver queued replies on the game thread. Only tick advances foreground time.
+class Banner {
+public:
+    bool busy() const { return tracker_.busy(); }
+    std::optional<StoreOutcome> outcome() const { return shown_; }
+
+    void begin(Kind kind, std::uint64_t id, bool owned) {
+        if (!tracker_.begin(kind, id)) return;
+        // A retry supersedes the late callback, but its credit can still arrive.
+        if (timedOut_) watch_.watch(1, 0);
+        timedOut_ = false;
+        kind_ = kind;
+        ownedAtStart_ = owned;
+        credited_ = false;
+        show(kind == Kind::Buy ? StoreOutcome::PurchaseInProgress : StoreOutcome::RestoreInProgress);
+    }
+
+    void reply(std::uint64_t id, bool ok, std::string_view error, bool alreadyOwned, bool owned) {
+        using enum StoreOutcome;
+        const auto answer = tracker_.finish(id);
+        if (answer == Answer::Stale) return;
+        timedOut_ = false; // a definitive late cancellation ends this wait
+        const bool credit = watch_.take(owned);
+        // An earlier approval may have resolved this retry (or timeout)
+        // even if the store still thinks a sheet is open.
+        if (credited_ && owned && (!ok || answer == Answer::Late)) return;
+        auto result = kind_ == Kind::Buy ? buyOutcome(ok, error, alreadyOwned)
+                                       : restoreOutcome(ok, error, owned);
+        if (ok && !owned && kind_ == Kind::Buy) result = OwnershipUnconfirmed;
+        if (awaitingCredit(result) || result == PurchaseInProgress) {
+            if (owned) result = accessibleOutcome();
+            else watch_.watch(1, 0);
+        }
+        // An explicit successful reply identifies what unlocked the item.
+        show(credit && !ok ? Confirmed : result);
+    }
+
+    void tick(float dt, bool foreground, bool owned) {
+        using enum StoreOutcome;
+        if (!owned && (shown_ == Purchased || shown_ == AlreadyOwned ||
+                       shown_ == Restored || shown_ == Confirmed)) shown_.reset();
+        if (shown_ && foreground && !inProgress() && (remaining_ -= dt) <= 0) shown_.reset();
+        if (auto missed = tracker_.tick(dt, foreground)) {
+            if (!owned) {
+                if (!credited_) {
+                    timedOut_ = true;
+                    show(timeoutOutcome(*missed));
+                }
+            } else if (!credited_) show(accessibleOutcome());
+        }
+        if (watch_.take(owned) || (timedOut_ && owned)) {
+            timedOut_ = false;
+            credited_ = true;
+            show(Confirmed);
+        }
+    }
+
+    bool needsTime() const { return busy() || (shown_ && !inProgress()); }
+
+private:
+    bool inProgress() const {
+        return shown_ == StoreOutcome::PurchaseInProgress || shown_ == StoreOutcome::RestoreInProgress;
+    }
+    StoreOutcome accessibleOutcome() const {
+        if (kind_ == Kind::Restore) return StoreOutcome::Restored;
+        return ownedAtStart_ ? StoreOutcome::AlreadyOwned : StoreOutcome::Confirmed;
+    }
+    void show(StoreOutcome result) {
+        shown_ = result;
+        remaining_ = 4.f; // foreground seconds to read a terminal banner
+    }
+
+    Tracker tracker_;
+    CreditWatch watch_;
+    Kind kind_ = Kind::Buy;
+    bool ownedAtStart_ = false, credited_ = false, timedOut_ = false;
+    std::optional<StoreOutcome> shown_;
+    float remaining_ = 0;
 };
 
 struct Message {

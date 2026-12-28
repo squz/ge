@@ -54,13 +54,11 @@ struct IapDemo::Impl {
     ge::Button  buy, restore;
     ge::Sprite  plate;
     Label       buyLabel, restoreLabel, statusLabel;
-    feedback::Tracker tracker;
-    feedback::CreditWatch credits;
+    feedback::Banner banner;
     std::vector<ge::iap::Result> replies;
-    std::optional<StoreOutcome> last;
-    Kind kind = Kind::Buy;
 
     const char* status() const {
+        const auto last = banner.outcome();
         if (!last) return "none";
         switch (*last) {
         case StoreOutcome::Purchased: return "Pro unlocked";
@@ -68,13 +66,6 @@ struct IapDemo::Impl {
         case StoreOutcome::ItemUnavailable: return "Pro unavailable";
         default: return feedback::message(*last).banner();
         }
-    }
-
-    void begin(Kind action, ge::iap::Operation op) {
-        kind = action;
-        tracker.begin(kind, op);
-        last = kind == Kind::Buy ? StoreOutcome::PurchaseInProgress : StoreOutcome::RestoreInProgress;
-        redraw();
     }
 
     void redraw() {
@@ -96,22 +87,31 @@ IapDemo::IapDemo() : i_(std::make_shared<Impl>()) {
     i_->buy.label = "Buy Pro";
     i_->buy.onFire = [weak, reply] {
         auto m = weak.lock();
-        if (!m || m->tracker.busy()) return;
+        if (!m || m->banner.busy()) return;
         SPDLOG_INFO("tiltbuggy: Buy Pro tapped — ge::iap::buy(\"{}\")", kProduct);
-        m->begin(Kind::Buy, ge::iap::buy(kProduct, reply));
+        const bool owned = ge::iap::owned(kProduct);
+        m->banner.begin(Kind::Buy, ge::iap::buy(kProduct, reply), owned);
+        m->redraw();
     };
     i_->restore.id = "iap_restore";
     i_->restore.role = "iap";
     i_->restore.label = "Restore";
     i_->restore.onFire = ge::UserGesture::bind([weak, reply](const ge::UserGesture& gesture) {
         auto m = weak.lock();
-        if (!m || m->tracker.busy()) return;
+        if (!m || m->banner.busy()) return;
         SPDLOG_INFO("tiltbuggy: Restore tapped — ge::iap::restore()");
-        m->begin(Kind::Restore, ge::iap::restore(gesture, reply));
+        const bool owned = ge::iap::owned(kProduct);
+        m->banner.begin(Kind::Restore, ge::iap::restore(gesture, reply), owned);
+        m->redraw();
     });
 }
 
-IapDemo::~IapDemo() = default;
+IapDemo::~IapDemo() {
+    if (i_->ctx) {
+        ge::unpublishHitTarget(&i_->buy);
+        ge::unpublishHitTarget(&i_->restore);
+    }
+}
 
 bool IapDemo::enabledByEnv() {
     const char* v = std::getenv("TILTBUGGY_IAP");
@@ -120,6 +120,14 @@ bool IapDemo::enabledByEnv() {
 
 void IapDemo::bind(const ge::Context& ctx) {
     i_->ctx = ctx;
+    std::weak_ptr<Impl> weak = i_;
+    ge::iap::onStoreChanged([weak] {
+        if (auto m = weak.lock()) m->redraw();
+    });
+    ctx.addRenderTrigger([weak] {
+        auto m = weak.lock();
+        return m && m->banner.needsTime();
+    });
     i_->buy.onRedraw = [ctx] { ctx.requestRedraw(); };
     i_->restore.onRedraw = [ctx] { ctx.requestRedraw(); };
     ge::publishHitTarget(&i_->buy);
@@ -132,24 +140,14 @@ bool IapDemo::handleEvent(const ge::PointerEvent& ev) {
 
 void IapDemo::update(float dt, bool foreground) {
     Impl& m = *i_;
-    const auto before = m.last;
     const bool owned = ge::iap::owned(kProduct);
+    if (m.replies.empty()) m.banner.tick(dt, foreground, owned);
     for (const auto& r : m.replies) {
-        const auto answer = m.tracker.finish(r.op);
-        if (answer == feedback::Answer::Stale) continue;
-        if (answer == feedback::Answer::Late && owned && m.last == StoreOutcome::Confirmed) continue;
-        m.last = m.kind == Kind::Buy
-            ? feedback::buyOutcome(r.ok, r.error, r.alreadyOwned)
-            : feedback::restoreOutcome(r.ok, r.error, owned);
+        SPDLOG_INFO("tiltbuggy: store reply op={} ok={} alreadyOwned={} code={}",
+                    r.op, r.ok, r.alreadyOwned, r.error);
+        m.banner.reply(r.op, r.ok, r.error, r.alreadyOwned, owned);
     }
     m.replies.clear();
-    if (auto missed = m.tracker.tick(dt, foreground)) m.last = feedback::timeoutOutcome(*missed);
-    if (m.last) {
-        *m.last = feedback::currentOutcome(*m.last, owned);
-        if (feedback::awaitingCredit(*m.last)) m.credits.watch(1, owned);
-    }
-    if (m.credits.take(owned)) m.last = StoreOutcome::Confirmed;
-    if (m.last != before) m.redraw();
 }
 
 void IapDemo::layout(ge::Rect play) {
@@ -172,7 +170,7 @@ void IapDemo::draw(const ge::Context& c) {
     const bool owned = ge::iap::owned(kProduct);
     std::string buyText = owned ? "Pro (owned)" : "Buy Pro";
     for (const auto& p : ge::iap::products()) {
-        if (p.id == kProduct && !owned && !m.tracker.busy()) buyText += " " + p.price;
+        if (p.id == kProduct && !owned && !m.banner.busy()) buyText += " " + p.price;
     }
 
     if (m.plate.isNull()) {
@@ -205,7 +203,7 @@ void IapDemo::draw(const ge::Context& c) {
     };
     drawLabel(buyRect, m.buyLabel, m.buy.highlighted());
     drawLabel(restoreRect, m.restoreLabel, m.restore.highlighted());
-    if (m.last) {
+    if (m.banner.outcome()) {
         relabel(m.statusLabel, m.status());
         const float width = std::min(play.w - 2 * kMargin, 2 * kButtonW);
         drawLabel({play.x + (play.w - width) / 2, buyRect.y - kButtonH - kMargin, width, kButtonH},
@@ -215,7 +213,7 @@ void IapDemo::draw(const ge::Context& c) {
 }
 
 nlohmann::json IapDemo::slice() const {
-    return nlohmann::json{{"last", i_->status()}, {"busy", i_->tracker.busy()}};
+    return nlohmann::json{{"last", i_->status()}, {"busy", i_->banner.busy()}};
 }
 
 } // namespace tiltbuggy

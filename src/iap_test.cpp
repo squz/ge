@@ -516,3 +516,83 @@ TEST_CASE("iap: the UI backstop outlasts sync and both walks, then rejects stale
     CHECK(tracker.finish(3) == Answer::Late);
     CHECK(tracker.finish(3) == Answer::Stale);
 }
+
+TEST_CASE("iap: banners follow actions and access through retries and dismissal") {
+    using namespace ge::iap::feedback;
+    using enum StoreOutcome;
+    using enum Kind;
+    struct Case {
+        Kind action;
+        bool owned;
+        const char* error;
+        StoreOutcome result;
+    };
+    for (auto c : {
+        Case{Buy, false, "userCancelled", PurchaseCancelled},
+        Case{Restore, false, "userCancelled", RestoreCancelled},
+        Case{Buy, false, "billingError", PurchaseFailed},
+        Case{Restore, false, "billingError", RestoreFailed},
+        Case{Restore, false, "", NothingToRestore},
+        Case{Buy, true, "", AlreadyOwned},
+        Case{Buy, false, "", OwnershipUnconfirmed},
+        Case{Buy, true, nullptr, AlreadyOwned},
+        Case{Restore, true, nullptr, Restored},
+        Case{Buy, false, nullptr, PurchaseUnconfirmed},
+        Case{Restore, false, nullptr, RestoreUnconfirmed},
+    }) {
+        CAPTURE(c.action); CAPTURE(c.owned); CAPTURE(c.result);
+        Banner b;
+        b.begin(c.action, 1, c.owned);
+        b.tick(5, true, c.owned);
+        CHECK(b.outcome() == (c.action == Buy ? PurchaseInProgress : RestoreInProgress));
+        if (c.error) b.reply(1, !*c.error, c.error, c.owned, c.owned);
+        else b.tick(kAnswerTimeoutS, true, c.owned);
+        CHECK(b.outcome() == c.result);
+        b.tick(10, false, c.owned);
+        CHECK(b.outcome() == c.result);
+        b.tick(5, true, c.owned);
+        CHECK_FALSE(b.outcome());
+    }
+
+    Banner b;
+    b.begin(Buy, 1, false);
+    b.tick(kAnswerTimeoutS, true, false);
+    b.reply(1, true, "", false, true);
+    CHECK(b.outcome() == Purchased);
+    b.tick(0, true, false);
+    CHECK_FALSE(b.outcome());
+    b.tick(0, true, true);
+    CHECK_FALSE(b.outcome());
+    b.begin(Restore, 2, true);
+    b.reply(2, true, "", false, true);
+    CHECK(b.outcome() == Restored);
+
+    Banner cancelled;
+    cancelled.begin(Buy, 1, false);
+    cancelled.tick(kAnswerTimeoutS, true, false);
+    cancelled.reply(1, false, "userCancelled", false, false);
+    CHECK(cancelled.outcome() == PurchaseCancelled);
+    cancelled.tick(5, true, true);
+    CHECK_FALSE(cancelled.outcome());
+
+    for (bool success : {false, true}) {
+        CAPTURE(success);
+        Banner retry;
+        retry.begin(Buy, 1, false);
+        retry.reply(1, false, "pending", false, false);
+        retry.tick(5, true, false);
+        CHECK_FALSE(retry.outcome());
+        retry.begin(Buy, 2, false);
+        if (!success) {
+            retry.tick(0, true, true);
+            CHECK(retry.outcome() == Confirmed);
+        }
+        retry.reply(2, success, success ? "" : "purchaseInProgress", false, true);
+        CHECK(retry.outcome() == (success ? Purchased : Confirmed));
+        retry.tick(5, true, true);
+        CHECK_FALSE(retry.outcome());
+        retry.tick(0, true, false);
+        retry.tick(0, true, true);
+        CHECK_FALSE(retry.outcome());
+    }
+}
