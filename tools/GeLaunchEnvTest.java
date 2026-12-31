@@ -97,20 +97,23 @@ public final class GeLaunchEnvTest {
 
         // ── a relaunch is not a launch ──────────────────────────────────
         Map<String, Object> launch = ordinaryExtras();
+        launch.put("SPYDER_APP_CHANNEL_TOKEN", "fixture");
         launch.put("GE_AUDIO_MUTED", "1");
         launch.put(GeLaunchEnv.LAUNCH_ID, "7f3a");
         List<String> relaunchReports = new ArrayList<>();
         Map<String, String> first = GeLaunchEnv.filter(launch, true, "older", relaunchReports::add);
+        check("fixture".equals(first.get("SPYDER_APP_CHANNEL_TOKEN")), "launch key passes");
         check(first.containsKey("SPYDER_APP_CHANNEL") && "1".equals(first.get("GE_AUDIO_MUTED")),
               "a launch with a new id keeps its channel and its mute");
         check(relaunchReports.isEmpty(), "and says nothing");
         Map<String, String> again = GeLaunchEnv.filter(launch, true, "7f3a", relaunchReports::add);
         check(!again.containsKey("SPYDER_APP_CHANNEL"),
               "the same id again is Android relaunching the task: no stale channel to stall on");
+        check(!again.containsKey("SPYDER_APP_CHANNEL_TOKEN"), "no stale launch key");
         check(!again.containsKey("GE_AUDIO_MUTED"), "and no stale mute");
         check("sandbox".equals(again.get("GE_IAP_MODE")) && "menu".equals(again.get("YW_START_MODE")),
               "the rest of the launch still applies");
-        check(relaunchReports.size() == 2, "each dropped scoped extra is reported: " + relaunchReports);
+        check(relaunchReports.size() == 3, "each dropped scoped extra is reported: " + relaunchReports);
         Map<String, Object> noId = ordinaryExtras();
         check(GeLaunchEnv.filter(noId, true, "7f3a", r -> {}).containsKey("SPYDER_APP_CHANNEL"),
               "a launch with no id (an older spyder, a person at adb) is never a relaunch");

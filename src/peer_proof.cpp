@@ -20,6 +20,7 @@
 #undef WIPE_CTX
 
 #include "peer_proof.h"
+#include <picosha2.h>
 
 #include <array>
 #include <cstdint>
@@ -72,6 +73,24 @@ std::string freshNonce() {
         std::memcpy(b.data() + i, &r, 4);
     }
     return hex(b.data(), b.size());
+}
+
+std::string launchProof(std::string_view token, std::string_view nonce, std::string_view bundleId, bool dialIn) {
+    if (dialIn || token.empty()) return {};
+    // HMAC-SHA256 (RFC 2104). Spyder provides exactly 32 ASCII hex characters,
+    // shorter than one SHA-256 block. Use those bytes directly as the key.
+    if (token.size() != 32) return {};
+    constexpr size_t block = 64;
+    std::string inner(block, 0x36), outer(block, 0x5c);
+    for (size_t i = 0; i < token.size(); ++i) {
+        inner[i] ^= token[i];
+        outer[i] ^= token[i];
+    }
+    inner += nonce;
+    inner += bundleId;
+    outer.resize(block + picosha2::k_digest_size);
+    picosha2::hash256(inner, outer.begin() + block, outer.end());
+    return picosha2::hash256_hex_string(outer);
 }
 
 std::string statement(std::string_view role, std::string_view bundleId, std::string_view nonce) {

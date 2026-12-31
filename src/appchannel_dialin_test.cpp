@@ -195,6 +195,7 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     int deadPort = 0;
     ::close(listenLoopback(&deadPort));
     ::setenv("SPYDER_APP_CHANNEL", ("127.0.0.1:" + std::to_string(deadPort)).c_str(), 1);
+    ::setenv("SPYDER_APP_CHANNEL_TOKEN", "0123456789abcdef0123456789abcdef", 1);
     ::setenv("SPYDER_DIAL", ("127.0.0.1:" + std::to_string(port)).c_str(), 1);
     ::setenv("GE_BUNDLE_ID", "com.example.dialin", 1);
     ::setenv("GE_DEVICE_MODEL", "Test Phone", 1);
@@ -209,6 +210,8 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     CHECK(ge::appchannel::detail::launchConnectAttemptsForTest() == 3);
     auto hello = readFrame(c1);
     CHECK(hello["method"] == "hello");
+    CHECK_FALSE(hello["params"].contains("launch_proof"));
+    CHECK(hello.dump().find("0123456789abcdef0123456789abcdef") == std::string::npos);
     CHECK(hello["params"]["app_name"] == "dialin-test");
     CHECK(hello["params"]["bundle_id"] == "com.example.dialin");
     CHECK(hello["params"]["device"]["model"] == "Test Phone");
@@ -358,6 +361,7 @@ TEST_CASE("dial-in: a baked SPYDER_DIAL opens the app channel and redials after 
     ::unsetenv("SPYDER_KEY");
     ::unsetenv("SPYDER_DIAL");
     ::unsetenv("SPYDER_APP_CHANNEL");
+    ::unsetenv("SPYDER_APP_CHANNEL_TOKEN");
 }
 
 #endif  // NDEBUG

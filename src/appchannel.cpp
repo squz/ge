@@ -597,12 +597,15 @@ private:
     // A dial-in session is keyed by bundle id and device, which spyder knows
     // for a launch but not for an app that connects on its own. The platform
     // layer exports them (Android: ge.GeActivity.passLaunchEnv).
-    static nlohmann::json helloIdentity(nlohmann::json params) {
+    nlohmann::json helloIdentity(nlohmann::json params) {
         auto env = [](const char* k) -> std::string {
             const char* v = std::getenv(k);
             return v ? v : "";
         };
-        if (auto b = env("GE_BUNDLE_ID"); !b.empty()) params["bundle_id"] = b;
+        const auto bundle = env("GE_BUNDLE_ID");
+        if (!bundle.empty()) params["bundle_id"] = bundle;
+        const auto proof = peer::launchProof(env("SPYDER_APP_CHANNEL_TOKEN"), nonce_, bundle, dialLeg_.load());
+        if (!proof.empty()) params["launch_proof"] = proof;
         // 🎯T254 The installed build's versionCode, so spyder shows which build
         // a dial-in is running (the self-updater's whole point).
         if (auto v = env("GE_VERSION_CODE"); !v.empty()) {

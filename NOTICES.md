@@ -5,6 +5,11 @@ This file provides the required attribution under each licence.
 
 ---
 
+## PicoSHA2
+
+Copyright (C) 2017 okdshin. The MIT licence is included in
+[vendor/include/picosha2.h](vendor/include/picosha2.h). Used by debug app channels.
+
 ## Licensing gaps and warnings
 
 ### Triangle (J. R. Shewchuk)

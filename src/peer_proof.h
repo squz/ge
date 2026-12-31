@@ -30,6 +30,9 @@ inline constexpr std::string_view kLaunch        = "launch";             // a ch
 // 32 random bytes as lower-case hex; one per connection.
 std::string freshNonce();
 
+// Only the injected address may receive proof of this launch.
+std::string launchProof(std::string_view token, std::string_view nonce, std::string_view bundleId, bool dialIn);
+
 // The exact bytes spyder signs.
 std::string statement(std::string_view role, std::string_view bundleId, std::string_view nonce);
 

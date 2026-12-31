@@ -90,7 +90,7 @@ final class GeLaunchEnv {
      * start that run again.
      */
     static final Set<String> LAUNCH_SCOPED = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "SPYDER_APP_CHANNEL", "GE_AUDIO_MUTED")));
+            "SPYDER_APP_CHANNEL", "SPYDER_APP_CHANNEL_TOKEN", "GE_AUDIO_MUTED")));
 
     /**
      * The dynamic loader's, the runtime's, the shell's own, and the

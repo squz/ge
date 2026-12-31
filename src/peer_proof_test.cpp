@@ -20,6 +20,14 @@ const unsigned char* seed(const char (&s)[33]) { return reinterpret_cast<const u
 constexpr const char* kNonce = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 } // namespace
 
+TEST_CASE("launch proof: same HMAC as Spyder, only on the launch leg") {
+    const std::string token = "0123456789abcdef0123456789abcdef";
+    CHECK(launchProof(token, kNonce, "com.example.g", false) ==
+          "18a2a0295573543209c8c14dab20e104494f8cf9fc43367904d40ee0325fd2e3");
+    CHECK(launchProof(token, kNonce, "com.example.g", true).empty());
+    CHECK(launchProof("", kNonce, "com.example.g", false).empty());
+}
+
 // The same seed, statement, key and signature as spyder's
 // TestPeerProofVector: Go signs what this verifies.
 TEST_CASE("peer proof: spyder's signature verifies, and only as signed") {
