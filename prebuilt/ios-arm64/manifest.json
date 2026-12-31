@@ -261,7 +261,7 @@
     "src/long_press.cpp": "a8d604cd733eb5cf70e5bc61cd4c3b0d89f92b7dc4c7156eb63e15a39e7a01d9",
     "src/manifest.cpp": "5382e2a529dc9b384d1c3f441b6bd6d95d3fdfc31e517755842efb826c7523b2",
     "src/metrics.cpp": "761ad2be471c0ae88e20694003e965b6a255db911d0dceea257f98ccaf45f96e",
-    "src/peer_proof.cpp": "d9c903f652abd9a00a1998763c05fa18a33954e5b5929846bb1f239c88fb75b7",
+    "src/peer_proof.cpp": "d98cb4ca7a839fd995f71dfcfc7872db3c59712d6267cdf6922ec0517b6ebc47",
     "src/png.cpp": "efd9904294bab8559c93ef3045ce76ed4b2a3ad77b920a997f1938470ccadece",
     "src/present_sdl.cpp": "6c1bde3a175d535c11a4d0c16525441509bf6e5b0da15701caf21aea9ac437e2",
     "src/render/AccelSynth.h": "ea055be1fc188820340703a7fb8147c304b989bc1e2bd465521973ca028deb65",

@@ -21,6 +21,7 @@
 
 #include "peer_proof.h"
 #include <picosha2.h>
+#include <spdlog/spdlog.h>
 
 #include <array>
 #include <cstdint>
@@ -79,7 +80,10 @@ std::string launchProof(std::string_view token, std::string_view nonce, std::str
     if (dialIn || token.empty()) return {};
     // HMAC-SHA256 (RFC 2104). Spyder provides exactly 32 ASCII hex characters,
     // shorter than one SHA-256 block. Use those bytes directly as the key.
-    if (token.size() != 32) return {};
+    if (token.size() != 32) {
+        spdlog::debug("appchannel: launch key length {}, expected 32", token.size());
+        return {};
+    }
     constexpr size_t block = 64;
     std::string inner(block, 0x36), outer(block, 0x5c);
     for (size_t i = 0; i < token.size(); ++i) {

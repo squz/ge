@@ -7,6 +7,9 @@
 #include "peer_proof.h"
 
 #include <doctest.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
 
 #include <cstring>
 #include <set>
@@ -19,6 +22,20 @@ namespace {
 const unsigned char* seed(const char (&s)[33]) { return reinterpret_cast<const unsigned char*>(s); }
 constexpr const char* kNonce = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 } // namespace
+TEST_CASE("launch proof: report malformed key length without key material") {
+    std::ostringstream output;
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(output);
+    auto logger = std::make_shared<spdlog::logger>("launch-test", sink);
+    logger->set_level(spdlog::level::debug);
+    auto previous = spdlog::default_logger();
+    spdlog::set_default_logger(logger);
+    auto proof = launchProof("fixture", kNonce, "com.example.g", false);
+    spdlog::set_default_logger(previous);
+    CHECK(proof.empty());
+    CHECK(output.str().find("length 7") != std::string::npos);
+    CHECK(output.str().find("fixture") == std::string::npos);
+}
+
 
 TEST_CASE("launch proof: same HMAC as Spyder, only on the launch leg") {
     const std::string token = "0123456789abcdef0123456789abcdef";
